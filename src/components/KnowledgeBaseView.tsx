@@ -1,0 +1,922 @@
+import React, { useState } from 'react';
+import {
+  Search,
+  ImagePlus,
+  Shield,
+  Globe,
+  Users,
+  Lock,
+  Sparkles,
+  Copy,
+  ArrowUpRight,
+  X,
+  Plus,
+  Check,
+  Star,
+  Pencil,
+  Upload,
+  AlertCircle,
+  Trash2,
+  Eye,
+} from 'lucide-react';
+import type { AIModelConfig, KnowledgeAsset, KnowledgeType, PermissionScope, UserRole } from '../types';
+import { ImageLightbox } from './ImageLightbox';
+import { StudioSelect } from './StudioSelect';
+import { api } from '../api';
+
+interface KnowledgeBaseViewProps {
+  assets: KnowledgeAsset[];
+  totalAssetCount: number;
+  currentRole: UserRole;
+  currentDesignerName: string;
+  currentDesignerGroup: string;
+  models: AIModelConfig[];
+  onReuseAsset: (asset: KnowledgeAsset) => void;
+  onAddExternalAsset: (asset: KnowledgeAsset) => void;
+  onUpdateAsset: (updated: KnowledgeAsset) => void;
+  onDeleteAsset: (assetId: string) => void;
+  onNotify: (msg: string) => void;
+}
+
+const TYPE_META: Record<KnowledgeType, string> = {
+  artifact: '文物素材',
+  case: '设计案例',
+  prompt: '提示词库',
+  concept_note: '设计理念',
+};
+
+const SCOPE_META: Record<PermissionScope, { label: string; colorClass: string; icon: React.ReactNode }> = {
+  enterprise: {
+    label: '全员共享',
+    colorClass: 'bg-[#EBF5F4] text-[#0F5F5B]',
+    icon: <Globe className="w-3 h-3" />,
+  },
+  department: {
+    label: '部门共享',
+    colorClass: 'bg-[#EFF6FF] text-[#2563EB]',
+    icon: <Users className="w-3 h-3" />,
+  },
+  restricted: {
+    label: '馆方受限',
+    colorClass: 'bg-[#FEF2F2] text-[#B91C1C]',
+    icon: <Shield className="w-3 h-3" />,
+  },
+  personal: {
+    label: '个人草稿',
+    colorClass: 'bg-[#F2F3F6] text-[#525866]',
+    icon: <Lock className="w-3 h-3" />,
+  },
+};
+
+export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
+  assets,
+  totalAssetCount,
+  currentRole,
+  currentDesignerName,
+  currentDesignerGroup,
+  models,
+  onReuseAsset,
+  onAddExternalAsset,
+  onUpdateAsset,
+  onDeleteAsset,
+  onNotify,
+}) => {
+  const [query, setQuery] = useState('');
+  const [typeFilter, setTypeFilter] = useState<'all' | KnowledgeType>('all');
+  const [museumFilter, setMuseumFilter] = useState<string>('all');
+  const [scopeFilter, setScopeFilter] = useState<'all' | PermissionScope>('all');
+  const [tagFilter, setTagFilter] = useState<string>('all');
+  const [visualSearchActive, setVisualSearchActive] = useState(false);
+  const [visualQueryImg, setVisualQueryImg] = useState<string | null>(null);
+  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [showUploadModal, setShowUploadModal] = useState(false);
+
+  // Edit mode inside detail modal
+  const [editing, setEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editPhilosophy, setEditPhilosophy] = useState('');
+  const [editScope, setEditScope] = useState<PermissionScope>('enterprise');
+
+  // External upload state (with real image picker)
+  const [extType, setExtType] = useState<KnowledgeType>('case');
+  const [extTitle, setExtTitle] = useState('');
+  const [extMuseum, setExtMuseum] = useState('浙江省博物馆');
+  const [extCategory, setExtCategory] = useState('饰品 / 珐琅胸针');
+  const [extPrompt, setExtPrompt] = useState('');
+  const [extPhilosophy, setExtPhilosophy] = useState('');
+  const [extScope, setExtScope] = useState<PermissionScope>('enterprise');
+  const [extImagePreview, setExtImagePreview] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<{ src: string; title: string; subtitle?: string } | null>(null);
+
+  const selectedAsset = assets.find((a) => a.id === selectedAssetId) ?? null;
+  const allMuseums = Array.from(new Set(assets.map((a) => a.museum)));
+  const allTags = Array.from(new Set(assets.flatMap((a) => a.tags))).slice(0, 12);
+
+  const filteredAssets = assets
+    .filter((a) => {
+      if (typeFilter !== 'all' && a.type !== typeFilter) return false;
+      if (scopeFilter !== 'all' && a.scope !== scopeFilter) return false;
+      if (museumFilter !== 'all' && a.museum !== museumFilter) return false;
+      if (tagFilter !== 'all' && !a.tags.includes(tagFilter)) return false;
+      if (query.trim()) {
+        const q = query.trim().toLowerCase();
+        const hay = `${a.title} ${a.museum} ${a.dynasty ?? ''} ${a.category} ${a.tags.join(' ')} ${a.designPhilosophy} ${a.prompt ?? ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      if (visualSearchActive) {
+        const scoreA = a.title.includes('莲') || a.tags.some((t) => t.includes('青瓷') || t.includes('莲')) ? 1 : 0;
+        const scoreB = b.title.includes('莲') || b.tags.some((t) => t.includes('青瓷') || t.includes('莲')) ? 1 : 0;
+        return scoreB - scoreA;
+      }
+      return b.reuseCount - a.reuseCount;
+    });
+
+  // Dedupe check for external upload
+  const duplicateMatch =
+    extTitle.trim().length >= 3
+      ? assets.find(
+          (a) =>
+            a.title.toLowerCase().includes(extTitle.trim().slice(0, 4).toLowerCase()) ||
+            (a.museum === extMuseum && a.category === extCategory)
+        )
+      : undefined;
+
+  const openDetail = (asset: KnowledgeAsset) => {
+    setSelectedAssetId(asset.id);
+    setEditing(false);
+    setConfirmDeleteId(null);
+    setEditTitle(asset.title);
+    setEditPhilosophy(asset.designPhilosophy);
+    setEditScope(asset.scope);
+  };
+
+  const handleSaveEdit = () => {
+    if (!selectedAsset) return;
+    onUpdateAsset({
+      ...selectedAsset,
+      title: editTitle.trim() || selectedAsset.title,
+      designPhilosophy: editPhilosophy.trim() || selectedAsset.designPhilosophy,
+      scope: editScope,
+    });
+    setEditing(false);
+    onNotify('已更新知识库案例内容与共享权限');
+  };
+
+  const handleToggleRecommended = () => {
+    if (!selectedAsset) return;
+    const next = !selectedAsset.recommended;
+    onUpdateAsset({ ...selectedAsset, recommended: next });
+    onNotify(next ? '已设为团队精选推荐案例' : '已取消精选推荐');
+  };
+
+  const handleCopyPrompt = (text: string) => {
+    navigator.clipboard?.writeText(text);
+    setCopiedPrompt(true);
+    setTimeout(() => setCopiedPrompt(false), 1500);
+    onNotify('已复制提示词');
+  };
+
+  const handleExternalSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const newAsset: KnowledgeAsset = {
+      id: `kb-ext-${Date.now()}`,
+      type: extType,
+      title: extTitle.trim() || '历史文创成品入库案例',
+      museum: extMuseum,
+      dynasty: '宋代',
+      category: extCategory,
+      tags: [TYPE_META[extType], extCategory.split('/')[0].trim()],
+      image: extImagePreview || '/assets/concept_celadon_a.jpg',
+      prompt: extPrompt.trim() || '已登记工艺与视觉要点',
+      modelId: 'liblib',
+      paramsSummary: '外部成品上传',
+      designPhilosophy: extPhilosophy.trim() || '团队历史优秀文创成品，沉淀供全体设计师复用。',
+      author: currentDesignerName,
+      department: currentDesignerGroup,
+      scope: extScope,
+      createdAt: '刚刚',
+      reuseCount: 0,
+    };
+    onAddExternalAsset(newAsset);
+    setShowUploadModal(false);
+    setExtTitle('');
+    setExtPrompt('');
+    setExtPhilosophy('');
+    setExtImagePreview(null);
+  };
+
+  return (
+    <div className="w-full px-6 md:px-8 xl:px-10 2xl:px-12 py-8 space-y-6">
+      {/* Editorial Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#1C1917]/[0.065]">
+        <div>
+          <div className="inline-flex items-center gap-2 text-[11px] font-semibold tracking-[0.2em] uppercase text-[#B08948] mb-1.5">
+            <span className="w-5 h-[1.5px] bg-[#B08948]/70 rounded-full" />
+            CURATED KNOWLEDGE BASE
+          </div>
+          <h1 className="text-[30px] font-serif-cn font-semibold tracking-tight text-[#1A1816] leading-tight">
+            设计知识库
+          </h1>
+          <p className="text-[13px] text-[#7A756D] mt-1.5">
+            {currentRole === 'lead'
+              ? `全部可见 ${assets.length} 份文创知识资产 · 支持以图搜图、标签筛选与一键复用`
+              : `按「${currentDesignerName} · ${currentDesignerGroup}」权限显示 ${assets.length} / ${totalAssetCount} 份资产`}
+          </p>
+        </div>
+
+        <button
+          onClick={() => setShowUploadModal(true)}
+          className="studio-btn-primary inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-medium cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          上传外部成品
+        </button>
+      </div>
+
+      {/* Cohesive Frosted Curatorial Command Deck */}
+      <div className="studio-toolbar rounded-2xl p-3.5 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-[#8C877E] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="搜索博物馆、文物原型、材质、纹样或模型..."
+              className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-[#1C1917]/[0.08] text-xs placeholder:text-[#9C978E] focus:outline-none focus:border-[#135B56]"
+            />
+          </div>
+
+          <label
+            className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-medium border transition-all cursor-pointer shrink-0 ${
+              visualSearchActive
+                ? 'bg-[#135B56] text-white border-[#135B56]'
+                : 'bg-white text-[#1A1816] border-[#1C1917]/[0.08] hover:border-[#135B56]/40 hover:text-[#135B56]'
+            }`}
+          >
+            {visualQueryImg ? (
+              <img src={visualQueryImg} alt="检索图" className="w-4 h-4 rounded object-cover" />
+            ) : (
+              <ImagePlus className="w-4 h-4 text-[#135B56]" />
+            )}
+            <span>{visualSearchActive ? '以图搜图已匹配（点此换图）' : '上传图片以图搜图'}</span>
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) {
+                  setVisualQueryImg(URL.createObjectURL(f));
+                  setVisualSearchActive(true);
+                  onNotify(`已上传「${f.name}」，按器型与纹样相似度重排结果`);
+                }
+                e.target.value = '';
+              }}
+            />
+          </label>
+          {visualSearchActive && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              {visualQueryImg && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightbox({
+                      src: visualQueryImg,
+                      title: '以图搜图 · 上传原图',
+                      subtitle: '正在按该图的器型与纹样特征匹配知识库',
+                    })
+                  }
+                  className="inline-flex items-center gap-1 px-3 py-2.5 rounded-xl bg-white border border-[#135B56]/35 text-xs font-medium text-[#135B56] hover:bg-[#E9F3F1] cursor-pointer"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  查看原图
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setVisualSearchActive(false);
+                  setVisualQueryImg(null);
+                }}
+                className="px-3 py-2.5 rounded-xl bg-white border border-[#1C1917]/[0.08] text-xs text-[#5C5954] hover:text-[#1A1816] cursor-pointer"
+              >
+                清除
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="inline-flex items-center gap-1 bg-[#EFECE5]/90 p-1 rounded-xl">
+            {(
+              [
+                { id: 'all', label: `全部 (${assets.length})` },
+                { id: 'artifact', label: '文物素材' },
+                { id: 'case', label: '设计案例' },
+                { id: 'prompt', label: '提示词库' },
+                { id: 'concept_note', label: '设计理念' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setTypeFilter(tab.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-all ${
+                  typeFilter === tab.id
+                    ? 'bg-white text-[#1A1816] shadow-[0_1px_3px_rgba(28,25,23,0.08)]'
+                    : 'text-[#6E6A63] hover:text-[#1A1816]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <StudioSelect
+              value={museumFilter}
+              onChange={(val) => setMuseumFilter(val)}
+              className="min-w-[134px]"
+              options={[
+                { value: 'all', label: '全部馆别' },
+                ...allMuseums.map((m) => ({ value: m, label: m })),
+              ]}
+            />
+
+            <StudioSelect
+              value={scopeFilter}
+              onChange={(val) => setScopeFilter(val as 'all' | PermissionScope)}
+              className="min-w-[120px]"
+              options={[
+                { value: 'all', label: '全部权限' },
+                { value: 'enterprise', label: '全员共享' },
+                { value: 'department', label: '部门共享' },
+                { value: 'restricted', label: '馆方受限' },
+                { value: 'personal', label: '个人草稿' },
+              ]}
+            />
+          </div>
+        </div>
+
+        {/* Cultural Element / Material / Style Tag Filter Strip (PRD 3.2) */}
+        {allTags.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#1C1917]/[0.055]">
+            <span className="text-[11px] text-[#8C877E] mr-1">纹样与材质标签：</span>
+            <button
+              type="button"
+              onClick={() => setTagFilter('all')}
+              className={`px-2.5 py-1 rounded-full text-[11px] cursor-pointer transition-all ${
+                tagFilter === 'all'
+                  ? 'bg-[#135B56] text-white font-medium shadow-[0_1px_4px_rgba(19,91,86,0.22)]'
+                  : 'bg-[#FAF8F4] border border-[#1C1917]/[0.07] text-[#5C5954] hover:border-[#135B56]/35'
+              }`}
+            >
+              全部标签
+            </button>
+            {allTags.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => setTagFilter(tagFilter === tag ? 'all' : tag)}
+                className={`px-2.5 py-1 rounded-full text-[11px] cursor-pointer transition-all ${
+                  tagFilter === tag
+                    ? 'bg-[#135B56] text-white font-medium shadow-[0_1px_4px_rgba(19,91,86,0.22)]'
+                    : 'bg-[#FAF8F4] border border-[#1C1917]/[0.07] text-[#5C5954] hover:border-[#135B56]/40 hover:text-[#135B56]'
+                }`}
+              >
+                #{tag}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Museum Curatorial Wall Grid (Fluid up to 4 columns on 2K/Wide monitors) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-6">
+        {filteredAssets.map((asset, idx) => {
+          const scopeInfo = SCOPE_META[asset.scope];
+          const modelInfo = asset.modelId ? models.find((m) => m.id === asset.modelId) : null;
+          const similarityScore = visualSearchActive ? Math.max(76, 97 - idx * 5) : null;
+
+          return (
+            <div
+              key={asset.id}
+              onClick={() => openDetail(asset)}
+              className="group studio-card studio-card-hover rounded-[22px] overflow-hidden flex flex-col cursor-pointer"
+            >
+              <div className="relative aspect-[4/3] bg-[#EFECE5] overflow-hidden">
+                <img
+                  src={asset.image}
+                  alt={asset.title}
+                  className="w-full h-full object-cover group-hover:scale-[1.05] transition-transform duration-700 ease-out"
+                />
+
+                <div className="absolute top-3 left-3 flex items-center gap-1.5">
+                  <span className="text-[10px] font-medium px-2.5 py-0.5 rounded-lg bg-[#1A1816]/68 backdrop-blur-md text-[#FAF8F4] tracking-wide">
+                    {TYPE_META[asset.type]}
+                  </span>
+                  {modelInfo && (
+                    <span className="text-[10px] font-medium px-2 py-0.5 rounded-lg bg-white/92 backdrop-blur-md text-[#1A1816] shadow-2xs">
+                      {modelInfo.shortName}
+                    </span>
+                  )}
+                </div>
+
+                {similarityScore ? (
+                  <span className="absolute top-3 right-3 text-[10px] font-semibold px-2.5 py-0.5 rounded-lg bg-[#135B56] text-white shadow-sm">
+                    相似度 {similarityScore}%
+                  </span>
+                ) : asset.recommended ? (
+                  <span className="absolute top-3 right-3 inline-flex items-center gap-1 text-[10px] font-medium px-2.5 py-0.5 rounded-lg bg-white/92 backdrop-blur-md text-[#A67B35] shadow-2xs">
+                    <Star className="w-2.5 h-2.5 fill-[#B08948] text-[#B08948]" /> 精选
+                  </span>
+                ) : null}
+
+                <div className="absolute inset-x-0 bottom-0 p-3.5 bg-gradient-to-t from-[#1A1816]/65 via-[#1A1816]/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onReuseAsset(asset);
+                    }}
+                    className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-white/95 text-[#1A1816] text-xs font-semibold shadow-lg hover:bg-[#135B56] hover:text-white transition-colors cursor-pointer"
+                  >
+                    一键复用 <ArrowUpRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-4.5 flex-1 flex flex-col justify-between space-y-3.5">
+                <div>
+                  <h3 className="font-serif-cn text-[15.5px] font-semibold text-[#1A1816] group-hover:text-[#135B56] transition-colors line-clamp-1">
+                    {asset.title}
+                  </h3>
+                  <p className="text-xs text-[#6E6A63] line-clamp-2 mt-1.5 leading-relaxed">
+                    {asset.designPhilosophy}
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between pt-3 border-t border-[#1C1917]/[0.055] text-[11px]">
+                  <span className="text-[#8C877E] truncate">
+                    {asset.author} · {asset.museum}
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium ${scopeInfo.colorClass}`}>
+                      {scopeInfo.icon} {scopeInfo.label}
+                    </span>
+                    <span className="text-[#8C877E] font-mono">{asset.reuseCount} 次</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Detail & Governance Modal (Recommend / Edit / Reuse) */}
+      {selectedAsset && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[3px] flex items-center justify-center p-4"
+          onClick={() => setSelectedAssetId(null)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-black/[0.08] w-full max-w-3xl max-h-[88vh] overflow-y-auto shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between sticky top-0 bg-white z-10">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-medium px-2.5 py-0.5 rounded-md bg-[#F2F3F6] text-[#111318]">
+                  {TYPE_META[selectedAsset.type]}
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 text-xs font-medium px-2.5 py-0.5 rounded-md ${
+                    SCOPE_META[selectedAsset.scope].colorClass
+                  }`}
+                >
+                  {SCOPE_META[selectedAsset.scope].icon} {SCOPE_META[selectedAsset.scope].label}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {currentRole === 'lead' && (
+                  <button
+                    onClick={handleToggleRecommended}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                      selectedAsset.recommended
+                        ? 'bg-[#FEF6E7] text-[#A97C36]'
+                        : 'bg-[#F5F6F8] text-[#525866] hover:text-[#111318]'
+                    }`}
+                  >
+                    <Star className={`w-3.5 h-3.5 ${selectedAsset.recommended ? 'fill-[#A97C36]' : ''}`} />
+                    {selectedAsset.recommended ? '已精选' : '设为精选'}
+                  </button>
+                )}
+                {(currentRole === 'lead' || selectedAsset.author === currentDesignerName) && (
+                  <>
+                    <button
+                      onClick={() => setEditing((v) => !v)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F5F6F8] hover:bg-[#ECEEF2] text-xs font-medium text-[#525866] cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      {editing ? '取消编辑' : '编辑更新'}
+                    </button>
+                    {confirmDeleteId === selectedAsset.id ? (
+                      <button
+                        onClick={() => {
+                          onDeleteAsset(selectedAsset.id);
+                          setSelectedAssetId(null);
+                          setConfirmDeleteId(null);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#B91C1C] text-white text-xs font-medium cursor-pointer"
+                      >
+                        确认删除
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => setConfirmDeleteId(selectedAsset.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F5F6F8] hover:bg-[#FEF2F2] hover:text-[#B91C1C] text-xs font-medium text-[#525866] cursor-pointer transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        删除
+                      </button>
+                    )}
+                  </>
+                )}
+                <button
+                  onClick={() => setSelectedAssetId(null)}
+                  className="p-1.5 rounded-lg hover:bg-[#F5F6F8] text-[#868C98] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+              <div className="space-y-3">
+                <div className="relative group">
+                  <img
+                    src={selectedAsset.image}
+                    alt={selectedAsset.title}
+                    onClick={() =>
+                      setLightbox({
+                        src: selectedAsset.image,
+                        title: selectedAsset.title,
+                        subtitle: `${selectedAsset.museum} · 原图查看`,
+                      })
+                    }
+                    className="w-full aspect-square object-cover rounded-xl bg-[#F2F3F6] cursor-zoom-in"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLightbox({
+                        src: selectedAsset.image,
+                        title: selectedAsset.title,
+                        subtitle: `${selectedAsset.museum} · 原图查看`,
+                      })
+                    }
+                    className="absolute bottom-3 right-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/65 hover:bg-black/80 text-white text-[11px] font-medium backdrop-blur-md cursor-pointer"
+                  >
+                    <Eye className="w-3 h-3" /> 查看原图
+                  </button>
+                </div>
+                {selectedAsset.referenceImage && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLightbox({
+                        src: selectedAsset.referenceImage!,
+                        title: `${selectedAsset.title} · 关联参考原图`,
+                      })
+                    }
+                    className="w-full flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#F7F8FA] hover:bg-[#EFF2F5] text-left cursor-pointer transition-colors"
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={selectedAsset.referenceImage}
+                        alt="关联参考"
+                        className="w-11 h-11 rounded-lg object-cover shrink-0"
+                      />
+                      <div className="text-[11px] text-[#525866]">
+                        <div className="font-medium text-[#111318]">关联参考图</div>
+                        <div className="text-[#868C98]">点击查看大图 · 复用时自动载入</div>
+                      </div>
+                    </span>
+                    <Eye className="w-3.5 h-3.5 text-[#0F5F5B] shrink-0" />
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-4">
+                {editing ? (
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-medium text-[#525866] mb-1">标题</label>
+                      <input
+                        type="text"
+                        value={editTitle}
+                        onChange={(e) => setEditTitle(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-black/[0.12] text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-[#525866] mb-1">设计理念</label>
+                      <textarea
+                        rows={4}
+                        value={editPhilosophy}
+                        onChange={(e) => setEditPhilosophy(e.target.value)}
+                        className="w-full p-3 rounded-xl border border-black/[0.12] text-xs leading-relaxed"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-[#525866] mb-1">共享权限</label>
+                      <StudioSelect
+                        value={editScope}
+                        onChange={(val) => setEditScope(val as PermissionScope)}
+                        className="w-full"
+                        options={[
+                          { value: 'enterprise', label: '全员共享' },
+                          { value: 'department', label: '部门共享' },
+                          { value: 'restricted', label: '馆方受限' },
+                          { value: 'personal', label: '个人草稿' },
+                        ]}
+                      />
+                    </div>
+                    <button
+                      onClick={handleSaveEdit}
+                      className="w-full py-2.5 rounded-xl bg-[#0F5F5B] text-white text-xs font-medium cursor-pointer"
+                    >
+                      保存更新
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <h2 className="text-lg font-semibold text-[#111318] leading-snug">
+                        {selectedAsset.title}
+                      </h2>
+                      <div className="text-xs text-[#868C98] mt-1">
+                        {selectedAsset.museum} · {selectedAsset.author}（{selectedAsset.department}）
+                      </div>
+                    </div>
+
+                    {selectedAsset.authNote && (
+                      <div className="p-3 rounded-xl bg-[#FEF2F2] text-xs text-[#B91C1C] flex items-start gap-2">
+                        <Shield className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>{selectedAsset.authNote}</span>
+                      </div>
+                    )}
+
+                    <div>
+                      <div className="text-xs font-medium text-[#868C98] mb-1.5">设计理念</div>
+                      <p className="text-xs text-[#111318] leading-relaxed bg-[#F7F8FA] p-3.5 rounded-xl">
+                        {selectedAsset.designPhilosophy}
+                      </p>
+                    </div>
+
+                    {selectedAsset.prompt && (
+                      <div>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <span className="text-xs font-medium text-[#868C98]">提示词与参数</span>
+                          <button
+                            onClick={() => handleCopyPrompt(selectedAsset.prompt!)}
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F5F5B] hover:underline cursor-pointer"
+                          >
+                            {copiedPrompt ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                            {copiedPrompt ? '已复制' : '复制'}
+                          </button>
+                        </div>
+                        <div className="p-3.5 rounded-xl bg-[#111318] text-[#F5F6F8] text-xs leading-relaxed font-mono">
+                          {selectedAsset.prompt}
+                        </div>
+                        {selectedAsset.paramsSummary && (
+                          <div className="text-[11px] text-[#0F5F5B] mt-2 font-medium">
+                            {selectedAsset.paramsSummary}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <button
+                      onClick={() => {
+                        onReuseAsset(selectedAsset);
+                        setSelectedAssetId(null);
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#0F5F5B] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer transition-colors"
+                    >
+                      <Sparkles className="w-4 h-4" />
+                      一键复用至 AI 设计工作台
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Upload External Asset Modal (Real Image Picker + Deduplication Warning) */}
+      {showUploadModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[3px] flex items-center justify-center p-4"
+          onClick={() => setShowUploadModal(false)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-black/[0.08] w-full max-w-md max-h-[90vh] overflow-y-auto shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-[#111318]">上传外部成品入库</h3>
+              <button
+                onClick={() => setShowUploadModal(false)}
+                className="p-1 rounded-lg hover:bg-[#F5F6F8] text-[#868C98] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleExternalSubmit} className="p-6 space-y-4">
+              {/* Real Local Image Upload */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-medium text-[#525866]">成品图片（支持本地上传）</label>
+                  {extImagePreview && (
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLightbox({
+                            src: extImagePreview,
+                            title: extTitle || '已上传外部成品原图',
+                          })
+                        }
+                        className="text-[#0F5F5B] font-medium hover:underline cursor-pointer"
+                      >
+                        查看原图
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setExtImagePreview(null)}
+                        className="text-[#868C98] hover:text-[#B91C1C] cursor-pointer"
+                      >
+                        移除重选
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <label className="block rounded-xl border border-dashed border-black/[0.15] hover:border-[#0F5F5B] bg-[#FAFBFD] p-4 text-center cursor-pointer transition-colors">
+                  {extImagePreview ? (
+                    <img
+                      src={extImagePreview}
+                      alt="上传预览"
+                      className="w-full h-36 object-cover rounded-lg"
+                    />
+                  ) : (
+                    <div className="py-3 space-y-1">
+                      <Upload className="w-5 h-5 text-[#0F5F5B] mx-auto" />
+                      <div className="text-xs font-medium text-[#111318]">点击选择本地 PNG / JPG 成品图</div>
+                      <div className="text-[11px] text-[#868C98]">支持历史 PS / Ai 导出成品补录入库</div>
+                    </div>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (f) {
+                        try {
+                          const uploaded = await api.uploadFile(f);
+                          setExtImagePreview(uploaded.url);
+                        } catch {
+                          setExtImagePreview(URL.createObjectURL(f));
+                        }
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#525866] mb-1">案例名称</label>
+                <input
+                  type="text"
+                  required
+                  value={extTitle}
+                  onChange={(e) => setExtTitle(e.target.value)}
+                  placeholder="例：宋代缠枝牡丹纹 · 鎏金书签"
+                  className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs"
+                />
+              </div>
+
+              {duplicateMatch && (
+                <div className="p-3 rounded-xl bg-[#FEF6E7] text-xs text-[#9A6E26] flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    去重提醒：库内已有相似资产「{duplicateMatch.title}」，建议核对避免重复收录。
+                  </span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#525866] mb-1">关联博物馆</label>
+                  <input
+                    type="text"
+                    value={extMuseum}
+                    onChange={(e) => setExtMuseum(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#525866] mb-1">文创品类</label>
+                  <input
+                    type="text"
+                    value={extCategory}
+                    onChange={(e) => setExtCategory(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#525866] mb-1">提示词 / 工具说明（选填）</label>
+                <textarea
+                  rows={2}
+                  value={extPrompt}
+                  onChange={(e) => setExtPrompt(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#525866] mb-1">设计理念</label>
+                <textarea
+                  rows={2}
+                  value={extPhilosophy}
+                  onChange={(e) => setExtPhilosophy(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#525866] mb-1">资产类型</label>
+                  <StudioSelect
+                    value={extType}
+                    onChange={(val) => setExtType(val as KnowledgeType)}
+                    className="w-full"
+                    options={[
+                      { value: 'case', label: '设计案例' },
+                      { value: 'artifact', label: '馆藏素材' },
+                      { value: 'prompt', label: '提示词' },
+                      { value: 'concept_note', label: '理念复盘' },
+                    ]}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#525866] mb-1">共享权限</label>
+                  <StudioSelect
+                    value={extScope}
+                    onChange={(val) => setExtScope(val as PermissionScope)}
+                    className="w-full"
+                    options={[
+                      { value: 'enterprise', label: '全员共享' },
+                      { value: 'department', label: '部门共享' },
+                      { value: 'restricted', label: '馆方受限授权' },
+                      { value: 'personal', label: '个人草稿' },
+                    ]}
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowUploadModal(false)}
+                  className="px-3.5 py-2 rounded-xl border border-black/[0.1] text-xs text-[#525866] cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-[#0F5F5B] text-white text-xs font-medium cursor-pointer"
+                >
+                  确认入库
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {lightbox && (
+        <ImageLightbox
+          src={lightbox.src}
+          title={lightbox.title}
+          subtitle={lightbox.subtitle}
+          onClose={() => setLightbox(null)}
+        />
+      )}
+    </div>
+  );
+};

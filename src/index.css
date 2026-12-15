@@ -1,0 +1,153 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-app: #F5F3EE;
+    --bg-sidebar: #FAF8F4;
+    --bg-surface: #FFFFFF;
+    --bg-surface-soft: #FAF9F6;
+    --bg-canvas: #EFECE5;
+    --border-hairline: rgba(26, 29, 28, 0.07);
+    --ink-primary: #1A1D1C;
+    --ink-secondary: #545956;
+    --ink-muted: #868B87;
+    --brand: #135B56;
+    --brand-hover: #0E4743;
+    --brand-soft: #E9F3F1;
+    --gold: #B08948;
+    --gold-soft: #FBF5E8;
+  }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+    background-color: var(--bg-app);
+    background-image:
+      radial-gradient(ellipse 70% 45% at 88% -5%, rgba(19, 91, 86, 0.045), transparent 65%),
+      radial-gradient(ellipse 55% 40% at 15% 105%, rgba(176, 137, 72, 0.05), transparent 60%);
+    background-attachment: fixed;
+    color: var(--ink-primary);
+    font-feature-settings: "tnum" on, "lnum" on;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .font-serif-cn {
+    font-family: "Songti SC", "STSong", "Noto Serif SC", "SimSun", Georgia, serif;
+  }
+}
+
+/* Warm museum-studio dot-grid canvas (gallery + Figma Pro feel) */
+.bg-studio-grid {
+  background-color: #EFECE5;
+  background-image:
+    radial-gradient(rgba(26, 29, 28, 0.085) 1px, transparent 1px),
+    radial-gradient(ellipse 65% 55% at 50% 45%, rgba(255, 255, 255, 0.42), transparent 72%);
+  background-size: 22px 22px, 100% 100%;
+}
+
+/* Subtle warm checkerboard for transparent PNG / PSD export preview */
+.bg-checkerboard {
+  background-color: #FCFBF9;
+  background-image:
+    linear-gradient(45deg, #EFECE6 25%, transparent 25%),
+    linear-gradient(-45deg, #EFECE6 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #EFECE6 75%),
+    linear-gradient(-45deg, transparent 75%, #EFECE6 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
+}
+
+/* Elevated gallery card surface with top inner specular highlight */
+.studio-card {
+  background: linear-gradient(180deg, #FFFFFF 0%, #FDFCFA 100%);
+  border: 1px solid rgba(28, 25, 23, 0.075);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 1px 2px rgba(28, 25, 23, 0.03),
+    0 10px 28px -12px rgba(28, 25, 23, 0.07);
+}
+
+.studio-card-hover {
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.22s ease;
+}
+
+.studio-card-hover:hover {
+  transform: translateY(-3px);
+  border-color: rgba(19, 91, 86, 0.26);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 6px 16px -4px rgba(28, 25, 23, 0.06),
+    0 22px 44px -12px rgba(19, 91, 86, 0.13);
+}
+
+/* Sculpted celadon primary CTA button */
+.studio-btn-primary {
+  background: linear-gradient(180deg, #176A64 0%, #104E49 100%);
+  color: #FFFFFF;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 2px 6px rgba(16, 78, 73, 0.22),
+    0 8px 20px -6px rgba(16, 78, 73, 0.32);
+  transition: transform 0.18s ease, box-shadow 0.2s ease, filter 0.2s ease;
+}
+
+.studio-btn-primary:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 4px 12px rgba(16, 78, 73, 0.26),
+    0 12px 24px -6px rgba(16, 78, 73, 0.38);
+}
+
+.studio-btn-primary:active {
+  transform: translateY(0);
+}
+
+/* Frosted editorial toolbar surface */
+.studio-toolbar {
+  background: rgba(255, 254, 251, 0.86);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(28, 25, 23, 0.07);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 2px 10px -4px rgba(28, 25, 23, 0.05);
+}
+
+/* Refined custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(26, 29, 28, 0.13);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(26, 29, 28, 0.26);
+}
+
+/* Custom studio range slider */
+input[type="range"].studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: #DCD8CE;
+  outline: none;
+}
+input[type="range"].studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #135B56;
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 1px 4px rgba(26, 29, 28, 0.28);
+  cursor: pointer;
+}

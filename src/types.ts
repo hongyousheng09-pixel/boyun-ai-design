@@ -1,0 +1,196 @@
+export type NavTab = 'tasks' | 'workbench' | 'knowledge' | 'team' | 'models';
+
+export type UserRole = 'lead' | 'designer';
+
+export type ModelId = 'liblib' | 'jimeng' | 'doubao' | 'chatgpt' | 'roco';
+
+export type DesignStage = 'lineart' | 'concept' | 'deepen' | 'archive';
+
+export type TaskStatus = 'pending' | 'in_progress' | 'completed';
+
+export type PermissionScope = 'personal' | 'department' | 'enterprise' | 'restricted';
+
+export type KnowledgeType = 'artifact' | 'case' | 'prompt' | 'concept_note';
+
+export type KeyAuthMode = 'enterprise_pool' | 'personal_byok';
+
+export type KeyPriority = 'company_first' | 'personal_first';
+
+export interface ModelApiConfig {
+  keyMode: KeyAuthMode;
+  keyPriority?: KeyPriority;
+  endpoint: string;
+  apiKey: string;
+  personalApiKey?: string;
+  personalSecretKey?: string;
+  personalWorkflowId?: string;
+  usePersonalOverride?: boolean;
+  monthlyQuotaPerUser?: number;
+  secretKey?: string;
+  modelVersion?: string;
+  workflowLineartId?: string;
+  workflowDeepenId?: string;
+  timeoutSec: number;
+  disableTraining: boolean;
+  lastTestedAt?: string;
+  lastLatencyMs?: number;
+}
+
+export interface AIModelConfig {
+  id: ModelId;
+  name: string;
+  shortName: string;
+  tagline: string;
+  billing: string;
+  status: 'connected' | 'degraded';
+  bestFor: string[];
+  autoRouteStages: string[];
+  accentColor: string;
+  avgLatencySec: number;
+  pilotCallsThisWeek: number;
+  enabled: boolean;
+  apiConfig: ModelApiConfig;
+}
+
+export type EmployeeStatus = 'active' | 'disabled';
+
+export interface PilotDesigner {
+  id: string;
+  name: string;
+  email: string;
+  password: string;
+  role: UserRole;
+  status: EmployeeStatus;
+  phone?: string;
+  lastLoginAt?: string;
+  avatarInitials: string;
+  group: string;
+  specialty: string;
+  software: string[];
+  activeTasks: number;
+  completedTasks: number;
+  avgLineartHours: number; // after AI
+  avgDeepenHours: number;  // after AI
+  knowledgeContributions: number;
+}
+
+export interface ConceptVariant {
+  id: string;
+  title: string;
+  styleTag: string;
+  image: string;
+  modelId: ModelId;
+  prompt: string;
+  seed: number;
+  aspectRatio: string;
+  createdAt: string;
+  isMaster?: boolean;
+  notes?: string;
+}
+
+export interface ConsistencyProfile {
+  locked: boolean;
+  masterConceptId: string;
+  silhouette: string;
+  motifPlacement: string;
+  colorPalette: { name: string; hex: string }[];
+  materialFinish: string;
+  immutableElements: string[];
+  seedLock: number;
+  refWeight: number;
+}
+
+export interface VersionSnapshot {
+  id: string;
+  version: string;
+  stage: DesignStage;
+  title: string;
+  image: string;
+  modelId: ModelId;
+  author: string;
+  timestamp: string;
+  note: string;
+  archivedToKB?: boolean;
+}
+
+export interface ElementPin {
+  id: string;
+  x: number; // percentage 0-100
+  y: number; // percentage 0-100
+  label: string;
+  detail: string;
+}
+
+export interface RevisionNote {
+  id: string;
+  source: string;
+  content: string;
+  versionRef: string;
+  resolved: boolean;
+}
+
+export interface DesignTask {
+  id: string;
+  code: string;
+  title: string;
+  museum: string;
+  artifactName: string;
+  dynasty: string;
+  authScope: 'project_only' | 'enterprise_shared';
+  category: string;
+  materials: string[];
+  constraints: string;
+  brief: string;
+  meetingNotesFile?: string;
+  meetingNotesUrl?: string;
+  elementPins?: ElementPin[];
+  revisionNotes?: RevisionNote[];
+  assigneeId: string;
+  dispatchedBy: string;
+  dispatchedAt: string;
+  dueDate: string;
+  priority: '高' | '中' | '普通';
+  status: TaskStatus;
+  stage: DesignStage;
+  artifactImage: string;
+  artifactFileName?: string;
+  defaultArtifactImage?: string;
+  sketchImage?: { name: string; url: string };
+  customRefImage?: { name: string; url: string };
+  lineartImage: string;
+  concepts: ConceptVariant[];
+  consistency: ConsistencyProfile;
+  multiviewImage: string;
+  packagingImage: string;
+  inpaintBeforeImage: string;
+  inpaintAfterImage: string;
+  versions: VersionSnapshot[];
+  baselineLineartHours: number;
+  actualLineartHours: number;
+  baselineDeepenHours: number;
+  actualDeepenHours: number;
+}
+
+export interface KnowledgeAsset {
+  id: string;
+  type: KnowledgeType;
+  title: string;
+  museum: string;
+  dynasty?: string;
+  category: string;
+  tags: string[];
+  image: string;
+  referenceImage?: string;
+  prompt?: string;
+  negativePrompt?: string;
+  modelId?: ModelId;
+  paramsSummary?: string;
+  designPhilosophy: string;
+  author: string;
+  department: string;
+  scope: PermissionScope;
+  authNote?: string;
+  createdAt: string;
+  reuseCount: number;
+  recommended?: boolean;
+}

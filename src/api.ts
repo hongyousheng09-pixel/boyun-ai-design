@@ -1,0 +1,358 @@
+import type {
+  AIModelConfig,
+  ConceptVariant,
+  DesignTask,
+  KnowledgeAsset,
+  ModelId,
+  PilotDesigner,
+} from './types';
+
+const TOKEN_KEY = 'boyun_auth_token_v2';
+
+export function getAuthToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setAuthToken(token: string, remember: boolean) {
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(TOKEN_KEY);
+    if (!token) return;
+    if (remember) {
+      localStorage.setItem(TOKEN_KEY, token);
+    } else {
+      sessionStorage.setItem(TOKEN_KEY, token);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearAuthToken() {
+  setAuthToken('', false);
+}
+
+async function apiFetch<T = unknown>(
+  url: string,
+  options: RequestInit = {}
+): Promise<T> {
+  const token = getAuthToken();
+  const headers: Record<string, string> = {
+    ...(options.headers as Record<string, string> | undefined),
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  if (!(options.body instanceof FormData) && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  const res = await fetch(url, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401 && !url.includes('/api/auth/login')) {
+      clearAuthToken();
+    }
+    throw new Error(data?.error || `请求失败（HTTP ${res.status}）`);
+  }
+  return data as T;
+}
+
+export interface AiCallLogRecord {
+  id: string;
+  user_id: string;
+  user_name: string;
+  task_id: string;
+  task_title: string;
+  action: string;
+  model_id: ModelId;
+  key_source: string;
+  execution_mode: string;
+  status: string;
+  latency_ms: number;
+  prompt_summary: string;
+  result_url: string;
+  error_message: string;
+  created_at: string;
+}
+
+export interface RuntimeMetrics {
+  totalCalls7d: number;
+  successRate: number;
+  avgLatencyMs: number;
+  uploadCount: number;
+  storageLabel: string;
+  configuredCompanyKeys: number;
+}
+
+export interface BootstrapResponse {
+  user: PilotDesigner;
+  groups: string[];
+  employees: PilotDesigner[];
+  tasks: DesignTask[];
+  knowledge: KnowledgeAsset[];
+  totalKnowledgeCount: number;
+  models: AIModelConfig[];
+  callLogs: AiCallLogRecord[];
+  metrics?: RuntimeMetrics;
+}
+
+export const api = {
+  // Auth
+  getCaptcha: () =>
+    apiFetch<{ captchaId: string; svgDataUrl: string }>('/api/auth/captcha'),
+
+  login: (payload: {
+    email: string;
+    password: string;
+    captchaId: string;
+    captchaCode: string;
+    remember: boolean;
+  }) =>
+    apiFetch<{ token: string; user: PilotDesigner }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  logout: () => apiFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+
+  changePassword: (oldPassword: string, newPassword: string) =>
+    apiFetch<{ ok: boolean }>('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ oldPassword, newPassword }),
+    }),
+
+  bootstrap: () => apiFetch<BootstrapResponse>('/api/bootstrap'),
+
+  // Real file uploads
+  uploadFile: async (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return apiFetch<{ url: string; filename: string; size: number }>('/api/uploads', {
+      method: 'POST',
+      body: form,
+    });
+  },
+
+  uploadDataUrl: (dataUrl: string, prefix = 'img') =>
+    apiFetch<{ url: string; filename: string }>('/api/uploads', {
+      method: 'POST',
+      body: JSON.stringify({ dataUrl, prefix }),
+    }),
+
+  // Tasks
+  createTask: (task: DesignTask) =>
+    apiFetch<{ task: DesignTask }>('/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify(task),
+    }),
+
+  updateTask: (task: DesignTask) =>
+    apiFetch<{ task: DesignTask }>(`/api/tasks/${encodeURIComponent(task.id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(task),
+    }),
+
+  reassignTask: (taskId: string, assigneeId: string) =>
+    apiFetch<{ task: DesignTask }>(`/api/tasks/${encodeURIComponent(taskId)}/reassign`, {
+      method: 'POST',
+      body: JSON.stringify({ assigneeId }),
+    }),
+
+  deleteTask: (taskId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/tasks/${encodeURIComponent(taskId)}`, {
+      method: 'DELETE',
+    }),
+
+  clearSampleData: () =>
+    apiFetch<{ ok: boolean }>('/api/admin/clear-samples', {
+      method: 'POST',
+    }),
+
+  // Knowledge
+  createKnowledge: (asset: KnowledgeAsset) =>
+    apiFetch<{ asset: KnowledgeAsset }>('/api/knowledge', {
+      method: 'POST',
+      body: JSON.stringify(asset),
+    }),
+
+  updateKnowledge: (asset: KnowledgeAsset) =>
+    apiFetch<{ asset: KnowledgeAsset }>(`/api/knowledge/${encodeURIComponent(asset.id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(asset),
+    }),
+
+  reuseKnowledge: (id: string) =>
+    apiFetch<{ asset: KnowledgeAsset }>(`/api/knowledge/${encodeURIComponent(id)}/reuse`, {
+      method: 'POST',
+    }),
+
+  deleteKnowledge: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/knowledge/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  // Employees & Groups
+  createEmployee: (emp: PilotDesigner) =>
+    apiFetch<{ employee: PilotDesigner }>('/api/employees', {
+      method: 'POST',
+      body: JSON.stringify(emp),
+    }),
+
+  updateEmployee: (emp: PilotDesigner) =>
+    apiFetch<{ employee: PilotDesigner }>(`/api/employees/${encodeURIComponent(emp.id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(emp),
+    }),
+
+  resetEmployeePassword: (id: string, newPassword: string) =>
+    apiFetch<{ ok: boolean }>(`/api/employees/${encodeURIComponent(id)}/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify({ newPassword }),
+    }),
+
+  toggleEmployeeStatus: (id: string) =>
+    apiFetch<{ employee: PilotDesigner }>(`/api/employees/${encodeURIComponent(id)}/toggle-status`, {
+      method: 'POST',
+    }),
+
+  deleteEmployee: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/employees/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  addGroup: (name: string) =>
+    apiFetch<{ groups: string[] }>('/api/groups', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+
+  renameGroup: (oldName: string, newName: string) =>
+    apiFetch<{ groups: string[] }>(`/api/groups/${encodeURIComponent(oldName)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ newName }),
+    }),
+
+  deleteGroup: (name: string) =>
+    apiFetch<{ groups: string[] }>(`/api/groups/${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+    }),
+
+  // Models & AES-256 Key Vault
+  getModels: () =>
+    apiFetch<{ models: AIModelConfig[]; callLogs: AiCallLogRecord[]; metrics?: RuntimeMetrics }>(
+      '/api/models'
+    ),
+
+  toggleModel: (id: ModelId) =>
+    apiFetch<{ models: AIModelConfig[] }>(`/api/models/${encodeURIComponent(id)}/toggle`, {
+      method: 'PATCH',
+    }),
+
+  saveModelConfig: (
+    id: ModelId,
+    cfg: {
+      endpoint?: string;
+      companyApiKey?: string;
+      companySecretKey?: string;
+      personalApiKey?: string;
+      personalSecretKey?: string;
+      personalWorkflowId?: string;
+      keyPriority?: 'company_first' | 'personal_first';
+      modelVersion?: string;
+      workflowLineartId?: string;
+      workflowDeepenId?: string;
+      monthlyQuotaPerUser?: number;
+      timeoutSec?: number;
+      disableTraining?: boolean;
+      lastTestedAt?: string;
+      lastLatencyMs?: number;
+    }
+  ) =>
+    apiFetch<{ models: AIModelConfig[] }>(`/api/models/${encodeURIComponent(id)}/config`, {
+      method: 'PUT',
+      body: JSON.stringify(cfg),
+    }),
+
+  testModelConnection: (
+    id: ModelId,
+    payload: { endpoint?: string; apiKey?: string; secretKey?: string; modelVersion?: string }
+  ) =>
+    apiFetch<{ ok: boolean; latencyMs: number; message: string }>(
+      `/api/models/${encodeURIComponent(id)}/test`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  // Real AI Gateway Execution
+  aiChat: (payload: {
+    taskId?: string;
+    taskTitle?: string;
+    museum?: string;
+    artifactName?: string;
+    dynasty?: string;
+    category?: string;
+    modelId?: ModelId;
+    messages: { role: 'user' | 'assistant'; content: string }[];
+  }) =>
+    apiFetch<{ reply: string; executionMode: string; keySource: string; latencyMs: number }>(
+      '/api/ai/chat',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  aiGenerate: (payload: {
+    taskId: string;
+    modelId: ModelId;
+    prompt: string;
+    negativePrompt?: string;
+    aspectRatio?: string;
+    styleTag?: string;
+    fallbackImage?: string;
+  }) =>
+    apiFetch<{
+      variant: ConceptVariant;
+      task: DesignTask | null;
+      executionMode: string;
+      keySource: string;
+      latencyMs: number;
+      notice: string;
+    }>('/api/ai/generate', { method: 'POST', body: JSON.stringify(payload) }),
+
+  aiInpaint: (payload: {
+    taskId: string;
+    modelId: ModelId;
+    sourceImageUrl: string;
+    maskDataUrl?: string;
+    localCompositeDataUrl?: string;
+    prompt: string;
+    keepPrompt?: string;
+    glazeName?: string;
+  }) =>
+    apiFetch<{
+      resultUrl: string;
+      task: DesignTask | null;
+      executionMode: string;
+      keySource: string;
+      latencyMs: number;
+      notice: string;
+    }>('/api/ai/inpaint', { method: 'POST', body: JSON.stringify(payload) }),
+
+  aiLineart: (payload: {
+    taskId: string;
+    style: string;
+    denoise: number;
+    localLineartDataUrl?: string;
+  }) =>
+    apiFetch<{
+      resultUrl: string;
+      task: DesignTask | null;
+      executionMode: string;
+      latencyMs: number;
+    }>('/api/ai/lineart', { method: 'POST', body: JSON.stringify(payload) }),
+};

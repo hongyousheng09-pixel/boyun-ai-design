@@ -1,0 +1,1138 @@
+import React, { useState, useEffect } from 'react';
+import {
+  Plus,
+  Send,
+  ArrowUpRight,
+  Clock,
+  Shield,
+  X,
+  UserRoundPen,
+  Search,
+  Paperclip,
+  Trash2,
+  Pencil,
+  Upload,
+  Eye,
+} from 'lucide-react';
+import type { DesignStage, DesignTask, PilotDesigner, TaskStatus, UserRole } from '../types';
+import { ImageLightbox } from './ImageLightbox';
+import { StudioSelect } from './StudioSelect';
+import { getCategoryWorkflowPreset } from '../utils/workflowPresets';
+import { api } from '../api';
+
+interface TaskDispatchViewProps {
+  tasks: DesignTask[];
+  designers: PilotDesigner[];
+  groups?: string[];
+  currentRole: UserRole;
+  currentDesignerId: string;
+  currentUserName?: string;
+  initialDesignerFilter?: string;
+  onClearInitialDesignerFilter?: () => void;
+  onOpenInWorkbench: (taskId: string, stage?: DesignStage) => void;
+  onCreateTask: (newTask: DesignTask) => void;
+  onReassignTask: (taskId: string, newDesignerId: string) => void;
+  onUpdateTaskStatus: (taskId: string, status: TaskStatus) => void;
+  onUpdateTask: (updated: DesignTask) => void;
+  onDeleteTask: (taskId: string) => void;
+  onClearSampleData?: () => void;
+}
+
+const STAGE_META: Record<DesignStage, { label: string; idx: number }> = {
+  lineart: { label: '素材与线稿', idx: 1 },
+  concept: { label: '概念生成', idx: 2 },
+  deepen: { label: '深化出图', idx: 3 },
+  archive: { label: '导出与沉淀', idx: 4 },
+};
+
+const PROTOTYPE_PRESETS = [
+  {
+    name: '南宋龙泉窑粉青釉刻莲瓣纹碗',
+    museum: '浙江省博物馆',
+    dynasty: '南宋',
+    artifactImage: '/assets/artifact_celadon.jpg',
+    lineartImage: '/assets/lineart_celadon.jpg',
+    defaultConcept: '/assets/concept_celadon_a.jpg',
+    multiview: '/assets/multiview_celadon.jpg',
+    packaging: '/assets/packaging_celadon.jpg',
+  },
+  {
+    name: '唐葡萄花鸟纹银香囊',
+    museum: '陕西历史博物馆',
+    dynasty: '盛唐',
+    artifactImage: '/assets/artifact_tang_sachet.jpg',
+    lineartImage: '/assets/lineart_tang_sachet.jpg',
+    defaultConcept: '/assets/jewelry_tang_sachet.jpg',
+    multiview: '/assets/jewelry_tang_sachet.jpg',
+    packaging: '/assets/packaging_celadon.jpg',
+  },
+  {
+    name: '北宋青绿山水长卷意象',
+    museum: '故宫博物院公共纹样',
+    dynasty: '北宋',
+    artifactImage: '/assets/concept_landscape_tea.jpg',
+    lineartImage: '/assets/lineart_celadon.jpg',
+    defaultConcept: '/assets/concept_landscape_tea.jpg',
+    multiview: '/assets/concept_landscape_tea.jpg',
+    packaging: '/assets/packaging_celadon.jpg',
+  },
+];
+
+export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
+  tasks,
+  designers,
+  groups = [],
+  currentRole,
+  currentDesignerId,
+  currentUserName = '张总监',
+  initialDesignerFilter = 'all',
+  onClearInitialDesignerFilter,
+  onOpenInWorkbench,
+  onCreateTask,
+  onReassignTask,
+  onUpdateTaskStatus,
+  onUpdateTask,
+  onDeleteTask,
+  onClearSampleData,
+}) => {
+  const [statusFilter, setStatusFilter] = useState<'all' | TaskStatus>('all');
+  const [groupFilter, setGroupFilter] = useState<string>('all');
+  const [designerFilter, setDesignerFilter] = useState<string>(initialDesignerFilter);
+
+  useEffect(() => {
+    if (initialDesignerFilter && initialDesignerFilter !== 'all') {
+      setOnlyMine(false);
+      setDesignerFilter(initialDesignerFilter);
+      onClearInitialDesignerFilter?.();
+    }
+  }, [initialDesignerFilter]);
+  const [searchText, setSearchText] = useState('');
+  const [onlyMine, setOnlyMine] = useState<boolean>(false);
+  const [showCreateDrawer, setShowCreateDrawer] = useState<boolean>(false);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [reassigningTaskId, setReassigningTaskId] = useState<string | null>(null);
+  const [confirmDeleteTaskId, setConfirmDeleteTaskId] = useState<string | null>(null);
+  const [meetingNotesFile, setMeetingNotesFile] = useState<string>('');
+  const [customArtifactUrl, setCustomArtifactUrl] = useState<string | null>(null);
+  const [customArtifactName, setCustomArtifactName] = useState<string>('');
+  const [customMuseumName, setCustomMuseumName] = useState<string>('浙江省博物馆');
+  const [previewLightbox, setPreviewLightbox] = useState<{ src: string; title: string } | null>(null);
+
+  const assignableDesigners = designers.filter((d) => d.status === 'active');
+  const defaultAssigneeId =
+    assignableDesigners.find((d) => d.role === 'designer')?.id ??
+    assignableDesigners[0]?.id ??
+    designers[0]?.id ??
+    'd-01';
+
+  // Form state
+  const [presetIdx, setPresetIdx] = useState(0);
+  const [title, setTitle] = useState('');
+  const [category, setCategory] = useState('冰箱贴 / 金属文创');
+  const [customCategories, setCustomCategories] = useState<string[]>([
+    '冰箱贴 / 金属文创',
+    '饰品 / 鎏金耳饰',
+    '礼盒包装 / 艺术字',
+    '茶具器物 / 陶瓷摆件',
+    '国风文具 / 书签折扇',
+  ]);
+  const [addingCustomCat, setAddingCustomCat] = useState(false);
+  const [newCatInput, setNewCatInput] = useState('');
+  const [materials, setMaterials] = useState('仿古镀金锌合金、半透冷珐琅');
+  const [constraints, setConstraints] = useState('外径 68mm，保留核心纹样比例；需输出 Ai 矢量线稿与 PS 分层稿');
+  const [brief, setBrief] = useState('');
+  const [assigneeId, setAssigneeId] = useState(defaultAssigneeId);
+  const [priority, setPriority] = useState<'高' | '中' | '普通'>('高');
+  const [authScope, setAuthScope] = useState<'project_only' | 'enterprise_shared'>('project_only');
+  const [dueDate, setDueDate] = useState('2026-12-22');
+  const [startStageMode, setStartStageMode] = useState<'auto' | 'lineart' | 'concept' | 'deepen'>('auto');
+
+  const isLead = currentRole === 'lead';
+  const getDesigner = (id: string) => designers.find((d) => d.id === id) ?? designers[0];
+  const allGroups = Array.from(new Set([...groups, ...designers.map((d) => d.group)]));
+
+  const filteredTasks = tasks.filter((t) => {
+    if (statusFilter !== 'all' && t.status !== statusFilter) return false;
+    if (onlyMine && t.assigneeId !== currentDesignerId) return false;
+    if (isLead && !onlyMine && designerFilter !== 'all' && t.assigneeId !== designerFilter) return false;
+    if (isLead && groupFilter !== 'all' && getDesigner(t.assigneeId).group !== groupFilter) return false;
+    if (searchText.trim()) {
+      const q = searchText.trim().toLowerCase();
+      if (!`${t.title} ${t.museum} ${t.artifactName} ${t.code} ${t.category}`.toLowerCase().includes(q)) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  const openCreateModal = () => {
+    setEditingTaskId(null);
+    setPresetIdx(0);
+    setTitle('');
+    setCategory('冰箱贴 / 金属文创');
+    setMaterials('仿古镀金锌合金、半透冷珐琅');
+    setConstraints('外径 68mm，保留核心纹样比例；需输出 Ai 矢量线稿与 PS 分层稿');
+    setBrief('');
+    setAssigneeId(defaultAssigneeId);
+    setPriority('高');
+    setAuthScope('project_only');
+    setDueDate('2026-12-22');
+    setMeetingNotesFile('');
+    setCustomArtifactUrl(null);
+    setCustomArtifactName('');
+    setAddingCustomCat(false);
+    setNewCatInput('');
+    setShowCreateDrawer(true);
+  };
+
+  const openEditModal = (t: DesignTask) => {
+    setEditingTaskId(t.id);
+    setTitle(t.title);
+    setCategory(t.category);
+    if (!customCategories.includes(t.category)) {
+      setCustomCategories((prev) => [...prev, t.category]);
+    }
+    setAddingCustomCat(false);
+    setNewCatInput('');
+    setMaterials(t.materials.join('、'));
+    setConstraints(t.constraints);
+    setBrief(t.brief);
+    setAssigneeId(t.assigneeId);
+    setPriority(t.priority);
+    setAuthScope(t.authScope);
+    setDueDate(t.dueDate);
+    setMeetingNotesFile(t.meetingNotesFile || '');
+    setCustomArtifactUrl(t.artifactImage);
+    setCustomArtifactName(t.artifactName);
+    setCustomMuseumName(t.museum);
+    setShowCreateDrawer(true);
+  };
+
+  const handleDispatchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (editingTaskId) {
+      const target = tasks.find((t) => t.id === editingTaskId);
+      if (target) {
+        onUpdateTask({
+          ...target,
+          title: title.trim() || target.title,
+          category,
+          materials: materials.split(/[、,，]/).map((s) => s.trim()).filter(Boolean),
+          constraints,
+          brief: brief.trim() || target.brief,
+          assigneeId,
+          priority,
+          authScope,
+          dueDate,
+          artifactImage: customArtifactUrl || target.artifactImage,
+          artifactFileName: customArtifactUrl
+            ? customArtifactName.trim() || target.artifactFileName
+            : target.artifactFileName,
+          meetingNotesFile: meetingNotesFile || undefined,
+        });
+      }
+      setShowCreateDrawer(false);
+      setEditingTaskId(null);
+      return;
+    }
+    const preset = PROTOTYPE_PRESETS[presetIdx];
+    const finalArtifactImg = customArtifactUrl || preset.artifactImage;
+    const finalArtifactName = customArtifactName.trim() || preset.name;
+    const finalMuseum = customArtifactUrl ? customMuseumName : preset.museum;
+    const nextNum = 41 + tasks.length;
+    const finalTitle = title.trim() || `${finalArtifactName.slice(0, 8)} · ${category.split('/')[0].trim()}`;
+    const workflowPreset = getCategoryWorkflowPreset(category, finalTitle);
+    const initialStage: DesignStage =
+      startStageMode === 'auto' ? workflowPreset.recommendedStartStage : startStageMode;
+    const newTask: DesignTask = {
+      id: `task-${Date.now()}`,
+      code: `BY-2026-0${nextNum}`,
+      title: finalTitle,
+      museum: finalMuseum,
+      artifactName: finalArtifactName,
+      dynasty: preset.dynasty,
+      authScope,
+      category,
+      materials: materials.split(/[、,，]/).map((s) => s.trim()).filter(Boolean),
+      constraints,
+      brief:
+        brief.trim() ||
+        `基于「${finalArtifactName}」提取核心器型与装饰纹样，结合 ${materials} 完成线稿、概念方案与多视角深化出图。`,
+      meetingNotesFile: meetingNotesFile || undefined,
+      assigneeId,
+      dispatchedBy: currentUserName,
+      dispatchedAt: '刚刚',
+      dueDate,
+      priority,
+      status: 'pending',
+      stage: initialStage,
+      artifactImage: finalArtifactImg,
+      artifactFileName: customArtifactUrl ? `${finalArtifactName}.png` : undefined,
+      defaultArtifactImage: finalArtifactImg,
+      lineartImage: customArtifactUrl ? '' : preset.lineartImage,
+      concepts: [
+        {
+          id: `c-${Date.now()}`,
+          title: customArtifactUrl ? '项目原图与初始方向' : '初始参考方向',
+          styleTag: category,
+          image: customArtifactUrl || preset.defaultConcept,
+          modelId: workflowPreset.recommendedModel,
+          prompt: `${finalArtifactName}灵感文创，${category}，材质：${materials}，博物馆文创高端棚拍`,
+          seed: Math.floor(10000000 + Math.random() * 89999999),
+          aspectRatio: '1:1',
+          createdAt: '刚刚',
+          isMaster: true,
+        },
+      ],
+      consistency: {
+        locked: false,
+        masterConceptId: '',
+        silhouette: '选定主方案后自动提取器型轮廓约束',
+        motifPlacement: `保留 ${finalArtifactName} 核心纹样排布`,
+        colorPalette: [
+          { name: '主釉色', hex: '#4E7D75' },
+          { name: '仿古金', hex: '#B89352' },
+        ],
+        materialFinish: materials,
+        immutableElements: ['文物核心纹样比例不可变形', '预留 PS/Ai 精修分层'],
+        seedLock: Math.floor(10000000 + Math.random() * 89999999),
+        refWeight: 0.85,
+      },
+      multiviewImage: customArtifactUrl || preset.multiview,
+      packagingImage: customArtifactUrl || preset.packaging,
+      inpaintBeforeImage: customArtifactUrl || preset.defaultConcept,
+      inpaintAfterImage: customArtifactUrl || preset.defaultConcept,
+      versions: [],
+      baselineLineartHours: 4.0,
+      actualLineartHours: 0.8,
+      baselineDeepenHours: 8.0,
+      actualDeepenHours: 2.5,
+    };
+    onCreateTask(newTask);
+    setShowCreateDrawer(false);
+    setTitle('');
+    setBrief('');
+    setMeetingNotesFile('');
+  };
+
+  return (
+    <div className="w-full px-6 md:px-8 xl:px-10 2xl:px-12 py-8 space-y-7">
+      {/* Editorial Studio Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#1C1917]/[0.065]">
+        <div>
+          <div className="inline-flex items-center gap-2 text-[11px] font-semibold tracking-[0.2em] uppercase text-[#B08948] mb-1.5">
+            <span className="w-5 h-[1.5px] bg-[#B08948]/70 rounded-full" />
+            PROJECT ARCHIVE
+          </div>
+          <h1 className="text-[30px] font-serif-cn font-semibold tracking-tight text-[#1A1816] leading-tight">
+            {isLead ? '项目与任务' : '我的设计项目'}
+          </h1>
+          <p className="text-[13px] text-[#7A756D] mt-1.5">
+            {isLead
+              ? `共 ${tasks.length} 个在档文创项目 · 支持立项建档、任务转派与进度追踪`
+              : `当前展示派发给你的 ${tasks.length} 个文创项目`}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <div className="hidden lg:flex items-center gap-4 px-4 py-2 rounded-2xl bg-white/75 border border-[#1C1917]/[0.06] text-xs text-[#6E6A63]">
+            <span className="flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#C49340]" />
+              进行中 <strong className="font-mono text-[#1A1816]">{tasks.filter((t) => t.status === 'in_progress').length}</strong>
+            </span>
+            <span className="w-px h-3.5 bg-[#1C1917]/10" />
+            <span className="flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#949895]" />
+              待开始 <strong className="font-mono text-[#1A1816]">{tasks.filter((t) => t.status === 'pending').length}</strong>
+            </span>
+            <span className="w-px h-3.5 bg-[#1C1917]/10" />
+            <span className="flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#135B56]" />
+              已交付 <strong className="font-mono text-[#1A1816]">{tasks.filter((t) => t.status === 'completed').length}</strong>
+            </span>
+          </div>
+
+          {isLead &&
+            onClearSampleData &&
+            tasks.some((t) => ['task-01', 'task-02', 'task-03', 'task-04'].includes(t.id)) && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm('确认清空初始预置的 4 个参考项目与 6 条参考知识库条目，仅保留真实新建的项目与数据？')) {
+                    onClearSampleData();
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#1C1917]/[0.1] bg-white hover:border-[#B91C1C]/40 hover:text-[#B91C1C] text-xs font-medium text-[#5C5954] cursor-pointer transition-colors"
+                title="清空初始预置参考条目，保留真实新建项目"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                清空预置参考
+              </button>
+            )}
+
+          {isLead && (
+            <button
+              onClick={openCreateModal}
+              className="studio-btn-primary inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-medium cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              新建项目并派发
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Frosted Editorial Filter Command Bar */}
+      <div className="studio-toolbar rounded-2xl p-2.5 flex flex-wrap items-center justify-between gap-3">
+        {/* Status Segmented Rail */}
+        <div className="inline-flex items-center gap-1 bg-[#EFECE5]/90 p-1 rounded-xl">
+          {(
+            [
+              { id: 'all', label: '全部', count: tasks.length },
+              { id: 'pending', label: '待开始', count: tasks.filter((t) => t.status === 'pending').length },
+              { id: 'in_progress', label: '进行中', count: tasks.filter((t) => t.status === 'in_progress').length },
+              { id: 'completed', label: '已完成', count: tasks.filter((t) => t.status === 'completed').length },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setStatusFilter(tab.id)}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
+                statusFilter === tab.id
+                  ? 'bg-white text-[#1A1816] shadow-[0_1px_3px_rgba(28,25,23,0.08)]'
+                  : 'text-[#6E6A63] hover:text-[#1A1816]'
+              }`}
+            >
+              {tab.label}
+              <span
+                className={`text-[11px] font-mono ${
+                  statusFilter === tab.id ? 'text-[#135B56] font-semibold' : 'text-[#8C877E]'
+                }`}
+              >
+                {tab.count}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        {/* Group + Designer + Search */}
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          {isLead && (
+            <>
+              <StudioSelect
+                value={groupFilter}
+                onChange={(val) => setGroupFilter(val)}
+                className="min-w-[128px]"
+                options={[
+                  { value: 'all', label: '全部设计组' },
+                  ...allGroups.map((g) => ({ value: g, label: g })),
+                ]}
+              />
+
+              <StudioSelect
+                value={designerFilter}
+                onChange={(val) => {
+                  setOnlyMine(false);
+                  setDesignerFilter(val);
+                }}
+                className="min-w-[140px]"
+                options={[
+                  { value: 'all', label: '全部设计师' },
+                  ...designers.map((d) => {
+                    const inProg = tasks.filter(
+                      (t) => t.assigneeId === d.id && t.status === 'in_progress'
+                    ).length;
+                    const pend = tasks.filter(
+                      (t) => t.assigneeId === d.id && t.status === 'pending'
+                    ).length;
+                    return {
+                      value: d.id,
+                      label: d.name,
+                      avatar: d.avatarInitials,
+                      sublabel:
+                        inProg > 0
+                          ? `${d.group} · ${inProg} 进行中`
+                          : pend > 0
+                            ? `${d.group} · ${pend} 待开始`
+                            : d.group,
+                    };
+                  }),
+                ]}
+              />
+            </>
+          )}
+
+          <div className="relative flex-1 sm:w-64">
+            <Search className="w-3.5 h-3.5 text-[#8C877E] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder="搜索项目、文物或博物馆..."
+              className="w-full pl-8 pr-3 py-2 rounded-xl bg-white border border-[#1C1917]/[0.08] text-xs placeholder:text-[#9C978E] focus:outline-none focus:border-[#135B56] shadow-[0_1px_2px_rgba(28,25,23,0.02)]"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Museum Gallery Project Cards */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 min-[1920px]:grid-cols-3 gap-6">
+        {filteredTasks.map((task) => {
+          const assignee = getDesigner(task.assigneeId);
+          const stageInfo = STAGE_META[task.stage];
+
+          return (
+            <div
+              key={task.id}
+              className="group studio-card studio-card-hover rounded-[22px] overflow-hidden flex flex-col"
+            >
+              <div className="p-6 flex gap-5">
+                {/* Large Crisp Museum Artwork Cover */}
+                <div
+                  onClick={() => onOpenInWorkbench(task.id)}
+                  className="relative w-40 h-40 rounded-2xl overflow-hidden bg-[#F2EFE9] shrink-0 cursor-pointer ring-1 ring-black/[0.06]"
+                >
+                  <img
+                    src={task.concepts[0]?.image || task.artifactImage}
+                    alt={task.title}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
+                  />
+                  {task.authScope === 'project_only' && (
+                    <span
+                      title="馆方项目授权素材"
+                      className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#1A1D1C]/65 backdrop-blur-md text-white/95"
+                    >
+                      <Shield className="w-2.5 h-2.5 text-[#DFC082]" /> 馆方授权
+                    </span>
+                  )}
+                </div>
+
+                {/* Clean Editorial Info */}
+                <div className="flex-1 min-w-0 flex flex-col justify-between">
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="text-[11px] text-[#8E9390] font-medium tracking-wide truncate">
+                        {task.museum} · {task.category}
+                      </span>
+                      <button
+                        onClick={() =>
+                          onUpdateTaskStatus(
+                            task.id,
+                            task.status === 'pending'
+                              ? 'in_progress'
+                              : task.status === 'in_progress'
+                                ? 'completed'
+                                : 'in_progress'
+                          )
+                        }
+                        className={`shrink-0 inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full cursor-pointer transition-colors ${
+                          task.status === 'completed'
+                            ? 'bg-[#E9F3F1] text-[#135B56]'
+                            : task.status === 'in_progress'
+                              ? 'bg-[#FBF5E8] text-[#A67C35]'
+                              : 'bg-[#F2F0EB] text-[#656A67]'
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            task.status === 'completed'
+                              ? 'bg-[#135B56]'
+                              : task.status === 'in_progress'
+                                ? 'bg-[#C49340]'
+                                : 'bg-[#949895]'
+                          }`}
+                        />
+                        {task.status === 'completed'
+                          ? '已完成'
+                          : task.status === 'in_progress'
+                            ? '进行中'
+                            : '待开始'}
+                      </button>
+                    </div>
+
+                    <h3
+                      onClick={() => onOpenInWorkbench(task.id)}
+                      className="text-[17px] font-serif-cn font-semibold text-[#1A1D1C] group-hover:text-[#135B56] transition-colors leading-snug cursor-pointer line-clamp-1"
+                    >
+                      {task.title}
+                    </h3>
+
+                    <p className="text-xs text-[#656A67] line-clamp-2 mt-2 leading-relaxed">
+                      {task.brief}
+                    </p>
+                  </div>
+
+                  {/* Progress Bar (only shown once started; pending tasks show clean not-started state) */}
+                  {task.status === 'pending' ? (
+                    <div className="pt-4 text-[11px] text-[#8E9390]">
+                      尚未开始 · 点击「开始设计」进入工作台启动
+                    </div>
+                  ) : (
+                    <div className="pt-4 space-y-2">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-[#545956] font-medium">
+                          {task.status === 'completed'
+                            ? '全部设计阶段已完成'
+                            : `当前阶段：${stageInfo.label}`}
+                        </span>
+                        <span className="text-[#8E9390] font-mono">
+                          {task.status === 'completed' ? '4/4' : `${stageInfo.idx}/4`}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {(['lineart', 'concept', 'deepen', 'archive'] as DesignStage[]).map((st, idx) => {
+                          const filled = task.status === 'completed' || idx < stageInfo.idx;
+                          return (
+                            <button
+                              key={st}
+                              title={`跳转至：${STAGE_META[st].label}`}
+                              onClick={() => onOpenInWorkbench(task.id, st)}
+                              className={`h-1.5 rounded-full transition-colors cursor-pointer ${
+                                filled ? 'bg-[#135B56]' : 'bg-[#EAE6DD] hover:bg-[#D5D0C5]'
+                              }`}
+                            />
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Clean Quiet Footer */}
+              <div className="px-6 py-3.5 bg-[#FAF8F4]/90 border-t border-[#1C1917]/[0.055] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="w-6 h-6 rounded-full bg-gradient-to-br from-[#2B3533] to-[#1A201F] text-[#FAF8F4] text-[11px] font-medium flex items-center justify-center ring-1 ring-[#D4B475]/30">
+                      {assignee.avatarInitials}
+                    </span>
+                    <span className="font-medium text-[#1A1816]">{assignee.name}</span>
+                  </div>
+
+                  <span className="text-[#8E9390] hidden sm:inline-flex items-center gap-1 text-[11px] font-mono">
+                    <Clock className="w-3 h-3" /> {task.dueDate}
+                  </span>
+
+                  {isLead &&
+                    (reassigningTaskId === task.id ? (
+                      <StudioSelect
+                        size="sm"
+                        defaultOpen
+                        value={task.assigneeId}
+                        onClose={() => setReassigningTaskId(null)}
+                        onChange={(val) => {
+                          onReassignTask(task.id, val);
+                          setReassigningTaskId(null);
+                        }}
+                        className="w-[148px]"
+                        options={assignableDesigners.map((d) => ({
+                          value: d.id,
+                          label: d.name,
+                          sublabel: d.group,
+                          avatar: d.avatarInitials,
+                        }))}
+                      />
+                    ) : (
+                      <div className="inline-flex items-center gap-2.5 opacity-60 group-hover:opacity-100 transition-opacity">
+                        <button
+                          onClick={() => setReassigningTaskId(task.id)}
+                          className="inline-flex items-center gap-1 text-[11px] text-[#656A67] hover:text-[#1A1D1C] transition-colors cursor-pointer"
+                        >
+                          <UserRoundPen className="w-3.5 h-3.5" /> 转派
+                        </button>
+                        <button
+                          title="修改项目信息"
+                          onClick={() => openEditModal(task)}
+                          className="text-[#8E9390] hover:text-[#135B56] transition-colors cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        {confirmDeleteTaskId === task.id ? (
+                          <span className="inline-flex items-center gap-1.5 text-[11px]">
+                            <button
+                              onClick={() => {
+                                onDeleteTask(task.id);
+                                setConfirmDeleteTaskId(null);
+                              }}
+                              className="text-[#B91C1C] font-medium hover:underline cursor-pointer"
+                            >
+                              确认删除
+                            </button>
+                            <button
+                              onClick={() => setConfirmDeleteTaskId(null)}
+                              className="text-[#8E9390] hover:text-[#1A1D1C] cursor-pointer"
+                            >
+                              取消
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            title="删除项目"
+                            onClick={() => setConfirmDeleteTaskId(task.id)}
+                            className="text-[#8E9390] hover:text-[#B91C1C] transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                </div>
+
+                <button
+                  onClick={() => onOpenInWorkbench(task.id)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#135B56] hover:bg-[#E9F3F1] px-3.5 py-1.5 rounded-xl transition-colors cursor-pointer"
+                >
+                  {task.status === 'pending' ? '开始设计' : '进入工作台'}
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {filteredTasks.length === 0 && (
+        <div className="bg-white rounded-2xl border border-black/[0.06] py-16 text-center space-y-2.5">
+          <div className="text-sm font-medium text-[#111318]">
+            {tasks.length === 0 ? '暂无文创设计项目' : '当前筛选条件下暂无匹配项目'}
+          </div>
+          <p className="text-xs text-[#868C98]">
+            {tasks.length === 0
+              ? isLead
+                ? '点击右上角「新建项目并派发」创建第一个文创任务'
+                : '当前尚未有派发给你的项目'
+              : '可以切换状态标签或清空搜索关键词后重试'}
+          </p>
+          {tasks.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setStatusFilter('all');
+                setGroupFilter('all');
+                setDesignerFilter('all');
+                setSearchText('');
+              }}
+              className="mt-1 inline-flex items-center px-3.5 py-1.5 rounded-xl bg-[#F5F6F8] hover:bg-[#ECEEF2] text-xs font-medium text-[#111318] cursor-pointer"
+            >
+              重置筛选
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Sleek Slide-Over Create & Dispatch Drawer */}
+      {showCreateDrawer && (
+        <div
+          className="fixed inset-0 z-50 bg-black/30 backdrop-blur-[2px] flex justify-end"
+          onClick={() => setShowCreateDrawer(false)}
+        >
+          <div
+            className="bg-white w-full max-w-xl h-full overflow-y-auto shadow-2xl flex flex-col justify-between"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div>
+              <div className="px-6 py-5 border-b border-black/[0.06] flex items-center justify-between sticky top-0 bg-white z-10">
+                <div>
+                  <h2 className="text-base font-semibold text-[#111318]">
+                    {editingTaskId ? '修改文创项目信息' : '新建文创项目并派发'}
+                  </h2>
+                  <p className="text-xs text-[#868C98] mt-0.5">
+                    文物原型与工艺要求将自动同步至设计师工作台
+                  </p>
+                </div>
+                <button
+                  onClick={() => setShowCreateDrawer(false)}
+                  className="p-1.5 rounded-lg text-[#868C98] hover:bg-[#F5F6F8] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form id="create-task-form" onSubmit={handleDispatchSubmit} className="p-6 space-y-5">
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="text-xs font-medium text-[#111318]">选择或上传文物原型图</label>
+                    <label className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F5F5B] hover:underline cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      上传本地文物图
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          if (f) {
+                            try {
+                              const uploaded = await api.uploadFile(f);
+                              setCustomArtifactUrl(uploaded.url);
+                              setCustomArtifactName(f.name.replace(/\.[^.]+$/, ''));
+                            } catch {
+                              setCustomArtifactUrl(URL.createObjectURL(f));
+                              setCustomArtifactName(f.name.replace(/\.[^.]+$/, ''));
+                            }
+                          }
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  {customArtifactUrl && (
+                    <div className="mb-3 p-2.5 rounded-xl border border-[#0F5F5B] bg-[#EBF5F4]/40 flex items-center gap-3">
+                      <button
+                        type="button"
+                        title="点击查看上传原图"
+                        onClick={() =>
+                          setPreviewLightbox({
+                            src: customArtifactUrl,
+                            title: customArtifactName || '已上传文物原图',
+                          })
+                        }
+                        className="relative w-16 h-16 rounded-lg overflow-hidden shrink-0 bg-white border border-black/[0.08] cursor-zoom-in group"
+                      >
+                        <img
+                          src={customArtifactUrl}
+                          alt="已上传文物原图"
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                          <Eye className="w-4 h-4" />
+                        </span>
+                      </button>
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <input
+                          type="text"
+                          value={customArtifactName}
+                          onChange={(e) => setCustomArtifactName(e.target.value)}
+                          placeholder="输入文物名称"
+                          className="w-full px-2 py-1 rounded-lg border border-black/[0.1] bg-white text-xs"
+                        />
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={customMuseumName}
+                            onChange={(e) => setCustomMuseumName(e.target.value)}
+                            placeholder="所属博物馆"
+                            className="flex-1 px-2 py-1 rounded-lg border border-black/[0.1] bg-white text-[11px]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewLightbox({
+                                src: customArtifactUrl,
+                                title: customArtifactName || '已上传文物原图',
+                              })
+                            }
+                            className="text-[11px] font-medium text-[#0F5F5B] hover:underline shrink-0 cursor-pointer"
+                          >
+                            看原图
+                          </button>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomArtifactUrl(null);
+                          setCustomArtifactName('');
+                        }}
+                        className="p-1 text-[#868C98] hover:text-[#B91C1C] cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+
+                  {!editingTaskId && (
+                    <div className="grid grid-cols-3 gap-2.5">
+                      {PROTOTYPE_PRESETS.map((p, i) => (
+                        <button
+                          type="button"
+                          key={p.name}
+                          onClick={() => {
+                            setPresetIdx(i);
+                            setCustomArtifactUrl(null);
+                          }}
+                          className={`text-left p-2 rounded-xl border transition-all cursor-pointer ${
+                            !customArtifactUrl && presetIdx === i
+                              ? 'border-[#0F5F5B] bg-[#EBF5F4]/50 ring-1 ring-[#0F5F5B]'
+                              : 'border-black/[0.08] hover:border-black/20'
+                          }`}
+                        >
+                          <img
+                            src={p.artifactImage}
+                            alt={p.name}
+                            className="w-full h-20 object-cover rounded-lg mb-1.5"
+                          />
+                          <div className="text-[11px] font-medium text-[#111318] truncate">{p.name}</div>
+                          <div className="text-[10px] text-[#868C98] truncate">{p.museum}</div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-xs font-medium text-[#111318] mb-1.5">项目名称</label>
+                    <input
+                      type="text"
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder="例：青瓷莲瓣纹 · 金属书签"
+                      className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-xs font-medium text-[#111318]">文创品类</label>
+                      {!addingCustomCat && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddingCustomCat(true);
+                            setNewCatInput('');
+                          }}
+                          className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#0F5F5B] hover:underline cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" />
+                          自定义品类
+                        </button>
+                      )}
+                    </div>
+                    {addingCustomCat ? (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          autoFocus
+                          value={newCatInput}
+                          onChange={(e) => setNewCatInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              const clean = newCatInput.trim();
+                              if (clean) {
+                                if (!customCategories.includes(clean)) {
+                                  setCustomCategories((prev) => [...prev, clean]);
+                                }
+                                setCategory(clean);
+                              }
+                              setAddingCustomCat(false);
+                            } else if (e.key === 'Escape') {
+                              setAddingCustomCat(false);
+                            }
+                          }}
+                          placeholder="如：丝巾 / 香薰蜡烛"
+                          className="flex-1 min-w-0 px-2.5 py-2 rounded-xl border border-[#0F5F5B] text-xs focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const clean = newCatInput.trim();
+                            if (clean) {
+                              if (!customCategories.includes(clean)) {
+                                setCustomCategories((prev) => [...prev, clean]);
+                              }
+                              setCategory(clean);
+                            }
+                            setAddingCustomCat(false);
+                          }}
+                          className="px-2.5 py-2 rounded-xl bg-[#0F5F5B] text-white text-xs font-medium cursor-pointer shrink-0"
+                        >
+                          确定
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAddingCustomCat(false)}
+                          className="p-2 rounded-xl border border-black/[0.1] text-[#868C98] hover:text-[#111318] cursor-pointer shrink-0"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <StudioSelect
+                        value={category}
+                        onChange={(val) => setCategory(val)}
+                        className="w-full"
+                        options={customCategories.map((c) => ({ value: c, label: c }))}
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-xs font-medium text-[#111318] mb-1.5">材质与工艺</label>
+                    <input
+                      type="text"
+                      value={materials}
+                      onChange={(e) => setMaterials(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#111318] mb-1.5">素材授权范围</label>
+                    <StudioSelect
+                      value={authScope}
+                      onChange={(val) => setAuthScope(val as 'project_only' | 'enterprise_shared')}
+                      className="w-full"
+                      options={[
+                        { value: 'project_only', label: '馆方项目授权', sublabel: '仅本项目成员可见' },
+                        { value: 'enterprise_shared', label: '企业公共授权', sublabel: '全员可检索复用' },
+                      ]}
+                    />
+                  </div>
+                </div>
+
+                {!editingTaskId && (
+                  <div>
+                    <label className="block text-xs font-medium text-[#111318] mb-1.5">
+                      起步流程（支持跳过线稿直接出图或深化）
+                    </label>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {(
+                        [
+                          { id: 'auto', label: '智能按品类', sub: getCategoryWorkflowPreset(category, title).label.replace('专项流程', '').replace('全流程', '') },
+                          { id: 'lineart', label: '01 线稿起步', sub: '标准全四阶段' },
+                          { id: 'concept', label: '02 概念起步', sub: '跳过线稿直出' },
+                          { id: 'deepen', label: '03 深化起步', sub: '成图直接精修' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setStartStageMode(opt.id)}
+                          className={`text-left px-2.5 py-2 rounded-xl border transition-all cursor-pointer ${
+                            startStageMode === opt.id
+                              ? 'border-[#135B56] bg-[#E9F3F1] text-[#135B56]'
+                              : 'border-black/[0.08] bg-white hover:border-black/20 text-[#525866]'
+                          }`}
+                        >
+                          <div className="text-[11px] font-semibold">{opt.label}</div>
+                          <div className="text-[10px] opacity-75 truncate mt-0.5">{opt.sub}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-medium text-[#111318] mb-1.5">尺寸与交付要求</label>
+                  <input
+                    type="text"
+                    value={constraints}
+                    onChange={(e) => setConstraints(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#111318] mb-1.5">设计方向说明</label>
+                  <textarea
+                    rows={3}
+                    value={brief}
+                    onChange={(e) => setBrief(e.target.value)}
+                    placeholder="填写文物元素提取方向、客群定位及设计重点..."
+                    className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#111318] mb-1.5">会议结论与设计附件（选填）</label>
+                  <label className="flex items-center justify-between px-3 py-2.5 rounded-xl border border-dashed border-black/[0.15] hover:border-[#0F5F5B] bg-[#FAFBFD] text-xs text-[#525866] cursor-pointer transition-colors">
+                    <span className="flex items-center gap-2 truncate">
+                      <Paperclip className="w-3.5 h-3.5 text-[#0F5F5B] shrink-0" />
+                      {meetingNotesFile || '上传立项会议纪要 / 馆方设计要求文档（PDF / Word / 图片）'}
+                    </span>
+                    <input
+                      type="file"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) setMeetingNotesFile(f.name);
+                      }}
+                    />
+                    <span className="text-[11px] font-medium text-[#0F5F5B] shrink-0 ml-2">选择文件</span>
+                  </label>
+                  {meetingNotesFile && (
+                    <button
+                      type="button"
+                      onClick={() => setMeetingNotesFile('')}
+                      className="mt-1 text-[11px] text-[#868C98] hover:text-[#B91C1C] cursor-pointer"
+                    >
+                      移除已选附件
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-3 pt-2 border-t border-black/[0.06]">
+                  <div>
+                    <label className="block text-xs font-medium text-[#111318] mb-1.5">指派设计师</label>
+                    <StudioSelect
+                      value={assigneeId}
+                      onChange={(val) => setAssigneeId(val)}
+                      className="w-full"
+                      options={assignableDesigners.map((d) => ({
+                        value: d.id,
+                        label: d.name,
+                        sublabel: d.group,
+                        avatar: d.avatarInitials,
+                      }))}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#111318] mb-1.5">优先级</label>
+                    <StudioSelect
+                      value={priority}
+                      onChange={(val) => setPriority(val as '高' | '中' | '普通')}
+                      className="w-full"
+                      options={[
+                        { value: '高', label: '高优先级' },
+                        { value: '中', label: '中优先级' },
+                        { value: '普通', label: '普通' },
+                      ]}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#111318] mb-1.5">交付日期</label>
+                    <input
+                      type="date"
+                      value={dueDate}
+                      onChange={(e) => setDueDate(e.target.value)}
+                      className="w-full px-2.5 py-2 rounded-xl border border-black/[0.1] text-xs bg-white"
+                    />
+                  </div>
+                </div>
+              </form>
+            </div>
+
+            <div className="px-6 py-4 border-t border-black/[0.06] bg-[#FAFBFD] flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowCreateDrawer(false)}
+                className="px-4 py-2 rounded-xl border border-black/[0.1] text-xs font-medium text-[#525866] hover:bg-white cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                form="create-task-form"
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#0F5F5B] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                {editingTaskId ? '保存修改' : '建档并派发'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {previewLightbox && (
+        <ImageLightbox
+          src={previewLightbox.src}
+          title={previewLightbox.title}
+          subtitle="文物原图全屏预览"
+          onClose={() => setPreviewLightbox(null)}
+        />
+      )}
+    </div>
+  );
+};

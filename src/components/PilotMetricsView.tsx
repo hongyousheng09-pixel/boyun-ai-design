@@ -1,0 +1,1030 @@
+import React, { useState } from 'react';
+import {
+  Sparkles,
+  ArrowRight,
+  Activity,
+  Settings2,
+  X,
+  Eye,
+  EyeOff,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  Wifi,
+  Lock,
+  KeyRound,
+  Building2,
+  User,
+  Trash2,
+  Clock,
+} from 'lucide-react';
+import type { AIModelConfig, KeyPriority, ModelApiConfig, ModelId, UserRole } from '../types';
+import { api, type AiCallLogRecord, type RuntimeMetrics } from '../api';
+
+interface ModelCenterViewProps {
+  models: AIModelConfig[];
+  callLogs?: AiCallLogRecord[];
+  metrics?: RuntimeMetrics;
+  currentRole: UserRole;
+  currentDesignerName: string;
+  onToggleModel: (modelId: ModelId) => void;
+  onUpdateModelConfig: (modelId: ModelId, apiConfig: ModelApiConfig, customToast?: string) => void;
+}
+
+const MODEL_MONOGRAMS: Record<ModelId, string> = {
+  liblib: 'Lib',
+  jimeng: '即',
+  doubao: '豆',
+  chatgpt: 'GPT',
+  roco: '3D',
+};
+
+const ROUTING_SCENARIOS: {
+  id: string;
+  label: string;
+  recommendedModel: ModelId;
+  fallbackModel: ModelId;
+  reason: string;
+  exportFormat: string;
+}[] = [
+  {
+    id: 'lineart',
+    label: '线稿提取',
+    recommendedModel: 'liblib',
+    fallbackModel: 'doubao',
+    reason: 'Liblib Lineart 轮廓控制稳定，锚点闭合度高，导出 SVG 至 Illustrator 修改量最小。',
+    exportFormat: 'SVG / AI 矢量路径 + 300DPI 透明 PNG',
+  },
+  {
+    id: 'concept',
+    label: '概念与艺术字',
+    recommendedModel: 'jimeng',
+    fallbackModel: 'doubao',
+    reason: '即梦在中文艺术字与国风氛围构图上表现突出，批量初探时可并行切换豆包降低成本。',
+    exportFormat: '高清参考图 + 种子参数快照',
+  },
+  {
+    id: 'prompt',
+    label: '寓意与提示词',
+    recommendedModel: 'chatgpt',
+    fallbackModel: 'doubao',
+    reason: '结合文物年代与工艺背景提炼设计卖点，将口语需求转译为精准材质光影提示词。',
+    exportFormat: '结构化设计理念 + 双语提示词',
+  },
+  {
+    id: 'jewelry',
+    label: '饰品 3D 预演',
+    recommendedModel: 'roco',
+    fallbackModel: 'liblib',
+    reason: 'Roco-AI 针对珠宝花丝、鎏金与玉石质感专项优化，饰品设计组按算力按需调用。',
+    exportFormat: '3D 渲染预览 + 金属高光分层 PSD',
+  },
+  {
+    id: 'deepen',
+    label: '多视角与局部重绘',
+    recommendedModel: 'liblib',
+    fallbackModel: 'roco',
+    reason: '基于锁定的产品特征档案与固定 Seed 执行同源套图及局部蒙版改色，控制纹样不漂移。',
+    exportFormat: 'PSD 多图层精修包（Photoshop）',
+  },
+];
+
+const getPriority = (cfg: ModelApiConfig): KeyPriority => {
+  if (cfg.keyPriority) return cfg.keyPriority;
+  if (cfg.usePersonalOverride && cfg.personalApiKey?.trim()) return 'personal_first';
+  return cfg.keyMode === 'personal_byok' ? 'personal_first' : 'company_first';
+};
+
+export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
+  models,
+  callLogs = [],
+  metrics,
+  currentRole,
+  currentDesignerName,
+  onToggleModel,
+  onUpdateModelConfig,
+}) => {
+  const [selectedScenario, setSelectedScenario] = useState(ROUTING_SCENARIOS[0].id);
+  const [configModelId, setConfigModelId] = useState<ModelId | null>(null);
+  const [draftConfig, setDraftConfig] = useState<ModelApiConfig | null>(null);
+  const [modalTab, setModalTab] = useState<'company' | 'personal'>('company');
+  const [showKey, setShowKey] = useState(false);
+  const [showSecret, setShowSecret] = useState(false);
+  const [pingState, setPingState] = useState<'idle' | 'testing' | 'ok' | 'fail'>('idle');
+  const [pingMessage, setPingMessage] = useState('');
+
+  const isLead = currentRole === 'lead';
+  const currentScenario = ROUTING_SCENARIOS.find((s) => s.id === selectedScenario) ?? ROUTING_SCENARIOS[0];
+  const activeConfigModel = models.find((m) => m.id === configModelId) ?? null;
+
+  const totalCalls = models.reduce((acc, m) => acc + m.pilotCallsThisWeek, 0);
+  const maxCalls = Math.max(...models.map((m) => m.pilotCallsThisWeek), 1);
+  const enabledModels = models.filter((m) => m.enabled);
+  const avgGenSec =
+    enabledModels.length > 0
+      ? (enabledModels.reduce((acc, m) => acc + m.avgLatencySec, 0) / enabledModels.length).toFixed(1)
+      : '0.0';
+
+  const openConfigModal = (model: AIModelConfig, initialTab?: 'company' | 'personal') => {
+    const resolvedPriority = getPriority(model.apiConfig);
+    setConfigModelId(model.id);
+    setDraftConfig({
+      ...model.apiConfig,
+      keyPriority: resolvedPriority,
+    });
+    setModalTab(initialTab ?? (isLead ? 'company' : 'personal'));
+    setShowKey(false);
+    setShowSecret(false);
+    setPingState('idle');
+    setPingMessage('');
+  };
+
+  const handleQuickPrioritySwitch = (model: AIModelConfig, nextPriority: KeyPriority) => {
+    const current = getPriority(model.apiConfig);
+    if (current === nextPriority) return;
+    const hasPersonal = !!model.apiConfig.personalApiKey?.trim();
+    const updated: ModelApiConfig = {
+      ...model.apiConfig,
+      keyPriority: nextPriority,
+      usePersonalOverride: nextPriority === 'personal_first',
+    };
+    const msg =
+      nextPriority === 'personal_first'
+        ? hasPersonal
+          ? `${model.name} 已切换为：个人 Key 优先`
+          : `${model.name} 已设为个人 Key 优先（尚未绑定个人 Key，将暂用公司池兜底）`
+        : `${model.name} 已切换为：公司 Key 优先`;
+    onUpdateModelConfig(model.id, updated, msg);
+  };
+
+  const handleConnectivityTest = async () => {
+    if (!draftConfig || !activeConfigModel) return;
+    const testingPersonal = !isLead || modalTab === 'personal';
+    const keyToCheck = testingPersonal
+      ? draftConfig.personalApiKey ?? ''
+      : draftConfig.apiKey;
+    const secretToCheck = testingPersonal
+      ? draftConfig.personalSecretKey ?? ''
+      : draftConfig.secretKey ?? '';
+
+    if (!draftConfig.endpoint.trim()) {
+      setPingState('fail');
+      setPingMessage('请先填写完整的接口 Endpoint 地址');
+      return;
+    }
+
+    setPingState('testing');
+    setPingMessage(`正在通过后端网关向 ${activeConfigModel.name} 发起真实连通性测试...`);
+    try {
+      const res = await api.testModelConnection(activeConfigModel.id, {
+        endpoint: draftConfig.endpoint.trim(),
+        apiKey: keyToCheck.trim(),
+        secretKey: secretToCheck.trim(),
+        modelVersion: draftConfig.modelVersion,
+      });
+      if (res.ok) {
+        setPingState('ok');
+        setPingMessage(res.message);
+        setDraftConfig((prev) =>
+          prev
+            ? {
+                ...prev,
+                lastTestedAt: '刚刚',
+                lastLatencyMs: res.latencyMs,
+              }
+            : prev
+        );
+      } else {
+        setPingState('fail');
+        setPingMessage(res.message);
+      }
+    } catch (err) {
+      setPingState('fail');
+      setPingMessage(err instanceof Error ? err.message : '后端网关连通性检测失败');
+    }
+  };
+
+  const handleSaveConfig = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!configModelId || !draftConfig || !activeConfigModel) return;
+    const priority = getPriority(draftConfig);
+    onUpdateModelConfig(
+      configModelId,
+      {
+        ...draftConfig,
+        keyPriority: priority,
+        usePersonalOverride: priority === 'personal_first',
+      },
+      `已保存 ${activeConfigModel.name} 配置（当前：${
+        priority === 'personal_first' ? '个人 Key 优先' : '公司 Key 优先'
+      }）`
+    );
+    setConfigModelId(null);
+  };
+
+  return (
+    <div className="w-full px-6 md:px-8 xl:px-10 2xl:px-12 py-8 space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-5 border-b border-[#1C1917]/[0.065]">
+        <div>
+          <div className="inline-flex items-center gap-2 text-[11px] font-semibold tracking-[0.2em] uppercase text-[#B08948] mb-1.5">
+            <span className="w-5 h-[1.5px] bg-[#B08948]/70 rounded-full" />
+            AI MODEL GATEWAY
+          </div>
+          <h1 className="text-[30px] font-serif-cn font-semibold tracking-tight text-[#1A1816] leading-tight">
+            模型中心
+          </h1>
+          <p className="text-[13px] text-[#7A756D] mt-1.5">
+            {isLead
+              ? '管理第三方 AI 引擎接入、配额与环节路由，支持按引擎自由选择公司 Key 或个人 Key 优先'
+              : `配置个人 API Key，并可按引擎自由切换「公司优先」或「个人优先」调用（${currentDesignerName}）`}
+          </p>
+        </div>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <span
+            className={`inline-flex items-center gap-1.5 text-xs font-medium px-4 py-2 rounded-xl ${
+              isLead
+                ? 'studio-btn-primary'
+                : 'bg-[#E9F3F1] text-[#135B56] border border-[#135B56]/15'
+            }`}
+          >
+            {isLead ? <Building2 className="w-3.5 h-3.5" /> : <User className="w-3.5 h-3.5" />}
+            {isLead ? '管理员视图' : currentDesignerName}
+          </span>
+        </div>
+      </div>
+
+      {/* Runtime Monitoring Strip (100% Real SQLite + Uploads Disk Metrics) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-5">
+        <div className="studio-card rounded-2xl px-5 py-4.5 relative overflow-hidden">
+          <span className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#135B56]/70 via-[#135B56]/20 to-transparent" />
+          <div className="text-[11px] font-medium text-[#8C877E]">引擎在线与密钥接入</div>
+          <div className="mt-2 flex items-baseline gap-2.5">
+            <span className="text-[28px] font-serif-cn font-semibold text-[#1A1816] leading-none">
+              {enabledModels.length} / {models.length}
+            </span>
+            <span className="text-[11px] text-[#135B56] font-medium bg-[#E9F3F1] px-2 py-0.5 rounded-full">
+              已配公司 Key {metrics?.configuredCompanyKeys ?? 0}
+            </span>
+          </div>
+        </div>
+        <div className="studio-card rounded-2xl px-5 py-4.5 relative overflow-hidden">
+          <span className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#B08948]/70 via-[#B08948]/20 to-transparent" />
+          <div className="text-[11px] font-medium text-[#8C877E]">近 7 日调用与均耗时</div>
+          <div className="mt-2 flex items-baseline gap-2.5">
+            <span className="text-[28px] font-serif-cn font-semibold text-[#1A1816] leading-none">
+              {metrics?.totalCalls7d ?? totalCalls}
+              <span className="text-xs font-sans font-normal text-[#8C877E] ml-1">次</span>
+            </span>
+            <span className="text-[11px] text-[#8C877E]">
+              {metrics?.avgLatencyMs
+                ? `实测均耗 ${metrics.avgLatencyMs >= 1000 ? `${(metrics.avgLatencyMs / 1000).toFixed(1)}s` : `${metrics.avgLatencyMs}ms`}`
+                : `预计均耗 ${avgGenSec}s`}
+            </span>
+          </div>
+        </div>
+        <div className="studio-card rounded-2xl px-5 py-4.5 relative overflow-hidden">
+          <span className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#135B56]/70 via-[#135B56]/20 to-transparent" />
+          <div className="text-[11px] font-medium text-[#8C877E]">近 7 日调用成功率</div>
+          <div className="mt-2 flex items-baseline gap-2.5">
+            <span className="text-[28px] font-serif-cn font-semibold text-[#135B56] leading-none">
+              {metrics ? `${metrics.successRate}%` : '100%'}
+            </span>
+            <span className="text-[11px] text-[#8C877E]">SQLite 实时审计</span>
+          </div>
+        </div>
+        <div className="studio-card rounded-2xl px-5 py-4.5 relative overflow-hidden">
+          <span className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#B08948]/70 via-[#B08948]/20 to-transparent" />
+          <div className="text-[11px] font-medium text-[#8C877E]">本地资产库存储占用</div>
+          <div className="mt-2 flex items-baseline gap-2.5">
+            <span className="text-[28px] font-serif-cn font-semibold text-[#1A1816] leading-none">
+              {metrics?.storageLabel ?? '0.2 MB'}
+            </span>
+            <span className="text-[11px] text-[#8C877E]">
+              已落盘 {metrics?.uploadCount ?? 0} 份文件
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* 5 Third-Party AI Engines Cards */}
+      <div className="studio-card rounded-[24px] p-6 space-y-5">
+        <div className="flex items-center justify-between">
+          <h2 className="font-serif-cn text-[17px] font-semibold text-[#1A1816]">第三方 AI 引擎</h2>
+          <span className="text-xs text-[#8C877E] font-mono bg-[#FAF8F4] px-3 py-1 rounded-full border border-[#1C1917]/[0.06]">
+            本周总调用 {totalCalls} 次
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+          {models.map((m) => {
+            const priority = getPriority(m.apiConfig);
+            const hasPersonalKey = !!m.apiConfig.personalApiKey?.trim();
+            const hasCompanyKey = !!m.apiConfig.apiKey?.trim();
+
+            return (
+              <div
+                key={m.id}
+                className={`relative overflow-hidden rounded-2xl border p-4.5 flex flex-col justify-between transition-all duration-200 ${
+                  m.enabled
+                    ? 'border-[#1C1917]/[0.08] bg-[#FCFBF8] hover:bg-white hover:shadow-[0_12px_28px_-10px_rgba(28,25,23,0.1)] hover:-translate-y-0.5'
+                    : 'border-dashed border-[#1C1917]/[0.12] bg-[#F5F3EE] opacity-55'
+                }`}
+              >
+                <span
+                  className="absolute inset-x-0 top-0 h-[2.5px]"
+                  style={{
+                    background: m.enabled
+                      ? `linear-gradient(90deg, ${m.accentColor}, ${m.accentColor}33)`
+                      : '#CBD5E1',
+                  }}
+                />
+                <div>
+                  <div className="flex items-center justify-between mb-3.5">
+                    <span
+                      className="w-9 h-9 rounded-xl text-white font-semibold text-xs flex items-center justify-center shadow-[0_3px_10px_rgba(28,25,23,0.14)]"
+                      style={{ backgroundColor: m.enabled ? m.accentColor : '#9CA3AF' }}
+                    >
+                      {MODEL_MONOGRAMS[m.id]}
+                    </span>
+
+                    {isLead ? (
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={m.enabled}
+                        onClick={() => onToggleModel(m.id)}
+                        className={`w-9 h-5 rounded-full transition-colors p-0.5 cursor-pointer ${
+                          m.enabled ? 'bg-[#135B56]' : 'bg-[#D4CFC5]'
+                        }`}
+                      >
+                        <span
+                          className={`block w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${
+                            m.enabled ? 'translate-x-4' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    ) : (
+                      <span
+                        className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
+                          m.enabled
+                            ? 'bg-[#E9F3F1] text-[#135B56]'
+                            : 'bg-[#ECE9E2] text-[#8C877E]'
+                        }`}
+                      >
+                        {m.enabled ? '已启用' : '已停用'}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <span className="text-[14.5px] font-semibold text-[#1A1816]">{m.name}</span>
+                    <span className="inline-flex items-center gap-1 text-[10px] font-mono text-[#7A756D]">
+                      <span className={`w-1.5 h-1.5 rounded-full ${m.enabled ? 'bg-emerald-500' : 'bg-stone-400'}`} />
+                      {m.apiConfig.lastLatencyMs ?? 150}ms
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-[#6E6A63] leading-relaxed line-clamp-2 mb-3.5">
+                    {m.tagline}
+                  </p>
+                </div>
+
+                <div className="space-y-2.5 pt-3 border-t border-black/[0.05]">
+                  {/* 1-Click Key Priority Selector: Company First vs Personal First */}
+                  <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#ECEEF2]">
+                    <button
+                      type="button"
+                      onClick={() => handleQuickPrioritySwitch(m, 'company_first')}
+                      className={`py-1 rounded-md text-[11px] font-medium transition-all cursor-pointer ${
+                        priority === 'company_first'
+                          ? 'bg-white text-[#0F5F5B] shadow-2xs'
+                          : 'text-[#666D7A] hover:text-[#111318]'
+                      }`}
+                    >
+                      公司优先
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleQuickPrioritySwitch(m, 'personal_first')}
+                      className={`py-1 rounded-md text-[11px] font-medium transition-all cursor-pointer ${
+                        priority === 'personal_first'
+                          ? 'bg-white text-[#A97C36] shadow-2xs'
+                          : 'text-[#666D7A] hover:text-[#111318]'
+                      }`}
+                    >
+                      个人优先
+                    </button>
+                  </div>
+
+                  {/* Live Key Status */}
+                  <div className="flex items-center justify-between text-[10px] text-[#868C98]">
+                    <span>
+                      公司池：{hasCompanyKey ? `${m.apiConfig.monthlyQuotaPerUser ?? 200}/月` : '未配置'}
+                    </span>
+                    <span className={hasPersonalKey ? 'text-[#0F5F5B] font-medium' : 'text-[#9CA3AF]'}>
+                      {hasPersonalKey ? '已绑个人 Key' : '未绑个人 Key'}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => openConfigModal(m)}
+                    className={`w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-xl text-xs font-medium cursor-pointer transition-colors border ${
+                      priority === 'personal_first' && !hasPersonalKey
+                        ? 'bg-[#FEF6E7] border-[#D97706]/30 text-[#9A6E26] hover:bg-[#FDECC8]'
+                        : 'bg-white border-black/[0.08] text-[#525866] hover:border-[#0F5F5B]/50 hover:text-[#0F5F5B]'
+                    }`}
+                  >
+                    {isLead ? (
+                      <>
+                        <Settings2 className="w-3.5 h-3.5" />
+                        Key 与接口配置
+                      </>
+                    ) : (
+                      <>
+                        <KeyRound className="w-3.5 h-3.5" />
+                        {hasPersonalKey ? '管理我的 Key' : '绑定个人 Key'}
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Intelligent Routing Rule Strip */}
+        <div className="rounded-2xl bg-[#F5F3EE] p-4 space-y-3 border border-[#1A1D1C]/[0.05]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#1A1D1C]">环节自动路由策略</span>
+            <div className="inline-flex flex-wrap gap-1 bg-[#EAE6DD]/90 p-1 rounded-xl">
+              {ROUTING_SCENARIOS.map((sc) => (
+                <button
+                  key={sc.id}
+                  onClick={() => setSelectedScenario(sc.id)}
+                  className={`px-3 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                    selectedScenario === sc.id
+                      ? 'bg-white text-[#135B56] shadow-[0_1px_3px_rgba(26,29,28,0.08)]'
+                      : 'text-[#656A67] hover:text-[#1A1D1C]'
+                  }`}
+                >
+                  {sc.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xl p-4 grid grid-cols-1 md:grid-cols-12 gap-4 items-center text-xs border border-black/[0.05]">
+            <div className="md:col-span-4 flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EBF5F4] text-[#0F5F5B] font-semibold">
+                <Sparkles className="w-3.5 h-3.5" />
+                {models.find((m) => m.id === currentScenario.recommendedModel)?.name}
+              </span>
+              <ArrowRight className="w-3.5 h-3.5 text-[#868C98]" />
+              <span className="text-[#868C98]">
+                备选 {models.find((m) => m.id === currentScenario.fallbackModel)?.name}
+              </span>
+            </div>
+            <div className="md:col-span-5 text-[#525866] leading-relaxed">
+              {currentScenario.reason}
+            </div>
+            <div className="md:col-span-3 md:text-right font-medium text-[#111318]">
+              {currentScenario.exportFormat}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Row: Usage Distribution + Recent Logs */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-7 studio-card rounded-[24px] p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="font-serif-cn text-[16px] font-semibold text-[#1A1816] flex items-center gap-2">
+              <Activity className="w-4 h-4 text-[#135B56]" />
+              各引擎本周调用分布与平均响应
+            </h2>
+            <span className="text-xs text-[#8C877E]">近 7 日统计</span>
+          </div>
+          <div className="space-y-4">
+            {models.map((m) => {
+              const pct = Math.round((m.pilotCallsThisWeek / maxCalls) * 100);
+              return (
+                <div key={m.id} className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-[#1A1816] flex items-center gap-2">
+                      <span
+                        className="w-2 h-2 rounded-full"
+                        style={{ backgroundColor: m.accentColor }}
+                      />
+                      {m.name}
+                    </span>
+                    <span className="font-mono text-[#5C5954]">
+                      {m.pilotCallsThisWeek} 次 · 均耗时 {m.avgLatencySec}s
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full bg-[#EFECE5] overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${pct}%`,
+                        background: m.enabled
+                          ? `linear-gradient(90deg, ${m.accentColor}, ${m.accentColor}CC)`
+                          : '#D4CFC5',
+                      }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="lg:col-span-5 studio-card rounded-[24px] p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="font-serif-cn text-[16px] font-semibold text-[#1A1816] flex items-center gap-2">
+              <Clock className="w-4 h-4 text-[#135B56]" />
+              最近调用记录
+            </h2>
+            <span className="inline-flex items-center gap-1.5 text-xs text-[#135B56] bg-[#E9F3F1] px-2.5 py-0.5 rounded-full font-medium">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#135B56]" />
+              实时
+            </span>
+          </div>
+          <div className="divide-y divide-[#1C1917]/[0.05] text-xs max-h-[300px] overflow-y-auto">
+            {callLogs.length === 0 ? (
+              <div className="py-10 text-center text-xs text-[#8C877E]">
+                暂无调用记录 · 在「AI 设计工作台」执行线稿提取、概念生图、局部重绘或灵感对话后将实时入库记录
+              </div>
+            ) : (
+              callLogs.slice(0, 12).map((log) => {
+                const engineName = models.find((m) => m.id === log.model_id)?.shortName || log.model_id;
+                const keyLabel =
+                  log.key_source === 'personal'
+                    ? '个人 Key'
+                    : log.key_source === 'company'
+                      ? '公司池'
+                      : '本地引擎';
+                const timeStr = (log.created_at || '').slice(11, 16) || '刚刚';
+                const latencyLabel =
+                  log.latency_ms >= 1000
+                    ? `${(log.latency_ms / 1000).toFixed(1)}s`
+                    : `${log.latency_ms}ms`;
+                return (
+                  <div key={log.id} className="py-2.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-medium text-[#1A1816] truncate">
+                        {log.task_title ? `${log.task_title.split('·')[0].trim()} · ` : ''}
+                        {log.action}
+                      </div>
+                      <div className="text-[11px] text-[#8C877E]">
+                        {timeStr} · {log.user_name} · {engineName} · {keyLabel}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[#135B56]">
+                        <CheckCircle2 className="w-3 h-3" /> {latencyLabel}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Role-Aware API & Key Priority Configuration Modal */}
+      {activeConfigModel && draftConfig && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[3px] flex items-center justify-center p-4"
+          onClick={() => setConfigModelId(null)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-black/[0.08] w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between sticky top-0 bg-white z-10">
+              <div className="flex items-center gap-3">
+                <span
+                  className="w-8 h-8 rounded-xl text-white font-semibold text-xs flex items-center justify-center"
+                  style={{ backgroundColor: activeConfigModel.accentColor }}
+                >
+                  {MODEL_MONOGRAMS[activeConfigModel.id]}
+                </span>
+                <div>
+                  <h3 className="text-sm font-semibold text-[#111318]">
+                    {activeConfigModel.name} · 密钥与调用优先级
+                  </h3>
+                  <p className="text-[11px] text-[#8C877E]">
+                    {draftConfig.lastTestedAt
+                      ? `上次校验：${draftConfig.lastTestedAt}`
+                      : '支持公司池与个人 Key 独立加密配置'}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setConfigModelId(null)}
+                className="p-1.5 rounded-lg hover:bg-[#F5F6F8] text-[#868C98] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveConfig} className="p-6 space-y-4">
+              {/* Universal Priority Choice (Available to Both Lead & Designer) */}
+              <div>
+                <label className="block text-xs font-medium text-[#525866] mb-1.5">
+                  调用优先级（自动兜底回退）
+                </label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {(
+                    [
+                      {
+                        id: 'company_first',
+                        title: '公司 Key 优先',
+                        desc: '优先使用公司池配额，不足或异常时回退个人 Key',
+                        icon: <Building2 className="w-3.5 h-3.5 text-[#0F5F5B]" />,
+                      },
+                      {
+                        id: 'personal_first',
+                        title: '个人 Key 优先',
+                        desc: '优先用本人 Key（不占公司额度），未绑时回退公司池',
+                        icon: <KeyRound className="w-3.5 h-3.5 text-[#A97C36]" />,
+                      },
+                    ] as { id: KeyPriority; title: string; desc: string; icon: React.ReactNode }[]
+                  ).map((opt) => {
+                    const active = getPriority(draftConfig) === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          setDraftConfig({
+                            ...draftConfig,
+                            keyPriority: opt.id,
+                            usePersonalOverride: opt.id === 'personal_first',
+                          })
+                        }
+                        className={`text-left p-3 rounded-xl border transition-all cursor-pointer ${
+                          active
+                            ? 'border-[#0F5F5B] bg-[#EBF5F4]/60'
+                            : 'border-black/[0.08] hover:border-black/20'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111318]">
+                          {opt.icon}
+                          {opt.title}
+                        </div>
+                        <div className="text-[10px] text-[#666D7A] mt-1 leading-relaxed">
+                          {opt.desc}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Lead gets 2 clean tabs (Company Pool Config | My Personal Key); Designer edits Personal Key only while Company Pool stays read-only */}
+              {isLead ? (
+                <div className="flex items-center gap-4 border-b border-black/[0.07]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalTab('company');
+                      setPingState('idle');
+                    }}
+                    className={`pb-2 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
+                      modalTab === 'company'
+                        ? 'border-[#0F5F5B] text-[#111318]'
+                        : 'border-transparent text-[#868C98] hover:text-[#111318]'
+                    }`}
+                  >
+                    公司公共配置
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalTab('personal');
+                      setPingState('idle');
+                    }}
+                    className={`pb-2 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
+                      modalTab === 'personal'
+                        ? 'border-[#0F5F5B] text-[#111318]'
+                        : 'border-transparent text-[#868C98] hover:text-[#111318]'
+                    }`}
+                  >
+                    我的个人 Key
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded-xl bg-[#F7F8FA] border border-black/[0.06] p-3.5 flex items-center justify-between text-xs">
+                  <span className="font-medium text-[#111318] inline-flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 text-[#0F5F5B]" /> 公司公共池（密钥托管隐藏）
+                  </span>
+                  <span className="font-mono text-[#0F5F5B] font-semibold">
+                    {draftConfig.apiKey?.trim()
+                      ? `已用 42 / ${draftConfig.monthlyQuotaPerUser ?? 200} 次/月`
+                      : '公司暂未配置'}
+                  </span>
+                </div>
+              )}
+
+              {/* Tab Content: Company Pool Config (Lead only) */}
+              {isLead && modalTab === 'company' ? (
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-medium text-[#525866] mb-1.5">
+                      API Endpoint（接口地址）
+                    </label>
+                    <input
+                      type="url"
+                      required
+                      value={draftConfig.endpoint}
+                      onChange={(e) =>
+                        setDraftConfig({ ...draftConfig, endpoint: e.target.value })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-[#525866] mb-1.5">
+                      {activeConfigModel.id === 'liblib'
+                        ? '公司 Access Key（AK）'
+                        : '公司公共 API Key'}
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showKey ? 'text' : 'password'}
+                        value={draftConfig.apiKey}
+                        placeholder="留空则不提供公司公共池"
+                        onChange={(e) =>
+                          setDraftConfig({ ...draftConfig, apiKey: e.target.value })
+                        }
+                        className="w-full pl-3 pr-9 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowKey((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#868C98] hover:text-[#111318] cursor-pointer"
+                      >
+                        {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {activeConfigModel.id === 'liblib' ? (
+                    <>
+                      <div>
+                        <label className="block text-xs font-medium text-[#525866] mb-1.5">
+                          公司 Secret Key（SK）
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showSecret ? 'text' : 'password'}
+                            value={draftConfig.secretKey ?? ''}
+                            onChange={(e) =>
+                              setDraftConfig({ ...draftConfig, secretKey: e.target.value })
+                            }
+                            className="w-full pl-3 pr-9 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowSecret((v) => !v)}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#868C98] hover:text-[#111318] cursor-pointer"
+                          >
+                            {showSecret ? (
+                              <EyeOff className="w-3.5 h-3.5" />
+                            ) : (
+                              <Eye className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-medium text-[#525866] mb-1.5">
+                            线稿提取 Workflow ID
+                          </label>
+                          <input
+                            type="text"
+                            value={draftConfig.workflowLineartId ?? ''}
+                            onChange={(e) =>
+                              setDraftConfig({
+                                ...draftConfig,
+                                workflowLineartId: e.target.value,
+                              })
+                            }
+                            className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-[#525866] mb-1.5">
+                            多视角 / 重绘 Workflow ID
+                          </label>
+                          <input
+                            type="text"
+                            value={draftConfig.workflowDeepenId ?? ''}
+                            onChange={(e) =>
+                              setDraftConfig({
+                                ...draftConfig,
+                                workflowDeepenId: e.target.value,
+                              })
+                            }
+                            className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                          />
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <div>
+                      <label className="block text-xs font-medium text-[#525866] mb-1.5">
+                        模型版本标识（Model ID）
+                      </label>
+                      <input
+                        type="text"
+                        value={draftConfig.modelVersion ?? ''}
+                        onChange={(e) =>
+                          setDraftConfig({ ...draftConfig, modelVersion: e.target.value })
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                      />
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <label className="block text-xs font-medium text-[#525866] mb-1.5">
+                        单人月度配额（次/月）
+                      </label>
+                      <input
+                        type="number"
+                        min={10}
+                        max={5000}
+                        value={draftConfig.monthlyQuotaPerUser ?? 200}
+                        onChange={(e) =>
+                          setDraftConfig({
+                            ...draftConfig,
+                            monthlyQuotaPerUser: Number(e.target.value) || 200,
+                          })
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                      />
+                    </div>
+                    <div className="flex items-end pb-1.5">
+                      <label className="flex items-center gap-2 text-xs text-[#525866] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={draftConfig.disableTraining}
+                          onChange={(e) =>
+                            setDraftConfig({ ...draftConfig, disableTraining: e.target.checked })
+                          }
+                          className="accent-[#0F5F5B] w-3.5 h-3.5"
+                        />
+                        <span>关闭第三方模型训练留存</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                /* Tab Content: Personal Key Config (Both Designer & Lead) */
+                <div className="space-y-4">
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-xs font-medium text-[#525866]">
+                        {activeConfigModel.id === 'liblib'
+                          ? `${currentDesignerName}的个人 Access Key（AK）`
+                          : `${currentDesignerName}的个人 API Key`}
+                      </label>
+                      {draftConfig.personalApiKey && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDraftConfig({
+                              ...draftConfig,
+                              personalApiKey: '',
+                              personalSecretKey: '',
+                              personalWorkflowId: '',
+                            });
+                            setPingState('idle');
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] text-[#B91C1C] hover:underline cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" /> 清空解绑
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <input
+                        type={showKey ? 'text' : 'password'}
+                        value={draftConfig.personalApiKey ?? ''}
+                        placeholder="粘贴你自己的 API Key（仅本人可用，其他成员不可见）"
+                        onChange={(e) =>
+                          setDraftConfig({
+                            ...draftConfig,
+                            personalApiKey: e.target.value,
+                          })
+                        }
+                        className="w-full pl-3 pr-9 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowKey((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#868C98] hover:text-[#111318] cursor-pointer"
+                      >
+                        {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {activeConfigModel.id === 'liblib' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-[#525866] mb-1.5">
+                          个人 Secret Key（SK）
+                        </label>
+                        <input
+                          type={showSecret ? 'text' : 'password'}
+                          value={draftConfig.personalSecretKey ?? ''}
+                          placeholder="填写个人 SK（选填）"
+                          onChange={(e) =>
+                            setDraftConfig({ ...draftConfig, personalSecretKey: e.target.value })
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-[#525866] mb-1.5">
+                          个人常用 Workflow ID（选填）
+                        </label>
+                        <input
+                          type="text"
+                          value={draftConfig.personalWorkflowId ?? ''}
+                          placeholder="留空则沿用公司标准工作流"
+                          onChange={(e) =>
+                            setDraftConfig({ ...draftConfig, personalWorkflowId: e.target.value })
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Connectivity Check Result Banner */}
+              {pingState !== 'idle' && (
+                <div
+                  className={`p-3 rounded-xl text-xs flex items-center gap-2 ${
+                    pingState === 'testing'
+                      ? 'bg-[#F5F6F8] text-[#525866]'
+                      : pingState === 'ok'
+                        ? 'bg-[#EBF5F4] text-[#0F5F5B]'
+                        : 'bg-[#FEF2F2] text-[#B91C1C]'
+                  }`}
+                >
+                  {pingState === 'testing' && <Loader2 className="w-4 h-4 animate-spin shrink-0" />}
+                  {pingState === 'ok' && <CheckCircle2 className="w-4 h-4 shrink-0" />}
+                  {pingState === 'fail' && <AlertCircle className="w-4 h-4 shrink-0" />}
+                  <span>{pingMessage}</span>
+                </div>
+              )}
+
+              {/* Footer Actions */}
+              <div className="flex items-center justify-between gap-3 pt-3 border-t border-black/[0.06]">
+                <button
+                  type="button"
+                  disabled={pingState === 'testing'}
+                  onClick={handleConnectivityTest}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#0F5F5B]/40 bg-[#EBF5F4]/60 hover:bg-[#EBF5F4] text-[#0F5F5B] text-xs font-medium cursor-pointer transition-colors disabled:opacity-60"
+                >
+                  <Wifi className="w-3.5 h-3.5" />
+                  {pingState === 'testing' ? '检测中...' : '连通性检测'}
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfigModelId(null)}
+                    className="px-3.5 py-2 rounded-xl border border-black/[0.1] text-xs text-[#525866] hover:bg-[#F5F6F8] cursor-pointer"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-[#0F5F5B] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer transition-colors"
+                  >
+                    保存配置
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,1111 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import multer from 'multer';
+import {
+  db,
+  UPLOADS_DIR,
+  rowToUser,
+  listModelsForUser,
+  resolveExecutionKey,
+  recordAiCallLog,
+  getRuntimeMetrics,
+} from './db.mjs';
+import {
+  createSvgCaptcha,
+  encryptSecret,
+  generateSessionToken,
+  hashPassword,
+  verifyPassword,
+} from './crypto.mjs';
+import {
+  executeLiveChat,
+  executeLiveImageGeneration,
+  executeLiveInpaint,
+  saveDataUrlToUploads,
+  testProviderConnectivity,
+} from './aiProviders.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.resolve(__dirname, '..');
+const DIST_DIR = path.join(ROOT_DIR, 'dist');
+const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
+const PORT = Number(process.env.PORT || 3001);
+
+const app = express();
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '30mb' }));
+app.use(express.urlencoded({ extended: true, limit: '30mb' }));
+
+// Global security headers
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
+// Safe static serving for uploaded files (block inline HTML/SVG script execution)
+const SAFE_INLINE_IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+app.use(
+  '/uploads',
+  express.static(UPLOADS_DIR, {
+    setHeaders: (res, filePath) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      const ext = path.extname(filePath).toLowerCase();
+      if (!SAFE_INLINE_IMAGE_EXTS.has(ext)) {
+        res.setHeader('Content-Disposition', 'attachment');
+      }
+    },
+  })
+);
+if (fs.existsSync(PUBLIC_DIR)) {
+  app.use('/assets', express.static(path.join(PUBLIC_DIR, 'assets')));
+}
+
+// In-memory captcha store (expires in 5 minutes) + login brute-force limiter
+const captchaStore = new Map();
+const loginAttemptStore = new Map();
+function purgeExpiredCaptchas() {
+  const now = Date.now();
+  for (const [id, entry] of captchaStore.entries()) {
+    if (entry.expiresAt < now) captchaStore.delete(id);
+  }
+  for (const [ip, entry] of loginAttemptStore.entries()) {
+    if (entry.resetAt < now) loginAttemptStore.delete(ip);
+  }
+}
+
+// Strict upload allowlist (prevents Stored XSS via .html / .svg / .js uploads)
+const ALLOWED_UPLOAD_EXTS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.gif',
+  '.pdf',
+  '.doc',
+  '.docx',
+  '.txt',
+  '.md',
+  '.psd',
+  '.ai',
+]);
+const storage = multer.diskStorage({
+  destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const safeExt = ALLOWED_UPLOAD_EXTS.has(ext) ? ext : '.bin';
+    cb(null, `upload-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${safeExt}`);
+  },
+});
+const upload = multer({
+  storage,
+  limits: { fileSize: 25 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (!ALLOWED_UPLOAD_EXTS.has(ext)) {
+      return cb(new Error('不支持的文件类型（仅允许图片、PDF、Word、TXT、PSD、AI 文件）'));
+    }
+    cb(null, true);
+  },
+});
+
+function nowLabel() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `今日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function shortDateTime() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function getTokenFromReq(req) {
+  const auth = req.headers.authorization || '';
+  if (auth.startsWith('Bearer ')) return auth.slice(7).trim();
+  return '';
+}
+
+function requireAuth(req, res, next) {
+  const token = getTokenFromReq(req);
+  if (!token) return res.status(401).json({ error: '未登录或会话已过期' });
+  const row = db
+    .prepare(
+      `SELECT s.token, s.expires_at, u.*
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token = ?`
+    )
+    .get(token);
+  if (!row || row.expires_at < Date.now()) {
+    if (row) db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+    return res.status(401).json({ error: '登录会话已失效，请重新登录' });
+  }
+  if (row.status === 'disabled') {
+    return res.status(403).json({ error: '该账号已被停用，请联系设计主管' });
+  }
+  req.authToken = token;
+  req.userRow = row;
+  req.user = rowToUser(row);
+  next();
+}
+
+function requireLead(req, res, next) {
+  if (req.user?.role !== 'lead') {
+    return res.status(403).json({ error: '仅设计主管可执行此操作' });
+  }
+  next();
+}
+
+function readLocalAssetBuffer(imageUrl) {
+  if (!imageUrl) return null;
+  if (imageUrl.startsWith('data:')) {
+    const match = /^data:[^;]+;base64,(.+)$/.exec(imageUrl);
+    return match ? Buffer.from(match[1], 'base64') : null;
+  }
+  const clean = imageUrl.replace(/^https?:\/\/[^/]+/, '');
+  let filePath = '';
+  if (clean.startsWith('/uploads/')) {
+    filePath = path.join(UPLOADS_DIR, path.basename(clean));
+  } else if (clean.startsWith('/assets/')) {
+    filePath = path.join(PUBLIC_DIR, 'assets', path.basename(clean));
+  }
+  if (filePath && fs.existsSync(filePath)) {
+    return fs.readFileSync(filePath);
+  }
+  return null;
+}
+
+// ==================== HEALTH ====================
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, db: 'sqlite', uptimeSec: Math.round(process.uptime()) });
+});
+
+// ==================== AUTH & CAPTCHA ====================
+app.get('/api/auth/captcha', (_req, res) => {
+  purgeExpiredCaptchas();
+  const cap = createSvgCaptcha();
+  captchaStore.set(cap.id, { code: cap.code, expiresAt: Date.now() + 5 * 60 * 1000 });
+  res.json({ captchaId: cap.id, svgDataUrl: cap.svgDataUrl });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  purgeExpiredCaptchas();
+  const clientIp = req.ip || 'unknown';
+  const rateEntry = loginAttemptStore.get(clientIp) || { count: 0, resetAt: Date.now() + 10 * 60 * 1000 };
+  if (rateEntry.count >= 15) {
+    return res.status(429).json({ error: '登录尝试过于频繁，请 10 分钟后再试' });
+  }
+
+  const { email, password, captchaId, captchaCode, remember } = req.body || {};
+  const normalized = String(email || '').trim().toLowerCase();
+  if (!normalized) return res.status(400).json({ error: '请输入邮箱或账号' });
+  if (!password) return res.status(400).json({ error: '请输入登录密码' });
+
+  // Server-side captcha verification (one-time)
+  const cap = captchaStore.get(captchaId);
+  captchaStore.delete(captchaId);
+  if (!cap || cap.code.toUpperCase() !== String(captchaCode || '').trim().toUpperCase()) {
+    rateEntry.count += 1;
+    loginAttemptStore.set(clientIp, rateEntry);
+    return res.status(400).json({ error: '验证码不正确或已过期，请刷新后重试' });
+  }
+
+  const userRow = db
+    .prepare(
+      `SELECT * FROM users
+       WHERE lower(email) = ?
+          OR lower(name) = ?
+          OR lower(substr(email, 1, instr(email, '@') - 1)) = ?`
+    )
+    .get(normalized, normalized, normalized);
+  if (!userRow) {
+    rateEntry.count += 1;
+    loginAttemptStore.set(clientIp, rateEntry);
+    return res.status(401).json({ error: '账号不存在，请联系设计主管在「员工管理」中开通' });
+  }
+  if (userRow.status === 'disabled') {
+    return res.status(403).json({ error: '该账号已被停用，请联系设计主管恢复权限' });
+  }
+  if (!verifyPassword(password, userRow.password_hash)) {
+    rateEntry.count += 1;
+    loginAttemptStore.set(clientIp, rateEntry);
+    return res.status(401).json({ error: '登录密码不正确，请检查后重试' });
+  }
+
+  loginAttemptStore.delete(clientIp);
+  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
+
+  const token = generateSessionToken();
+  const ttlMs = remember ? 7 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
+  const loginTime = nowLabel();
+  db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').run(
+    token,
+    userRow.id,
+    Date.now() + ttlMs
+  );
+  db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(loginTime, userRow.id);
+
+  const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(userRow.id);
+  res.json({ token, user: rowToUser(updated) });
+});
+
+app.get('/api/auth/me', requireAuth, (req, res) => {
+  res.json({ user: req.user });
+});
+
+app.post('/api/auth/logout', requireAuth, (req, res) => {
+  db.prepare('DELETE FROM sessions WHERE token = ?').run(req.authToken);
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/change-password', requireAuth, (req, res) => {
+  const { oldPassword, newPassword } = req.body || {};
+  if (!verifyPassword(oldPassword, req.userRow.password_hash)) {
+    return res.status(400).json({ error: '原密码不正确' });
+  }
+  if (!newPassword || String(newPassword).trim().length < 6) {
+    return res.status(400).json({ error: '新密码长度不能少于 6 位' });
+  }
+  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(
+    hashPassword(String(newPassword).trim()),
+    req.user.id
+  );
+  res.json({ ok: true });
+});
+
+// ==================== BOOTSTRAP (Initial authenticated workspace load) ====================
+app.get('/api/bootstrap', requireAuth, (req, res) => {
+  const isLead = req.user.role === 'lead';
+  const groupRows = db.prepare('SELECT name FROM groups ORDER BY rowid ASC').all();
+  const userRows = db.prepare('SELECT * FROM users ORDER BY rowid ASC').all();
+  const taskRows = isLead
+    ? db.prepare('SELECT payload_json FROM tasks ORDER BY updated_at DESC, rowid ASC').all()
+    : db
+        .prepare(
+          'SELECT payload_json FROM tasks WHERE assignee_id = ? ORDER BY updated_at DESC, rowid ASC'
+        )
+        .all(req.user.id);
+  const parsedTasks = taskRows.map((r) => JSON.parse(r.payload_json));
+  const myMuseums = new Set(parsedTasks.map((t) => t.museum));
+
+  const kbRows = db.prepare('SELECT payload_json FROM knowledge_assets ORDER BY rowid DESC').all();
+  const allKb = kbRows.map((r) => JSON.parse(r.payload_json));
+  const visibleKb = isLead
+    ? allKb
+    : allKb.filter((asset) => {
+        if (asset.scope === 'enterprise') return true;
+        if (asset.scope === 'department') return asset.department === req.user.group;
+        if (asset.scope === 'personal') return asset.author === req.user.name;
+        if (asset.scope === 'restricted') return myMuseums.has(asset.museum) || asset.author === req.user.name;
+        return false;
+      });
+
+  const logs = db
+    .prepare('SELECT * FROM ai_call_logs ORDER BY rowid DESC LIMIT 30')
+    .all();
+
+  // Compute real live stats per employee directly from SQLite tasks & knowledge_assets
+  const allTaskRows = db.prepare('SELECT assignee_id, status FROM tasks').all();
+  const activeCountByUser = new Map();
+  const completedCountByUser = new Map();
+  for (const tr of allTaskRows) {
+    if (tr.status === 'completed') {
+      completedCountByUser.set(tr.assignee_id, (completedCountByUser.get(tr.assignee_id) || 0) + 1);
+    } else {
+      activeCountByUser.set(tr.assignee_id, (activeCountByUser.get(tr.assignee_id) || 0) + 1);
+    }
+  }
+  const kbCountByAuthor = new Map();
+  for (const kb of allKb) {
+    if (kb.author) {
+      kbCountByAuthor.set(kb.author, (kbCountByAuthor.get(kb.author) || 0) + 1);
+    }
+  }
+
+  // Privacy isolation: strip other employees' phone/lastLoginAt for non-lead users
+  const employees = userRows.map((u) => {
+    const clean = {
+      ...rowToUser(u),
+      activeTasks: activeCountByUser.get(u.id) || 0,
+      completedTasks: completedCountByUser.get(u.id) || 0,
+      knowledgeContributions: kbCountByAuthor.get(u.name) || 0,
+    };
+    if (!isLead && clean.id !== req.user.id) {
+      return { ...clean, phone: '', lastLoginAt: '' };
+    }
+    return clean;
+  });
+
+  res.json({
+    user: req.user,
+    groups: groupRows.map((g) => g.name),
+    employees,
+    tasks: parsedTasks,
+    knowledge: visibleKb,
+    totalKnowledgeCount: allKb.length,
+    models: listModelsForUser(req.user.id, req.user.role),
+    callLogs: logs,
+    metrics: getRuntimeMetrics(),
+  });
+});
+
+// ==================== REAL FILE UPLOADS ====================
+app.post('/api/admin/clear-samples', requireAuth, requireLead, (_req, res) => {
+  db.prepare("DELETE FROM tasks WHERE id IN ('task-01','task-02','task-03','task-04')").run();
+  db.prepare(
+    "DELETE FROM knowledge_assets WHERE id IN ('kb-01','kb-02','kb-03','kb-04','kb-05','kb-06')"
+  ).run();
+  res.json({ ok: true });
+});
+
+app.post('/api/uploads', requireAuth, upload.single('file'), (req, res) => {
+  if (req.file) {
+    return res.json({
+      url: `/uploads/${req.file.filename}`,
+      filename: req.file.originalname,
+      size: req.file.size,
+    });
+  }
+  const { dataUrl, prefix } = req.body || {};
+  if (dataUrl) {
+    const url = saveDataUrlToUploads(dataUrl, prefix || 'upload');
+    if (url) return res.json({ url, filename: path.basename(url) });
+  }
+  return res.status(400).json({ error: '未收到有效上传文件' });
+});
+
+app.delete('/api/uploads/:filename', requireAuth, requireLead, (req, res) => {
+  const safeName = path.basename(req.params.filename || '');
+  const full = path.join(UPLOADS_DIR, safeName);
+  if (fs.existsSync(full)) {
+    try {
+      fs.unlinkSync(full);
+    } catch {
+      // ignore
+    }
+  }
+  res.json({ ok: true });
+});
+
+// ==================== TASKS CRUD (WITH RBAC) ====================
+app.get('/api/tasks', requireAuth, (req, res) => {
+  const rows =
+    req.user.role === 'lead'
+      ? db.prepare('SELECT payload_json FROM tasks ORDER BY updated_at DESC, rowid ASC').all()
+      : db
+          .prepare('SELECT payload_json FROM tasks WHERE assignee_id = ? ORDER BY updated_at DESC, rowid ASC')
+          .all(req.user.id);
+  res.json({ tasks: rows.map((r) => JSON.parse(r.payload_json)) });
+});
+
+app.post('/api/tasks', requireAuth, requireLead, (req, res) => {
+  const task = req.body;
+  if (!task?.id || !task?.title) {
+    return res.status(400).json({ error: '缺少必要项目字段' });
+  }
+  db.prepare(
+    `INSERT INTO tasks (id, assignee_id, status, stage, payload_json, updated_at)
+     VALUES (?, ?, ?, ?, ?, datetime('now', 'localtime'))`
+  ).run(task.id, task.assigneeId, task.status || 'pending', task.stage || 'lineart', JSON.stringify(task));
+  res.json({ task });
+});
+
+app.put('/api/tasks/:id', requireAuth, (req, res) => {
+  const existing = db.prepare('SELECT * FROM tasks WHERE id = ?').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '项目不存在' });
+  if (req.user.role !== 'lead' && existing.assignee_id !== req.user.id) {
+    return res.status(403).json({ error: '无权限修改他人负责的项目' });
+  }
+  const lockedAssigneeId =
+    req.user.role === 'lead' ? req.body.assigneeId || existing.assignee_id : existing.assignee_id;
+  const task = { ...req.body, id: req.params.id, assigneeId: lockedAssigneeId };
+  db.prepare(
+    `UPDATE tasks
+     SET assignee_id = ?, status = ?, stage = ?, payload_json = ?, updated_at = datetime('now', 'localtime')
+     WHERE id = ?`
+  ).run(lockedAssigneeId, task.status, task.stage, JSON.stringify(task), req.params.id);
+  res.json({ task });
+});
+
+app.post('/api/tasks/:id/reassign', requireAuth, requireLead, (req, res) => {
+  const { assigneeId } = req.body || {};
+  const existing = db.prepare('SELECT * FROM tasks WHERE id = ?').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '项目不存在' });
+  const task = { ...JSON.parse(existing.payload_json), assigneeId };
+  db.prepare(
+    `UPDATE tasks SET assignee_id = ?, payload_json = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`
+  ).run(assigneeId, JSON.stringify(task), req.params.id);
+  res.json({ task });
+});
+
+app.delete('/api/tasks/:id', requireAuth, requireLead, (req, res) => {
+  db.prepare('DELETE FROM tasks WHERE id = ?').run(req.params.id);
+  res.json({ ok: true });
+});
+
+// ==================== KNOWLEDGE BASE CRUD ====================
+app.get('/api/knowledge', requireAuth, (req, res) => {
+  const rows = db.prepare('SELECT payload_json FROM knowledge_assets ORDER BY rowid DESC').all();
+  const all = rows.map((r) => JSON.parse(r.payload_json));
+  const visible =
+    req.user.role === 'lead'
+      ? all
+      : all.filter((a) => {
+          if (a.scope === 'enterprise') return true;
+          if (a.scope === 'department') return a.department === req.user.group;
+          if (a.scope === 'personal') return a.author === req.user.name;
+          if (a.scope === 'restricted') return a.author === req.user.name || a.department === req.user.group;
+          return false;
+        });
+  res.json({ assets: visible, totalCount: all.length });
+});
+
+app.post('/api/knowledge', requireAuth, (req, res) => {
+  const asset = req.body;
+  if (!asset?.id || !asset?.title) {
+    return res.status(400).json({ error: '缺少必要知识资产字段' });
+  }
+  db.prepare(
+    `INSERT INTO knowledge_assets (id, scope, author, department, reuse_count, payload_json)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(
+    asset.id,
+    asset.scope || 'enterprise',
+    asset.author || req.user.name,
+    asset.department || req.user.group,
+    asset.reuseCount || 0,
+    JSON.stringify(asset)
+  );
+  res.json({ asset });
+});
+
+app.put('/api/knowledge/:id', requireAuth, (req, res) => {
+  const existing = db.prepare('SELECT * FROM knowledge_assets WHERE id = ?').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '知识条目不存在' });
+  if (req.user.role !== 'lead' && existing.author !== req.user.name) {
+    return res.status(403).json({ error: '仅作者或设计主管可修改该资产' });
+  }
+  const asset = { ...req.body, id: req.params.id };
+  db.prepare(
+    `UPDATE knowledge_assets SET scope = ?, reuse_count = ?, payload_json = ? WHERE id = ?`
+  ).run(asset.scope, asset.reuseCount || 0, JSON.stringify(asset), req.params.id);
+  res.json({ asset });
+});
+
+app.post('/api/knowledge/:id/reuse', requireAuth, (req, res) => {
+  const existing = db.prepare('SELECT * FROM knowledge_assets WHERE id = ?').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '知识条目不存在' });
+  const asset = JSON.parse(existing.payload_json);
+  asset.reuseCount = (asset.reuseCount || 0) + 1;
+  db.prepare('UPDATE knowledge_assets SET reuse_count = ?, payload_json = ? WHERE id = ?').run(
+    asset.reuseCount,
+    JSON.stringify(asset),
+    req.params.id
+  );
+  res.json({ asset });
+});
+
+app.delete('/api/knowledge/:id', requireAuth, (req, res) => {
+  const existing = db.prepare('SELECT * FROM knowledge_assets WHERE id = ?').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '知识条目不存在' });
+  if (req.user.role !== 'lead' && existing.author !== req.user.name) {
+    return res.status(403).json({ error: '仅作者或设计主管可删除该资产' });
+  }
+  db.prepare('DELETE FROM knowledge_assets WHERE id = ?').run(req.params.id);
+  res.json({ ok: true });
+});
+
+// ==================== EMPLOYEES & GROUPS (LEAD ONLY) ====================
+app.post('/api/employees', requireAuth, requireLead, (req, res) => {
+  const u = req.body;
+  if (!u?.name || !u?.email) return res.status(400).json({ error: '请填写姓名与登录账号' });
+  const exists = db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(u.email.toLowerCase());
+  if (exists) return res.status(409).json({ error: '该邮箱/账号已存在' });
+
+  db.prepare('INSERT OR IGNORE INTO groups (name) VALUES (?)').run(u.group || '文创综合组');
+  db.prepare(`
+    INSERT INTO users (
+      id, name, email, password_hash, role, status, phone, last_login_at,
+      avatar_initials, group_name, specialty, software_json,
+      active_tasks, completed_tasks, avg_lineart_hours, avg_deepen_hours, knowledge_contributions
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    u.id || `d-${Date.now()}`,
+    u.name,
+    u.email.toLowerCase(),
+    hashPassword(u.password || '123456'),
+    u.role || 'designer',
+    u.status || 'active',
+    u.phone || '',
+    '尚未登录',
+    u.avatarInitials || u.name.slice(0, 1),
+    u.group || '文创综合组',
+    u.specialty || '',
+    JSON.stringify(u.software || ['Photoshop', 'Illustrator']),
+    0,
+    0,
+    u.avgLineartHours || 0.8,
+    u.avgDeepenHours || 2.4,
+    0
+  );
+  const created = db.prepare('SELECT * FROM users WHERE lower(email) = ?').get(u.email.toLowerCase());
+  res.json({ employee: rowToUser(created) });
+});
+
+app.put('/api/employees/:id', requireAuth, requireLead, (req, res) => {
+  const u = req.body;
+  const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '员工不存在' });
+  const normalizedEmail = String(u.email || '').trim().toLowerCase();
+  const conflict = db
+    .prepare('SELECT id FROM users WHERE lower(email) = ? AND id != ?')
+    .get(normalizedEmail, req.params.id);
+  if (conflict) return res.status(409).json({ error: '该邮箱/账号已被其他员工使用' });
+  db.prepare('INSERT OR IGNORE INTO groups (name) VALUES (?)').run(u.group || existing.group_name);
+  db.prepare(`
+    UPDATE users
+    SET name = ?, email = ?, role = ?, status = ?, phone = ?, avatar_initials = ?,
+        group_name = ?, specialty = ?, software_json = ?
+    WHERE id = ?
+  `).run(
+    u.name,
+    normalizedEmail,
+    u.role,
+    u.status || existing.status,
+    u.phone || '',
+    u.avatarInitials || u.name.slice(0, 1),
+    u.group,
+    u.specialty || '',
+    JSON.stringify(u.software || ['Photoshop', 'Illustrator']),
+    req.params.id
+  );
+  const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+  res.json({ employee: rowToUser(updated) });
+});
+
+app.post('/api/employees/:id/reset-password', requireAuth, requireLead, (req, res) => {
+  const { newPassword } = req.body || {};
+  if (!newPassword || String(newPassword).trim().length < 6) {
+    return res.status(400).json({ error: '新密码长度不能少于 6 位' });
+  }
+  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(
+    hashPassword(String(newPassword).trim()),
+    req.params.id
+  );
+  res.json({ ok: true });
+});
+
+app.post('/api/employees/:id/toggle-status', requireAuth, requireLead, (req, res) => {
+  const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '员工不存在' });
+  if (existing.id === req.user.id) return res.status(400).json({ error: '不能停用当前登录账号' });
+  const nextStatus = existing.status === 'active' ? 'disabled' : 'active';
+  db.prepare('UPDATE users SET status = ? WHERE id = ?').run(nextStatus, req.params.id);
+  if (nextStatus === 'disabled') {
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(req.params.id);
+  }
+  const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+  res.json({ employee: rowToUser(updated) });
+});
+
+app.delete('/api/employees/:id', requireAuth, requireLead, (req, res) => {
+  if (req.params.id === req.user.id) return res.status(400).json({ error: '不能删除当前登录账号' });
+  const ownedTasks = db
+    .prepare('SELECT COUNT(*) AS cnt FROM tasks WHERE assignee_id = ?')
+    .get(req.params.id).cnt;
+  if (ownedTasks > 0) {
+    return res.status(409).json({ error: `该员工名下仍有 ${ownedTasks} 个设计项目，请先转派后再删除` });
+  }
+  db.prepare('DELETE FROM users WHERE id = ?').run(req.params.id);
+  res.json({ ok: true });
+});
+
+app.post('/api/groups', requireAuth, requireLead, (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  if (!name) return res.status(400).json({ error: '小组名称不能为空' });
+  db.prepare('INSERT OR IGNORE INTO groups (name) VALUES (?)').run(name);
+  const rows = db.prepare('SELECT name FROM groups ORDER BY rowid ASC').all();
+  res.json({ groups: rows.map((r) => r.name) });
+});
+
+app.put('/api/groups/:oldName', requireAuth, requireLead, (req, res) => {
+  const oldName = decodeURIComponent(req.params.oldName);
+  const newName = String(req.body?.newName || '').trim();
+  if (!newName) return res.status(400).json({ error: '新名称不能为空' });
+  db.prepare('INSERT OR IGNORE INTO groups (name) VALUES (?)').run(newName);
+  db.prepare('UPDATE users SET group_name = ? WHERE group_name = ?').run(newName, oldName);
+  const kbRows = db.prepare('SELECT id, payload_json FROM knowledge_assets WHERE department = ?').all(oldName);
+  for (const r of kbRows) {
+    const obj = JSON.parse(r.payload_json);
+    obj.department = newName;
+    db.prepare('UPDATE knowledge_assets SET department = ?, payload_json = ? WHERE id = ?').run(
+      newName,
+      JSON.stringify(obj),
+      r.id
+    );
+  }
+  if (oldName !== newName) {
+    db.prepare('DELETE FROM groups WHERE name = ?').run(oldName);
+  }
+  const rows = db.prepare('SELECT name FROM groups ORDER BY rowid ASC').all();
+  res.json({ groups: rows.map((r) => r.name) });
+});
+
+app.delete('/api/groups/:name', requireAuth, requireLead, (req, res) => {
+  const name = decodeURIComponent(req.params.name);
+  const cnt = db.prepare('SELECT COUNT(*) AS cnt FROM users WHERE group_name = ?').get(name).cnt;
+  if (cnt > 0) return res.status(409).json({ error: `该小组下仍有 ${cnt} 名成员，请先调整成员小组` });
+  db.prepare('DELETE FROM groups WHERE name = ?').run(name);
+  const rows = db.prepare('SELECT name FROM groups ORDER BY rowid ASC').all();
+  res.json({ groups: rows.map((r) => r.name) });
+});
+
+// ==================== AI MODELS & AES-256 KEY VAULT ====================
+app.get('/api/models', requireAuth, (req, res) => {
+  const logs = db.prepare('SELECT * FROM ai_call_logs ORDER BY rowid DESC LIMIT 30').all();
+  res.json({
+    models: listModelsForUser(req.user.id, req.user.role),
+    callLogs: logs,
+    metrics: getRuntimeMetrics(),
+  });
+});
+
+app.patch('/api/models/:id/toggle', requireAuth, requireLead, (req, res) => {
+  const row = db.prepare('SELECT enabled FROM ai_models WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: '引擎不存在' });
+  db.prepare('UPDATE ai_models SET enabled = ?, updated_at = datetime(\'now\', \'localtime\') WHERE id = ?').run(
+    row.enabled ? 0 : 1,
+    req.params.id
+  );
+  res.json({ models: listModelsForUser(req.user.id, req.user.role) });
+});
+
+app.put('/api/models/:id/config', requireAuth, (req, res) => {
+  const modelId = req.params.id;
+  const row = db.prepare('SELECT * FROM ai_models WHERE id = ?').get(modelId);
+  if (!row) return res.status(404).json({ error: '引擎不存在' });
+
+  const cfg = req.body || {};
+  const existing = JSON.parse(row.payload_json);
+
+  // Company-level pool config: lead only
+  if (req.user.role === 'lead') {
+    const nextPayload = {
+      ...existing,
+      apiConfig: {
+        ...existing.apiConfig,
+        endpoint: cfg.endpoint ?? existing.apiConfig.endpoint,
+        modelVersion: cfg.modelVersion ?? existing.apiConfig.modelVersion,
+        workflowLineartId: cfg.workflowLineartId ?? existing.apiConfig.workflowLineartId,
+        workflowDeepenId: cfg.workflowDeepenId ?? existing.apiConfig.workflowDeepenId,
+        monthlyQuotaPerUser: cfg.monthlyQuotaPerUser ?? existing.apiConfig.monthlyQuotaPerUser,
+        timeoutSec: cfg.timeoutSec ?? existing.apiConfig.timeoutSec,
+        disableTraining: cfg.disableTraining ?? existing.apiConfig.disableTraining,
+        lastTestedAt: cfg.lastTestedAt ?? existing.apiConfig.lastTestedAt,
+        lastLatencyMs: cfg.lastLatencyMs ?? existing.apiConfig.lastLatencyMs,
+        apiKey: '',
+        secretKey: '',
+      },
+    };
+    let nextCompanyKeyEnc = row.company_api_key_enc;
+    if (cfg.companyApiKey !== undefined && !String(cfg.companyApiKey).includes('••••')) {
+      nextCompanyKeyEnc = encryptSecret(cfg.companyApiKey);
+    }
+    let nextCompanySecretEnc = row.company_secret_enc;
+    if (cfg.companySecretKey !== undefined && !String(cfg.companySecretKey).includes('••••')) {
+      nextCompanySecretEnc = encryptSecret(cfg.companySecretKey);
+    }
+    db.prepare(
+      `UPDATE ai_models
+       SET company_api_key_enc = ?, company_secret_enc = ?, payload_json = ?, updated_at = datetime('now', 'localtime')
+       WHERE id = ?`
+    ).run(nextCompanyKeyEnc, nextCompanySecretEnc, JSON.stringify(nextPayload), modelId);
+  }
+
+  // Personal BYOK & priority (every user manages their own isolated row!)
+  const uk = db
+    .prepare('SELECT * FROM user_model_keys WHERE user_id = ? AND model_id = ?')
+    .get(req.user.id, modelId);
+
+  let nextPersonalKeyEnc = uk?.personal_api_key_enc || '';
+  if (cfg.personalApiKey !== undefined && !String(cfg.personalApiKey).includes('••••')) {
+    nextPersonalKeyEnc = encryptSecret(cfg.personalApiKey);
+  }
+  let nextPersonalSecretEnc = uk?.personal_secret_enc || '';
+  if (cfg.personalSecretKey !== undefined && !String(cfg.personalSecretKey).includes('••••')) {
+    nextPersonalSecretEnc = encryptSecret(cfg.personalSecretKey);
+  }
+  const nextWorkflow = cfg.personalWorkflowId ?? uk?.personal_workflow_id ?? '';
+  const nextPriority = cfg.keyPriority ?? uk?.key_priority ?? 'company_first';
+
+  db.prepare(`
+    INSERT INTO user_model_keys (user_id, model_id, personal_api_key_enc, personal_secret_enc, personal_workflow_id, key_priority, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
+    ON CONFLICT(user_id, model_id) DO UPDATE SET
+      personal_api_key_enc = excluded.personal_api_key_enc,
+      personal_secret_enc = excluded.personal_secret_enc,
+      personal_workflow_id = excluded.personal_workflow_id,
+      key_priority = excluded.key_priority,
+      updated_at = datetime('now', 'localtime')
+  `).run(req.user.id, modelId, nextPersonalKeyEnc, nextPersonalSecretEnc, nextWorkflow, nextPriority);
+
+  res.json({ models: listModelsForUser(req.user.id, req.user.role) });
+});
+
+app.post('/api/models/:id/test', requireAuth, async (req, res) => {
+  const modelId = req.params.id;
+  const resolved = resolveExecutionKey(req.user.id, modelId);
+  if (!resolved) return res.status(404).json({ error: '引擎不存在' });
+
+  const body = req.body || {};
+  // Only lead can override endpoint during connectivity test (prevents SSRF by regular users)
+  const testEndpoint = req.user.role === 'lead' && body.endpoint ? body.endpoint : resolved.endpoint;
+  const testKey =
+    body.apiKey && !String(body.apiKey).includes('••••') && !String(body.apiKey).includes('已配置')
+      ? body.apiKey
+      : resolved.activeKey;
+  const testSecret =
+    body.secretKey && !String(body.secretKey).includes('••••')
+      ? body.secretKey
+      : resolved.activeSecret;
+
+  const result = await testProviderConnectivity({
+    modelId,
+    endpoint: testEndpoint,
+    apiKey: testKey,
+    secretKey: testSecret,
+    modelVersion: body.modelVersion || resolved.modelVersion,
+  });
+
+  if (result.ok) {
+    const mRow = db.prepare('SELECT payload_json FROM ai_models WHERE id = ?').get(modelId);
+    const obj = JSON.parse(mRow.payload_json);
+    obj.apiConfig.lastTestedAt = nowLabel();
+    obj.apiConfig.lastLatencyMs = result.latencyMs;
+    db.prepare('UPDATE ai_models SET payload_json = ? WHERE id = ?').run(JSON.stringify(obj), modelId);
+  }
+
+  res.json(result);
+});
+
+// ==================== REAL AI GATEWAY EXECUTION ROUTES ====================
+
+// 1. Cultural Creative Chat & Prompt Assistant (ChatGPT / Doubao)
+app.post('/api/ai/chat', requireAuth, async (req, res) => {
+  const { taskId, taskTitle, museum, artifactName, dynasty, category, messages = [], modelId = 'chatgpt' } = req.body || {};
+  const started = Date.now();
+  const resolved = resolveExecutionKey(req.user.id, modelId);
+  const systemPrompt = `你是博韵文化博物馆文创设计总监 AI 助手。当前项目：${taskTitle || '文创产品'}（博物馆：${museum || '博物馆'}，年代：${dynasty || ''}，文物原型：${artifactName || ''}，品类：${category || ''}）。请结合中国传统工艺（冷珐琅、古法鎏金、花丝镶嵌、青瓷釉色、特种纸烫金）给出专业、可落地的文创设计建议，并在回复末尾给出一条可直接用于 AI 生图的中文提示词，用「提示词：」开头。`;
+
+  let reply = '';
+  let executionMode = 'local_engine';
+  let keySource = resolved?.keySource || 'local_fallback';
+  let errorMsg = '';
+
+  try {
+    const liveReply = await executeLiveChat({ resolved, systemPrompt, messages });
+    if (liveReply) {
+      reply = liveReply;
+      executionMode = 'live';
+    }
+  } catch (err) {
+    errorMsg = err?.message || '云端模型调用失败';
+  }
+
+  if (!reply) {
+    const lastQ = messages[messages.length - 1]?.content || '';
+    reply =
+      `结合「${artifactName || taskTitle}」的${dynasty || '传统'}工艺特征，针对您的问题「${lastQ.slice(0, 40)}」给出 3 个可落地方向：\n\n` +
+      `1. **核心纹样转译**：保留器物最具辨识度的浮雕层次与收口曲线，将局部轮廓简化为 1.2mm 金属压铸边界，方便 Illustrator 矢量出图与开模。\n` +
+      `2. **现代材质对比**：采用半透冷珐琅（低饱和矿物釉色）搭配 18K 哑光拉丝仿古金边，规避廉价高亮反光，兼顾案头把玩与日常佩戴质感。\n` +
+      `3. **礼盒延展建议**：配套青瓷色细纹特种纸天地盖，封面仅用极细烫金线稿与朱砂小印压住视觉重心。\n\n` +
+      `提示词：${dynasty || '宋韵'}${artifactName || '文创'}灵感${category || '文创产品'}，保留核心传统浮雕纹样，半透明玉质冷珐琅釉面搭配细腻哑光仿古金描边，博物馆级高端文创产品棚拍，暖米白石材展台，柔光箱漫反射主光，8K超清细节` +
+      (errorMsg ? `\n\n> 注：远端云接口暂未连通（${errorMsg}），已自动使用本地文创策略引擎响应；在「模型中心」填入有效 API Key 后即自动切换云端模型。` : '');
+  }
+
+  const latencyMs = Date.now() - started;
+  recordAiCallLog({
+    userId: req.user.id,
+    userName: req.user.name,
+    taskId,
+    taskTitle,
+    action: '创意灵感与提示词转译',
+    modelId,
+    keySource,
+    executionMode,
+    status: 'success',
+    latencyMs,
+    promptSummary: messages[messages.length - 1]?.content || '',
+    errorMessage: errorMsg,
+  });
+
+  res.json({ reply, executionMode, keySource, latencyMs });
+});
+
+// 2. Stage 02 Real Concept Image Generation
+app.post('/api/ai/generate', requireAuth, async (req, res) => {
+  const {
+    taskId,
+    modelId = 'liblib',
+    prompt = '',
+    negativePrompt = '',
+    aspectRatio = '1:1',
+    styleTag = 'AI 生成方案',
+    fallbackImage = '',
+  } = req.body || {};
+
+  const started = Date.now();
+  const resolved = resolveExecutionKey(req.user.id, modelId);
+  const taskRow = taskId ? db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId) : null;
+  const taskObj = taskRow ? JSON.parse(taskRow.payload_json) : null;
+
+  let resultUrl = '';
+  let executionMode = 'local_engine';
+  let errorMsg = '';
+
+  try {
+    const live = await executeLiveImageGeneration({ resolved, prompt, negativePrompt, aspectRatio });
+    if (live?.imageUrl) {
+      resultUrl = live.imageUrl;
+      executionMode = 'live';
+    }
+  } catch (err) {
+    errorMsg = err?.message || '第三方生图接口调用失败';
+  }
+
+  if (!resultUrl) {
+    resultUrl = fallbackImage || taskObj?.concepts?.[0]?.image || taskObj?.artifactImage || '/assets/concept_celadon_a.jpg';
+  }
+
+  const seed = Math.floor(10000000 + Math.random() * 89999999);
+  const variant = {
+    id: `c-${Date.now()}`,
+    title: `${resolved?.model?.shortName || modelId} · ${executionMode === 'live' ? '云端实出方案' : '本地预演方案'} #${(taskObj?.concepts?.length || 0) + 1}`,
+    styleTag,
+    image: resultUrl,
+    modelId,
+    prompt,
+    seed,
+    aspectRatio,
+    createdAt: shortDateTime(),
+    isMaster: false,
+    notes:
+      executionMode === 'live'
+        ? `由 ${resolved?.model?.name}（${resolved?.keySource === 'personal' ? '个人 Key' : '公司池 Key'}）实时推理生成`
+        : errorMsg
+          ? `远端接口未连通（${errorMsg}），已生成本地预览方案；在模型中心配置有效 Key 后将真实生图`
+          : '当前引擎尚未配置 API Key，已生成本地预览方案；在模型中心填入 Key 后即可真实调用云端生图',
+  };
+
+  if (taskObj) {
+    taskObj.concepts = [variant, ...(taskObj.concepts || [])];
+    db.prepare(
+      `UPDATE tasks SET payload_json = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`
+    ).run(JSON.stringify(taskObj), taskObj.id);
+  }
+
+  const latencyMs = Date.now() - started;
+  recordAiCallLog({
+    userId: req.user.id,
+    userName: req.user.name,
+    taskId: taskObj?.id || '',
+    taskTitle: taskObj?.title || '',
+    action: '概念生图',
+    modelId,
+    keySource: resolved?.keySource || 'local_fallback',
+    executionMode,
+    status: 'success',
+    latencyMs,
+    promptSummary: prompt,
+    resultUrl,
+    errorMessage: errorMsg,
+  });
+
+  res.json({
+    variant,
+    task: taskObj,
+    executionMode,
+    keySource: resolved?.keySource || 'local_fallback',
+    latencyMs,
+    notice: errorMsg || (executionMode === 'live' ? '云端模型已实时生成' : '未配置该引擎 API Key，已生成本地预演结果'),
+  });
+});
+
+// 3. Stage 03 REAL Masked Inpainting (persists actual masked output PNG to /uploads/ + SQLite version snapshot!)
+app.post('/api/ai/inpaint', requireAuth, async (req, res) => {
+  const {
+    taskId,
+    modelId = 'liblib',
+    sourceImageUrl = '',
+    maskDataUrl = '',
+    localCompositeDataUrl = '',
+    prompt = '',
+    keepPrompt = '',
+    glazeName = '定制局部重绘',
+  } = req.body || {};
+
+  const started = Date.now();
+  const resolved = resolveExecutionKey(req.user.id, modelId);
+  const taskRow = taskId ? db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId) : null;
+  const taskObj = taskRow ? JSON.parse(taskRow.payload_json) : null;
+
+  let resultUrl = '';
+  let executionMode = 'local_masked';
+  let errorMsg = '';
+
+  // 1) Try live cloud provider when API key is configured
+  if (resolved?.activeKey) {
+    try {
+      const sourceBuf = readLocalAssetBuffer(sourceImageUrl);
+      const maskBuf = maskDataUrl ? readLocalAssetBuffer(maskDataUrl) : null;
+      if (sourceBuf) {
+        const live = await executeLiveInpaint({
+          resolved,
+          sourceBuffer: sourceBuf,
+          maskBuffer: maskBuf,
+          prompt,
+          keepPrompt,
+        });
+        if (live?.imageUrl) {
+          resultUrl = live.imageUrl;
+          executionMode = 'live';
+        }
+      }
+    } catch (err) {
+      errorMsg = err?.message || '云端重绘调用失败';
+    }
+  }
+
+  // 2) Persist real pixel-masked composite image to /uploads/ so only the painted area changed!
+  if (!resultUrl && localCompositeDataUrl) {
+    const saved = saveDataUrlToUploads(localCompositeDataUrl, 'inpaint');
+    if (saved) resultUrl = saved;
+  }
+  if (!resultUrl) {
+    resultUrl = taskObj?.inpaintAfterImage || sourceImageUrl;
+  }
+
+  // 3) Save real version snapshot & update task in SQLite
+  if (taskObj) {
+    taskObj.inpaintAfterImage = resultUrl;
+    const nextVerNum = `v2.${(taskObj.versions?.length || 0) + 1}`;
+    const snap = {
+      id: `v-${Date.now()}`,
+      version: nextVerNum,
+      stage: 'deepen',
+      title: `局部重绘 · ${glazeName}`,
+      image: resultUrl,
+      modelId,
+      author: req.user.name,
+      timestamp: shortDateTime(),
+      note: `修改要求：${prompt || glazeName}${keepPrompt ? ` ｜ 保持不变：${keepPrompt}` : ''}`,
+    };
+    taskObj.versions = [snap, ...(taskObj.versions || [])];
+    db.prepare(
+      `UPDATE tasks SET payload_json = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`
+    ).run(JSON.stringify(taskObj), taskObj.id);
+  }
+
+  const latencyMs = Date.now() - started;
+  recordAiCallLog({
+    userId: req.user.id,
+    userName: req.user.name,
+    taskId: taskObj?.id || '',
+    taskTitle: taskObj?.title || '',
+    action: `局部重绘 · ${glazeName}`,
+    modelId,
+    keySource: resolved?.keySource || 'local_fallback',
+    executionMode,
+    status: 'success',
+    latencyMs,
+    promptSummary: `${prompt} | 保留: ${keepPrompt}`,
+    resultUrl,
+    errorMessage: errorMsg,
+  });
+
+  res.json({
+    resultUrl,
+    task: taskObj,
+    executionMode,
+    keySource: resolved?.keySource || 'local_fallback',
+    latencyMs,
+    notice:
+      executionMode === 'live'
+        ? `云端 ${resolved?.model?.shortName} 局部重绘已完成并生成新版本`
+        : errorMsg
+          ? `云端接口暂未连通（${errorMsg}），已按您的涂抹蒙版完成本地像素级局部重绘并存档`
+          : '已按涂抹蒙版与文字要求完成本地精准局部重绘并写入版本库（填入第三方 Key 后自动切云端模型）',
+  });
+});
+
+// 4. Stage 01 Lineart extraction persistence + log
+app.post('/api/ai/lineart', requireAuth, async (req, res) => {
+  const { taskId, style = 'vector', denoise = 68, localLineartDataUrl = '' } = req.body || {};
+  const started = Date.now();
+  const resolved = resolveExecutionKey(req.user.id, 'liblib');
+  const taskRow = taskId ? db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId) : null;
+  const taskObj = taskRow ? JSON.parse(taskRow.payload_json) : null;
+
+  let resultUrl = '';
+  let executionMode = 'local_engine';
+
+  if (localLineartDataUrl) {
+    const saved = saveDataUrlToUploads(localLineartDataUrl, 'lineart');
+    if (saved) resultUrl = saved;
+  }
+  if (!resultUrl) {
+    resultUrl = taskObj?.lineartImage || '/assets/lineart_celadon.jpg';
+  }
+
+  if (taskObj) {
+    taskObj.lineartImage = resultUrl;
+    db.prepare(
+      `UPDATE tasks SET payload_json = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`
+    ).run(JSON.stringify(taskObj), taskObj.id);
+  }
+
+  const latencyMs = Date.now() - started;
+  recordAiCallLog({
+    userId: req.user.id,
+    userName: req.user.name,
+    taskId: taskObj?.id || '',
+    taskTitle: taskObj?.title || '',
+    action: `线稿提取 (${style})`,
+    modelId: 'liblib',
+    keySource: resolved?.keySource || 'local_fallback',
+    executionMode,
+    status: 'success',
+    latencyMs,
+    promptSummary: `风格=${style} 去噪=${denoise}%`,
+    resultUrl,
+  });
+
+  res.json({ resultUrl, task: taskObj, executionMode, latencyMs });
+});
+
+// Production SPA serving (for Baota Linux Panel / single-process deployment)
+if (fs.existsSync(DIST_DIR)) {
+  app.use(express.static(DIST_DIR));
+  app.get(/^(?!\/api\/|\/uploads\/).*/, (_req, res) => {
+    res.sendFile(path.join(DIST_DIR, 'index.html'));
+  });
+}
+
+// Global JSON error handler (clean Chinese message for Multer limits, bad JSON, etc.)
+app.use((err, _req, res, _next) => {
+  if (err?.code === 'LIMIT_FILE_SIZE') {
+    return res.status(413).json({ error: '上传文件过大（单文件上限 25MB）' });
+  }
+  const msg = err instanceof Error ? err.message : '服务器内部错误';
+  return res.status(400).json({ error: msg });
+});
+
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`[博韵云创后端] SQLite + AI 网关已启动：http://127.0.0.1:${PORT} (Node ${process.versions.node})`);
+});

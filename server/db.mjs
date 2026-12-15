@@ -1,0 +1,394 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import { encryptSecret, decryptSecret, hashPassword, maskSecret } from './crypto.mjs';
+import { SEED_GROUPS, SEED_MODELS, SEED_TASKS, SEED_KNOWLEDGE, SEED_USERS } from './seedData.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+export const DATA_DIR = path.join(__dirname, 'data');
+export const UPLOADS_DIR = path.join(__dirname, 'uploads');
+const DB_PATH = path.join(DATA_DIR, 'boyun.db');
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+
+export const db = new DatabaseSync(DB_PATH);
+db.exec('PRAGMA journal_mode = WAL;');
+db.exec('PRAGMA foreign_keys = ON;');
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS groups (
+    name TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+  );
+
+  CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'designer',
+    status TEXT NOT NULL DEFAULT 'active',
+    phone TEXT DEFAULT '',
+    last_login_at TEXT DEFAULT '尚未登录',
+    avatar_initials TEXT NOT NULL,
+    group_name TEXT NOT NULL,
+    specialty TEXT DEFAULT '',
+    software_json TEXT NOT NULL DEFAULT '["Photoshop","Illustrator"]',
+    active_tasks INTEGER NOT NULL DEFAULT 0,
+    completed_tasks INTEGER NOT NULL DEFAULT 0,
+    avg_lineart_hours REAL NOT NULL DEFAULT 0.8,
+    avg_deepen_hours REAL NOT NULL DEFAULT 2.4,
+    knowledge_contributions INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+  );
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS tasks (
+    id TEXT PRIMARY KEY,
+    assignee_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    stage TEXT NOT NULL DEFAULT 'lineart',
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+  );
+
+  CREATE TABLE IF NOT EXISTS knowledge_assets (
+    id TEXT PRIMARY KEY,
+    scope TEXT NOT NULL DEFAULT 'enterprise',
+    author TEXT NOT NULL,
+    department TEXT NOT NULL,
+    reuse_count INTEGER NOT NULL DEFAULT 0,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+  );
+
+  CREATE TABLE IF NOT EXISTS ai_models (
+    id TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    company_api_key_enc TEXT NOT NULL DEFAULT '',
+    company_secret_enc TEXT NOT NULL DEFAULT '',
+    payload_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+  );
+
+  CREATE TABLE IF NOT EXISTS user_model_keys (
+    user_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    personal_api_key_enc TEXT NOT NULL DEFAULT '',
+    personal_secret_enc TEXT NOT NULL DEFAULT '',
+    personal_workflow_id TEXT NOT NULL DEFAULT '',
+    key_priority TEXT NOT NULL DEFAULT 'company_first',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    PRIMARY KEY (user_id, model_id),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (model_id) REFERENCES ai_models(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS ai_call_logs (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    user_name TEXT NOT NULL,
+    task_id TEXT DEFAULT '',
+    task_title TEXT DEFAULT '',
+    action TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    key_source TEXT NOT NULL,
+    execution_mode TEXT NOT NULL DEFAULT 'live',
+    status TEXT NOT NULL DEFAULT 'success',
+    latency_ms INTEGER NOT NULL DEFAULT 0,
+    prompt_summary TEXT DEFAULT '',
+    result_url TEXT DEFAULT '',
+    error_message TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+  );
+`);
+
+function seedIfEmpty() {
+  const userCount = db.prepare('SELECT COUNT(*) AS cnt FROM users').get().cnt;
+  if (userCount === 0) {
+    const insertGroup = db.prepare('INSERT OR IGNORE INTO groups (name) VALUES (?)');
+    for (const g of SEED_GROUPS) insertGroup.run(g);
+
+    const insertUser = db.prepare(`
+      INSERT INTO users (
+        id, name, email, password_hash, role, status, phone, last_login_at,
+        avatar_initials, group_name, specialty, software_json,
+        active_tasks, completed_tasks, avg_lineart_hours, avg_deepen_hours, knowledge_contributions
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const u of SEED_USERS) {
+      insertUser.run(
+        u.id,
+        u.name,
+        u.email.toLowerCase(),
+        hashPassword(u.password),
+        u.role,
+        u.status,
+        u.phone || '',
+        u.lastLoginAt || '尚未登录',
+        u.avatarInitials,
+        u.group,
+        u.specialty,
+        JSON.stringify(u.software || ['Photoshop', 'Illustrator']),
+        u.activeTasks || 0,
+        u.completedTasks || 0,
+        u.avgLineartHours || 0.8,
+        u.avgDeepenHours || 2.4,
+        u.knowledgeContributions || 0
+      );
+    }
+  }
+
+  const modelCount = db.prepare('SELECT COUNT(*) AS cnt FROM ai_models').get().cnt;
+  if (modelCount === 0) {
+    const insertModel = db.prepare(`
+      INSERT INTO ai_models (id, enabled, company_api_key_enc, company_secret_enc, payload_json)
+      VALUES (?, ?, ?, ?, ?)
+    `);
+    for (const m of SEED_MODELS) {
+      const { apiKey, secretKey, ...restCfg } = m.apiConfig;
+      const sanitized = { ...m, apiConfig: { ...restCfg, apiKey: '', secretKey: '' } };
+      insertModel.run(
+        m.id,
+        m.enabled ? 1 : 0,
+        encryptSecret(apiKey || ''),
+        encryptSecret(secretKey || ''),
+        JSON.stringify(sanitized)
+      );
+    }
+  }
+
+  const taskCount = db.prepare('SELECT COUNT(*) AS cnt FROM tasks').get().cnt;
+  if (taskCount === 0) {
+    const insertTask = db.prepare(
+      'INSERT INTO tasks (id, assignee_id, status, stage, payload_json) VALUES (?, ?, ?, ?, ?)'
+    );
+    for (const t of SEED_TASKS) {
+      insertTask.run(t.id, t.assigneeId, t.status, t.stage, JSON.stringify(t));
+    }
+  }
+
+  const kbCount = db.prepare('SELECT COUNT(*) AS cnt FROM knowledge_assets').get().cnt;
+  if (kbCount === 0) {
+    const insertKb = db.prepare(
+      'INSERT INTO knowledge_assets (id, scope, author, department, reuse_count, payload_json) VALUES (?, ?, ?, ?, ?, ?)'
+    );
+    for (const k of SEED_KNOWLEDGE) {
+      insertKb.run(k.id, k.scope, k.author, k.department, k.reuseCount || 0, JSON.stringify(k));
+    }
+  }
+}
+
+seedIfEmpty();
+
+export function rowToUser(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    password: '', // Never expose password hashes to frontend
+    role: row.role,
+    status: row.status,
+    phone: row.phone || '',
+    lastLoginAt: row.last_login_at || '尚未登录',
+    avatarInitials: row.avatar_initials,
+    group: row.group_name,
+    specialty: row.specialty || '',
+    software: JSON.parse(row.software_json || '["Photoshop","Illustrator"]'),
+    activeTasks: row.active_tasks,
+    completedTasks: row.completed_tasks,
+    avgLineartHours: row.avg_lineart_hours,
+    avgDeepenHours: row.avg_deepen_hours,
+    knowledgeContributions: row.knowledge_contributions,
+  };
+}
+
+export function listModelsForUser(userId, role) {
+  const rows = db.prepare('SELECT * FROM ai_models ORDER BY rowid ASC').all();
+  const userKeys = db
+    .prepare('SELECT * FROM user_model_keys WHERE user_id = ?')
+    .all(userId);
+  const keyMap = new Map(userKeys.map((k) => [k.model_id, k]));
+
+  // Count real calls in last 7 days per model
+  const callCounts = db
+    .prepare(
+      `SELECT model_id, COUNT(*) AS cnt, AVG(latency_ms) AS avg_ms
+       FROM ai_call_logs
+       WHERE created_at >= datetime('now', 'localtime', '-7 days')
+       GROUP BY model_id`
+    )
+    .all();
+  const countMap = new Map(callCounts.map((r) => [r.model_id, r]));
+
+  return rows.map((r) => {
+    const base = JSON.parse(r.payload_json);
+    const companyKeyPlain = decryptSecret(r.company_api_key_enc);
+    const companySecretPlain = decryptSecret(r.company_secret_enc);
+    const uk = keyMap.get(r.id);
+    const personalKeyPlain = uk ? decryptSecret(uk.personal_api_key_enc) : '';
+    const personalSecretPlain = uk ? decryptSecret(uk.personal_secret_enc) : '';
+    const stats = countMap.get(r.id);
+
+    return {
+      ...base,
+      enabled: Boolean(r.enabled),
+      pilotCallsThisWeek: stats ? Number(stats.cnt) : 0,
+      avgLatencySec: stats && stats.avg_ms ? Math.max(1, Math.round(stats.avg_ms / 100) / 10) : base.avgLatencySec,
+      apiConfig: {
+        ...base.apiConfig,
+        keyPriority: uk?.key_priority || base.apiConfig.keyPriority || 'company_first',
+        // Never send raw plaintext keys to browser; send masked indicator so UI knows whether configured!
+        apiKey: companyKeyPlain ? (role === 'lead' ? maskSecret(companyKeyPlain) : '已配置公司池 Key') : '',
+        secretKey: companySecretPlain ? maskSecret(companySecretPlain) : '',
+        personalApiKey: personalKeyPlain ? maskSecret(personalKeyPlain) : '',
+        personalSecretKey: personalSecretPlain ? maskSecret(personalSecretPlain) : '',
+        personalWorkflowId: uk?.personal_workflow_id || '',
+      },
+    };
+  });
+}
+
+export function resolveExecutionKey(userId, modelId) {
+  const mRow = db.prepare('SELECT * FROM ai_models WHERE id = ?').get(modelId);
+  if (!mRow) return null;
+  const base = JSON.parse(mRow.payload_json);
+  const uk = db
+    .prepare('SELECT * FROM user_model_keys WHERE user_id = ? AND model_id = ?')
+    .get(userId, modelId);
+
+  const companyKey = decryptSecret(mRow.company_api_key_enc);
+  const companySecret = decryptSecret(mRow.company_secret_enc);
+  const personalKey = uk ? decryptSecret(uk.personal_api_key_enc) : '';
+  const personalSecret = uk ? decryptSecret(uk.personal_secret_enc) : '';
+  const priority = uk?.key_priority || base.apiConfig?.keyPriority || 'company_first';
+
+  let activeKey = '';
+  let activeSecret = '';
+  let keySource = 'local_fallback';
+
+  if (priority === 'personal_first') {
+    if (personalKey) {
+      activeKey = personalKey;
+      activeSecret = personalSecret;
+      keySource = 'personal';
+    } else if (companyKey) {
+      activeKey = companyKey;
+      activeSecret = companySecret;
+      keySource = 'company';
+    }
+  } else {
+    if (companyKey) {
+      activeKey = companyKey;
+      activeSecret = companySecret;
+      keySource = 'company';
+    } else if (personalKey) {
+      activeKey = personalKey;
+      activeSecret = personalSecret;
+      keySource = 'personal';
+    }
+  }
+
+  return {
+    model: base,
+    enabled: Boolean(mRow.enabled),
+    endpoint: base.apiConfig?.endpoint || '',
+    modelVersion: base.apiConfig?.modelVersion || '',
+    workflowLineartId: uk?.personal_workflow_id || base.apiConfig?.workflowLineartId || '',
+    workflowDeepenId: uk?.personal_workflow_id || base.apiConfig?.workflowDeepenId || '',
+    timeoutSec: base.apiConfig?.timeoutSec || 45,
+    activeKey,
+    activeSecret,
+    keySource,
+    priority,
+  };
+}
+
+export function recordAiCallLog(entry) {
+  const id = `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  db.prepare(`
+    INSERT INTO ai_call_logs (
+      id, user_id, user_name, task_id, task_title, action, model_id,
+      key_source, execution_mode, status, latency_ms, prompt_summary, result_url, error_message
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    entry.userId,
+    entry.userName,
+    entry.taskId || '',
+    entry.taskTitle || '',
+    entry.action,
+    entry.modelId,
+    entry.keySource,
+    entry.executionMode || 'live',
+    entry.status || 'success',
+    Math.round(entry.latencyMs || 0),
+    (entry.promptSummary || '').slice(0, 160),
+    entry.resultUrl || '',
+    entry.errorMessage || ''
+  );
+  return id;
+}
+
+export function getRuntimeMetrics() {
+  const sevenDays = db
+    .prepare(
+      `SELECT
+         COUNT(*) AS total,
+         SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS ok_cnt,
+         AVG(latency_ms) AS avg_ms
+       FROM ai_call_logs
+       WHERE created_at >= datetime('now', 'localtime', '-7 days')`
+    )
+    .get();
+
+  const totalCalls = Number(sevenDays?.total || 0);
+  const okCalls = Number(sevenDays?.ok_cnt || 0);
+  const successRate = totalCalls > 0 ? Number(((okCalls / totalCalls) * 100).toFixed(1)) : 100;
+  const avgLatencyMs = Math.round(Number(sevenDays?.avg_ms || 0));
+
+  let uploadBytes = 0;
+  let uploadCount = 0;
+  try {
+    for (const f of fs.readdirSync(UPLOADS_DIR)) {
+      const st = fs.statSync(path.join(UPLOADS_DIR, f));
+      if (st.isFile()) {
+        uploadBytes += st.size;
+        uploadCount += 1;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  const dbBytes = fs.existsSync(DB_PATH) ? fs.statSync(DB_PATH).size : 0;
+  const totalBytes = uploadBytes + dbBytes;
+  const storageLabel =
+    totalBytes >= 1024 * 1024 * 1024
+      ? `${(totalBytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+      : `${Math.max(0.1, totalBytes / (1024 * 1024)).toFixed(1)} MB`;
+
+  const configuredCompanyKeys = db
+    .prepare("SELECT COUNT(*) AS cnt FROM ai_models WHERE company_api_key_enc != ''")
+    .get().cnt;
+
+  return {
+    totalCalls7d: totalCalls,
+    successRate,
+    avgLatencyMs,
+    uploadCount,
+    storageLabel,
+    configuredCompanyKeys: Number(configuredCompanyKeys || 0),
+  };
+}
+
