@@ -740,24 +740,24 @@ app.get('/api/models/available', requireAuth, async (req, res) => {
   const enabledModels = listModelsForUser(req.user.id, req.user.role).filter((m) => m.enabled);
   const BUILTIN_VARIANTS = {
     liblib: [
-      { id: 'liblib-lineart-v2', label: 'Liblib 线稿与同源三视图', tier: 'Pro', isNew: false },
-      { id: 'liblib-inpaint-flux', label: 'Liblib Flux 局部重绘', tier: 'High', isNew: true },
+      { id: 'liblib-flux-pro', label: 'Liblib Flux', tier: 'High', isNew: true },
+      { id: 'liblib-lineart-v2', label: 'Liblib Lineart', tier: 'Medium', isNew: false },
     ],
     jimeng: [
       { id: 'doubao-seedream-4-0-250828', label: '即梦 Seedream 4.0', tier: 'High', isNew: true },
       { id: 'doubao-seedream-3-0-t2i-250415', label: '即梦 Seedream 3.0', tier: 'Medium', isNew: false },
     ],
     doubao: [
-      { id: 'doubao-seedream-3-0-t2i-250415', label: '豆包 Seedream 3.0', tier: 'Fast', isNew: false },
-      { id: 'doubao-1-5-pro-32k-250115', label: '豆包 1.5 Pro 文案', tier: 'Medium', isNew: false },
+      { id: 'doubao-1-5-pro-32k-250115', label: '豆包 1.5 Pro', tier: 'Medium', isNew: false },
+      { id: 'doubao-seedream-3-0-t2i-250415', label: '豆包 Seedream 3.0', tier: 'Low', isNew: false },
     ],
     chatgpt: [
-      { id: 'gpt-image-1', label: 'GPT Image 1 生图/重绘', tier: 'High', isNew: true },
-      { id: 'gpt-4o', label: 'GPT-4o 创意总监', tier: 'High', isNew: false },
-      { id: 'gpt-4o-mini', label: 'GPT-4o Mini 快速', tier: 'Fast', isNew: false },
+      { id: 'gpt-image-1', label: 'GPT Image 1', tier: 'High', isNew: true },
+      { id: 'gpt-4o', label: 'GPT-4o', tier: 'High', isNew: false },
+      { id: 'gpt-4o-mini', label: 'GPT-4o Mini', tier: 'Medium', isNew: false },
     ],
     roco: [
-      { id: 'roco-jewelry-3d-v2', label: 'Roco-AI 3D 饰品精模 v2', tier: 'High', isNew: false },
+      { id: 'roco-jewelry-3d-v2', label: 'Roco-AI 3D', tier: 'High', isNew: false },
     ],
   };
 
@@ -789,7 +789,7 @@ app.get('/api/models/available', requireAuth, async (req, res) => {
           accentColor: m.accentColor,
           modelVersion: mid,
           label: mid,
-          tier: '实时拉取',
+          tier: 'High',
           hasKey: true,
           keySource: resolved.keySource,
           isLive: true,
@@ -797,28 +797,10 @@ app.get('/api/models/available', requireAuth, async (req, res) => {
         });
       }
 
-      // 2. Configured default version if not already included
-      if (configuredVer && !seen.has(configuredVer)) {
-        seen.add(configuredVer);
-        items.push({
-          providerId: m.id,
-          providerName: m.name,
-          monogram: m.monogram || m.shortName.slice(0, 3),
-          accentColor: m.accentColor,
-          modelVersion: configuredVer,
-          label: `${m.shortName} · ${configuredVer}`,
-          tier: hasKey ? '已配 Key' : '默认',
-          hasKey,
-          keySource: resolved?.keySource || 'none',
-          isLive: false,
-          isNew: false,
-        });
-      }
-
-      // 3. Built-in presets when no live list returned
+      // 2. Built-in clean model names when no live list returned
       if (liveIds.length === 0) {
         const defaults = BUILTIN_VARIANTS[m.id] || [
-          { id: configuredVer || m.id, label: m.name, tier: 'Default', isNew: false },
+          { id: configuredVer || m.id, label: m.name, tier: 'Medium', isNew: false },
         ];
         for (const v of defaults) {
           if (seen.has(v.id)) continue;
@@ -835,6 +817,23 @@ app.get('/api/models/available', requireAuth, async (req, res) => {
             keySource: resolved?.keySource || 'none',
             isLive: false,
             isNew: v.isNew,
+          });
+        }
+        // Only append configuredVer if it's a custom version not already covered by defaults
+        if (configuredVer && !seen.has(configuredVer)) {
+          seen.add(configuredVer);
+          items.unshift({
+            providerId: m.id,
+            providerName: m.name,
+            monogram: m.monogram || m.shortName.slice(0, 3),
+            accentColor: m.accentColor,
+            modelVersion: configuredVer,
+            label: configuredVer,
+            tier: 'High',
+            hasKey,
+            keySource: resolved?.keySource || 'none',
+            isLive: false,
+            isNew: false,
           });
         }
       }

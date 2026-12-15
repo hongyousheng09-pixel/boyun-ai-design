@@ -61,7 +61,7 @@ import { PsAiExportModal } from './PsAiExportModal';
 import { ImageLightbox } from './ImageLightbox';
 import { StudioSelect } from './StudioSelect';
 import { ZoomPanImage } from './ZoomPanImage';
-import { WorkbenchModelSwitcher } from './WorkbenchModelSwitcher';
+import { WorkbenchModelSwitcher, type ThinkingEffort } from './WorkbenchModelSwitcher';
 import { api } from '../api';
 import { MultiImageLightingPanel } from './studio/MultiImageLightingPanel';
 import { ArtTypographyPanel } from './studio/ArtTypographyPanel';
@@ -470,6 +470,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     task.category.includes('饰品') ? 'roco' : 'liblib'
   );
   const [selectedModelVersion, setSelectedModelVersion] = useState<string>('');
+  const [thinkingEffort, setThinkingEffort] = useState<ThinkingEffort>('High');
   const [promptText, setPromptText] = useState(
     task.concepts[0]?.prompt ||
       `${task.artifactName}灵感文创，${task.category}，材质：${task.materials.join('、')}，博物馆文创棚拍`
@@ -2222,11 +2223,13 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
             models={models}
             selectedModelId={selectedModel}
             selectedModelVersion={selectedModelVersion}
-            onSelectModel={(providerId, version, label) => {
+            thinkingEffort={thinkingEffort}
+            onSelectModel={(providerId, version, label, effort) => {
               setSelectedModel(providerId);
               setSelectedModelVersion(version);
+              setThinkingEffort(effort);
               setPkgModel(providerId);
-              onNotify(`工作台已切换当前模型：${label}`);
+              onNotify(`已切换模型：${label} (${effort})`);
             }}
             onOpenModelCenter={() => onJumpToModels?.()}
           />
