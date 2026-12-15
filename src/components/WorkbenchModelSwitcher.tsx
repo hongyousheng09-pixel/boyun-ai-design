@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { AIModelConfig, ModelId } from '../types';
 import { api, type AvailableModelGroup, type AvailableModelOption } from '../api';
+import { ModelBrandIcon } from './ModelBrandIcon';
 
 export type ThinkingEffort = 'Low' | 'Medium' | 'High' | 'Extra High';
 
@@ -176,12 +177,6 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
     );
   }, [allItems, query]);
 
-  const activeColor = currentItem?.accentColor || currentFallbackModel?.accentColor || '#135B56';
-  const activeMonogram =
-    currentItem?.monogram ||
-    currentFallbackModel?.monogram ||
-    currentFallbackModel?.shortName?.slice(0, 2) ||
-    'AI';
   const activeLabel = currentItem?.label || currentFallbackModel?.name || '选择模型';
 
   // Position the cascading Thinking Depth submenu cleanly on the right if room, else left!
@@ -209,12 +204,7 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
             : 'border-[#1C1917]/[0.1] bg-white/95 hover:border-[#135B56]/45 hover:bg-white'
         }`}
       >
-        <span
-          className="w-5 h-5 rounded-md text-white text-[9px] font-bold flex items-center justify-center shrink-0"
-          style={{ backgroundColor: activeColor }}
-        >
-          {activeMonogram}
-        </span>
+        <ModelBrandIcon providerId={selectedModelId} label={activeLabel} size={17} />
         <span className="font-medium text-[#1A1816] max-w-[132px] truncate">{activeLabel}</span>
         <span className="text-[11px] text-[#8C877E] font-normal shrink-0">{thinkingEffort}</span>
         <ChevronDown
@@ -313,12 +303,7 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
                         }`}
                       >
                         <div className="flex items-center gap-2 min-w-0 flex-1">
-                          <span
-                            className="w-5 h-5 rounded-md text-white text-[9px] font-bold flex items-center justify-center shrink-0"
-                            style={{ backgroundColor: item.accentColor }}
-                          >
-                            {item.monogram}
-                          </span>
+                          <ModelBrandIcon providerId={item.providerId} label={item.label} size={17} />
                           <span
                             className={`text-[12.5px] truncate ${
                               isSelected ? 'font-semibold text-[#135B56]' : 'font-medium text-[#1A1816]'

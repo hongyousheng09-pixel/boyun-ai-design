@@ -30,6 +30,7 @@ import type {
 } from '../types';
 import { api, type AiCallLogRecord, type RuntimeMetrics } from '../api';
 import { StudioSelect } from './StudioSelect';
+import { ModelBrandIcon } from './ModelBrandIcon';
 
 interface ModelCenterViewProps {
   models: AIModelConfig[];
@@ -62,17 +63,6 @@ interface ModelCenterViewProps {
     meta?: { name?: string; shortName?: string; tagline?: string; protocol?: ModelProtocol }
   ) => void;
 }
-
-const DEFAULT_MONOGRAMS: Record<string, string> = {
-  liblib: 'Lib',
-  jimeng: '即',
-  doubao: '豆',
-  chatgpt: 'GPT',
-  roco: '3D',
-};
-
-const getModelMonogram = (m: AIModelConfig) =>
-  m.monogram || DEFAULT_MONOGRAMS[m.id] || m.shortName.slice(0, 3);
 
 const NEW_MODEL_TEMPLATES: {
   id: string;
@@ -549,10 +539,9 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                 <div>
                   <div className="flex items-center justify-between mb-3.5">
                     <span
-                      className="w-9 h-9 rounded-xl text-white font-semibold text-xs flex items-center justify-center shadow-[0_3px_10px_rgba(28,25,23,0.14)]"
-                      style={{ backgroundColor: m.enabled ? m.accentColor : '#9CA3AF' }}
+                      className="w-9 h-9 rounded-xl bg-white border border-[#1C1917]/[0.08] flex items-center justify-center shadow-[0_3px_10px_rgba(28,25,23,0.06)]"
                     >
-                      {getModelMonogram(m)}
+                      <ModelBrandIcon providerId={m.id} label={m.name} size={22} />
                     </span>
 
                     <div className="flex items-center gap-1.5">
@@ -878,11 +867,8 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
             {/* Modal Header */}
             <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between sticky top-0 bg-white z-10">
               <div className="flex items-center gap-3">
-                <span
-                  className="w-8 h-8 rounded-xl text-white font-semibold text-xs flex items-center justify-center"
-                  style={{ backgroundColor: activeConfigModel.accentColor }}
-                >
-                  {getModelMonogram(activeConfigModel)}
+                <span className="w-8 h-8 rounded-xl bg-[#FAF8F4] border border-[#1C1917]/[0.08] flex items-center justify-center">
+                  <ModelBrandIcon providerId={activeConfigModel.id} label={activeConfigModel.name} size={20} />
                 </span>
                 <div>
                   <h3 className="text-sm font-semibold text-[#111318]">
@@ -1417,11 +1403,8 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                             : 'border-black/[0.08] bg-[#FAF8F4] text-[#1A1816] hover:border-[#135B56]/40'
                         }`}
                       >
-                        <span
-                          className="w-7 h-7 rounded-lg text-white text-[10px] font-bold flex items-center justify-center shrink-0"
-                          style={{ backgroundColor: tpl.accentColor }}
-                        >
-                          {tpl.monogram}
+                        <span className="w-7 h-7 rounded-lg bg-white border border-black/[0.06] flex items-center justify-center shrink-0">
+                          <ModelBrandIcon providerId={tpl.id} label={tpl.name} size={18} />
                         </span>
                         <span className="text-xs font-semibold truncate">{tpl.shortName}</span>
                       </button>
