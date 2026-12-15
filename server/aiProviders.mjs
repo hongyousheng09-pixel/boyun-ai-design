@@ -90,6 +90,35 @@ export function assertSafeOutboundUrl(rawUrl) {
 }
 
 /**
+ * Auto-normalizes any OpenAI-compatible Base URL or full endpoint URL to the requested route.
+ * Users can paste either `https://api.siliconflow.cn/v1` OR `https://api.siliconflow.cn/v1/chat/completions`.
+ */
+function resolveCompatibleRoute(endpoint, targetPath) {
+  const clean = String(endpoint || '').trim().replace(/\/+$/, '');
+  if (!clean) return '';
+  if (clean.endsWith(targetPath)) return clean;
+  // Replace known sibling paths
+  const siblingPattern = /\/(chat\/completions|images\/generations|images\/edits|models)$/;
+  if (siblingPattern.test(clean)) {
+    return clean.replace(siblingPattern, targetPath);
+  }
+  // If user pasted a bare base URL ending in /v1, /v3, /openai, /api/v1, append targetPath
+  if (/\/(v\d+|v\d+beta\/openai|openai|compatible-mode\/v1|api\/v\d+)$/i.test(clean)) {
+    return `${clean}${targetPath}`;
+  }
+  // If user pasted a bare domain like https://oneapi.company.com, append /v1 + targetPath
+  try {
+    const u = new URL(clean);
+    if (!u.pathname || u.pathname === '/') {
+      return `${clean}/v1${targetPath}`;
+    }
+  } catch {
+    // keep as-is
+  }
+  return clean;
+}
+
+/**
  * Fetch live available models from an OpenAI-compatible / Volcengine Ark / relay provider
  * when a valid API key is configured. Returns string[] of model IDs (empty if unsupported/offline).
  */
@@ -97,18 +126,8 @@ export async function fetchProviderLiveModels({ modelId, endpoint, apiKey, proto
   if (!apiKey || !apiKey.trim() || !endpoint) return [];
   if (modelId === 'liblib' || protocol === 'liblib') return [];
 
-  let modelsUrl = '';
-  if (endpoint.includes('/api/v3/')) {
-    modelsUrl = endpoint.replace(/\/api\/v3\/.*/, '/api/v3/models');
-  } else if (endpoint.includes('/v1beta/openai/')) {
-    modelsUrl = endpoint.replace(/\/v1beta\/openai\/.*/, '/v1beta/openai/models');
-  } else if (endpoint.includes('/v1/')) {
-    modelsUrl = endpoint.replace(/\/v1\/.*/, '/v1/models');
-  } else if (protocol === 'openai_compat') {
-    modelsUrl = `${endpoint.replace(/\/+$/, '')}/models`;
-  } else {
-    return [];
-  }
+  const modelsUrl = resolveCompatibleRoute(endpoint, '/models');
+  if (!modelsUrl || !modelsUrl.endsWith('/models')) return [];
 
   try {
     assertSafeOutboundUrl(modelsUrl);
@@ -117,7 +136,7 @@ export async function fetchProviderLiveModels({ modelId, endpoint, apiKey, proto
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
+  const timer = setTimeout(() => controller.abort(), 6000);
   try {
     const resp = await fetch(modelsUrl, {
       method: 'GET',
@@ -134,7 +153,7 @@ export async function fetchProviderLiveModels({ modelId, endpoint, apiKey, proto
     return list
       .map((item) => String(item?.id || item?.name || '').trim())
       .filter(Boolean)
-      .slice(0, 40);
+      .slice(0, 60);
   } catch {
     return [];
   } finally {
@@ -168,32 +187,19 @@ export async function testProviderConnectivity({ modelId, endpoint, apiKey, secr
     let body = null;
     let method = 'POST';
 
-    if (modelId === 'chatgpt' || endpoint.includes('/chat/completions') || endpoint.includes('/v1/')) {
-      headers.Authorization = `Bearer ${apiKey.trim()}`;
-      if (endpoint.includes('/chat/completions')) {
-        body = JSON.stringify({
-          model: modelVersion || 'gpt-4o-mini',
-          messages: [{ role: 'user', content: 'ping' }],
-          max_tokens: 4,
-        });
-      } else {
-        method = 'GET';
-      }
-    } else if (modelId === 'doubao' || modelId === 'jimeng') {
-      headers.Authorization = `Bearer ${apiKey.trim()}`;
-      // Lightweight auth check against Ark models list if standard Ark URL
-      if (endpoint.includes('/api/v3/')) {
-        targetUrl = endpoint.replace(/\/api\/v3\/.*/, '/api/v3/models');
-        method = 'GET';
-      } else {
-        body = JSON.stringify({ model: modelVersion || 'doubao-seedream-3-0-t2i-250415', prompt: 'ping' });
-      }
-    } else if (modelId === 'liblib') {
+    if (modelId === 'liblib') {
       targetUrl = buildLiblibSignedUrl(endpoint, apiKey.trim(), secretKey?.trim());
       body = JSON.stringify({ ping: true });
     } else {
       headers.Authorization = `Bearer ${apiKey.trim()}`;
-      method = 'GET';
+      const modelsProbe = resolveCompatibleRoute(endpoint, '/models');
+      if (modelsProbe && modelsProbe.endsWith('/models')) {
+        targetUrl = modelsProbe;
+        method = 'GET';
+      } else {
+        targetUrl = endpoint;
+        method = 'GET';
+      }
     }
 
     const resp = await fetch(targetUrl, {
@@ -243,11 +249,7 @@ export async function executeLiveChat({ resolved, systemPrompt, messages }) {
     return null;
   }
   const { endpoint, activeKey, modelVersion, timeoutSec } = resolved;
-  const chatUrl = assertSafeOutboundUrl(
-    endpoint.includes('/chat/completions')
-      ? endpoint
-      : endpoint.replace(/\/images\/generations$/, '/chat/completions')
-  );
+  const chatUrl = assertSafeOutboundUrl(resolveCompatibleRoute(endpoint, '/chat/completions'));
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), (timeoutSec || 30) * 1000);
@@ -319,11 +321,8 @@ export async function executeLiveImageGeneration({ resolved, prompt, aspectRatio
       return { imageUrl: await downloadRemoteImageToUploads(remoteUrl, 'liblib') };
     }
 
-    // OpenAI / Volcengine Ark (即梦 & 豆包) / Roco-AI standard JSON image generation
-    const imageUrlEndpoint =
-      model.id === 'chatgpt' && endpoint.includes('/chat/completions')
-        ? endpoint.replace('/chat/completions', '/images/generations')
-        : endpoint;
+    // OpenAI / Volcengine Ark / SiliconFlow / OpenRouter / One-API / Custom REST image generation
+    const imageUrlEndpoint = resolveCompatibleRoute(endpoint, '/images/generations');
 
     const resp = await fetch(imageUrlEndpoint, {
       method: 'POST',
@@ -332,7 +331,7 @@ export async function executeLiveImageGeneration({ resolved, prompt, aspectRatio
         Authorization: `Bearer ${activeKey}`,
       },
       body: JSON.stringify({
-        model: model.id === 'chatgpt' ? 'dall-e-3' : modelVersion || 'doubao-seedream-3-0-t2i-250415',
+        model: modelVersion || (model.id === 'chatgpt' ? 'gpt-image-1' : 'doubao-seedream-3-0-t2i-250415'),
         prompt: negativePrompt ? `${prompt}（避免：${negativePrompt}）` : prompt,
         size,
         n: 1,

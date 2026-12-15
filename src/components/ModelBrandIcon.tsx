@@ -1,14 +1,15 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Sparkles } from 'lucide-react';
 
 interface ModelBrandIconProps {
   providerId: string;
   label?: string;
+  endpoint?: string;
   size?: number;
   className?: string;
 }
 
-function resolveBrandLogoSrc(providerId: string, label = ''): string | null {
+function resolveBrandLogoSrc(providerId: string, label = '', endpoint = ''): string | null {
   const key = `${providerId} ${label}`.toLowerCase();
   if (key.includes('liblib')) return '/assets/brands/liblib.png';
   if (key.includes('jimeng') || key.includes('即梦')) return '/assets/brands/jimeng.png';
@@ -25,20 +26,36 @@ function resolveBrandLogoSrc(providerId: string, label = ''): string | null {
   if (key.includes('flux')) return '/assets/brands/flux.png';
   if (key.includes('comfy')) return '/assets/brands/comfyui.png';
   if (key.includes('seedream')) return '/assets/brands/jimeng.png';
+
+  // For ANY other custom third-party AI (Kimi, Zhipu GLM, OpenRouter, SiliconFlow, Grok, MiniMax, etc.),
+  // automatically derive its official root domain favicon!
+  if (endpoint) {
+    try {
+      const host = new URL(endpoint).hostname.replace(/^(api|open|gateway|ark\.cn-beijing)\./i, '');
+      if (host && host.includes('.') && !/^(localhost|127\.|192\.168\.|10\.)/.test(host)) {
+        return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=128`;
+      }
+    } catch {
+      // ignore invalid endpoint
+    }
+  }
   return null;
 }
 
 /**
- * Renders the genuine official brand icon image stored in /public/assets/brands/.
+ * Renders genuine official brand icon images (local 12 built-in brands + auto-favicon for any custom AI).
  */
 export const ModelBrandIcon: React.FC<ModelBrandIconProps> = ({
   providerId,
   label = '',
+  endpoint = '',
   size = 18,
   className = '',
 }) => {
-  const src = resolveBrandLogoSrc(providerId, label);
-  if (!src) {
+  const [imgErr, setImgErr] = useState(false);
+  const src = resolveBrandLogoSrc(providerId, label, endpoint);
+
+  if (!src || imgErr) {
     return (
       <Sparkles
         style={{ width: size, height: size }}
@@ -53,6 +70,7 @@ export const ModelBrandIcon: React.FC<ModelBrandIconProps> = ({
       width={size}
       height={size}
       style={{ width: size, height: size }}
+      onError={() => setImgErr(true)}
       className={`rounded-[5px] object-contain shrink-0 select-none ${className}`}
       draggable={false}
     />

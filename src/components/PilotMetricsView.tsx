@@ -76,15 +76,37 @@ const NEW_MODEL_TEMPLATES: {
   tagline: string;
 }[] = [
   {
-    id: 'deepseek',
-    name: 'DeepSeek',
-    shortName: 'DeepSeek',
-    monogram: 'DS',
-    accentColor: '#2E5AAC',
+    id: 'openrouter',
+    name: 'OpenRouter（聚合 200+）',
+    shortName: 'OpenRouter',
+    monogram: 'OR',
+    accentColor: '#4F46E5',
     protocol: 'openai_compat',
-    endpoint: 'https://api.deepseek.com/v1/chat/completions',
-    modelVersion: 'deepseek-chat',
-    tagline: '中文文化寓意提炼 · 提示词转译 · 极低成本文本推理',
+    endpoint: 'https://openrouter.ai/api/v1',
+    modelVersion: 'google/gemini-2.5-pro',
+    tagline: '一个 Key 接入全球 200+ 模型（Claude / Gemini / GPT / Flux），自动拉取列表',
+  },
+  {
+    id: 'siliconflow',
+    name: '硅基流动 SiliconFlow',
+    shortName: '硅基流动',
+    monogram: 'SF',
+    accentColor: '#6D28D9',
+    protocol: 'openai_compat',
+    endpoint: 'https://api.siliconflow.cn/v1',
+    modelVersion: 'black-forest-labs/FLUX.1-schnell',
+    tagline: '国内直连高速聚合平台 · 支持 Flux / DeepSeek / Qwen / Kolors 等',
+  },
+  {
+    id: 'claude',
+    name: 'Claude',
+    shortName: 'Claude',
+    monogram: 'CL',
+    accentColor: '#D97757',
+    protocol: 'openai_compat',
+    endpoint: 'https://api.anthropic.com/v1',
+    modelVersion: 'claude-sonnet-4-5',
+    tagline: '高审美品味与深度策划 · 适合文创理念撰写与复杂提示词精修',
   },
   {
     id: 'gemini',
@@ -93,9 +115,20 @@ const NEW_MODEL_TEMPLATES: {
     monogram: 'Gem',
     accentColor: '#1A73E8',
     protocol: 'openai_compat',
-    endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai',
     modelVersion: 'gemini-2.5-flash',
     tagline: '多模态图文理解 · 创意概念生图 · 跨视角一致性表现',
+  },
+  {
+    id: 'deepseek',
+    name: 'DeepSeek',
+    shortName: 'DeepSeek',
+    monogram: 'DS',
+    accentColor: '#2E5AAC',
+    protocol: 'openai_compat',
+    endpoint: 'https://api.deepseek.com/v1',
+    modelVersion: 'deepseek-chat',
+    tagline: '中文文化寓意提炼 · 提示词转译 · 极低成本文本推理',
   },
   {
     id: 'wanxiang',
@@ -104,7 +137,7 @@ const NEW_MODEL_TEMPLATES: {
     monogram: '万',
     accentColor: '#615CED',
     protocol: 'openai_compat',
-    endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1/images/generations',
+    endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     modelVersion: 'wanx2.1-t2i-turbo',
     tagline: '阿里云文生图 · 国风插画与中文字体渲染稳定',
   },
@@ -131,15 +164,15 @@ const NEW_MODEL_TEMPLATES: {
     tagline: '图生产品展示短视频 · 展台运镜与流光动效生成',
   },
   {
-    id: 'comfyui',
-    name: '本地 ComfyUI',
-    shortName: 'ComfyUI',
-    monogram: 'CFY',
-    accentColor: '#B45309',
-    protocol: 'custom_rest',
-    endpoint: 'https://comfy.your-company.com/api/prompt',
-    modelVersion: 'sdxl-museum-lora-v2',
-    tagline: '公司内网私有工作流 · 定制文物 LoRA 与安全数据不出内网',
+    id: 'custom-ai',
+    name: '自定义任意 AI / 中转站',
+    shortName: '自定义 AI',
+    monogram: 'AI',
+    accentColor: '#135B56',
+    protocol: 'openai_compat',
+    endpoint: 'https://api.your-provider.com/v1',
+    modelVersion: '',
+    tagline: '支持 Kimi、智谱 GLM、MiniMax、Grok、One-API / New-API 等任意兼容接口',
   },
 ];
 
@@ -541,7 +574,7 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                     <span
                       className="w-9 h-9 rounded-xl bg-white border border-[#1C1917]/[0.08] flex items-center justify-center shadow-[0_3px_10px_rgba(28,25,23,0.06)]"
                     >
-                      <ModelBrandIcon providerId={m.id} label={m.name} size={22} />
+                      <ModelBrandIcon providerId={m.id} label={m.name} endpoint={m.apiConfig.endpoint} size={22} />
                     </span>
 
                     <div className="flex items-center gap-1.5">
@@ -868,7 +901,12 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
             <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between sticky top-0 bg-white z-10">
               <div className="flex items-center gap-3">
                 <span className="w-8 h-8 rounded-xl bg-[#FAF8F4] border border-[#1C1917]/[0.08] flex items-center justify-center">
-                  <ModelBrandIcon providerId={activeConfigModel.id} label={activeConfigModel.name} size={20} />
+                  <ModelBrandIcon
+                    providerId={activeConfigModel.id}
+                    label={activeConfigModel.name}
+                    endpoint={activeConfigModel.apiConfig.endpoint}
+                    size={20}
+                  />
                 </span>
                 <div>
                   <h3 className="text-sm font-semibold text-[#111318]">
@@ -1404,7 +1442,7 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                         }`}
                       >
                         <span className="w-7 h-7 rounded-lg bg-white border border-black/[0.06] flex items-center justify-center shrink-0">
-                          <ModelBrandIcon providerId={tpl.id} label={tpl.name} size={18} />
+                          <ModelBrandIcon providerId={tpl.id} label={tpl.name} endpoint={tpl.endpoint} size={18} />
                         </span>
                         <span className="text-xs font-semibold truncate">{tpl.shortName}</span>
                       </button>
@@ -1451,7 +1489,7 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-[#525866] mb-1">
-                  API Endpoint（接口地址）*
+                  API Base URL 或完整接口地址 *（支持直接填如 https://api.xxx.com/v1）
                 </label>
                 <input
                   type="url"
