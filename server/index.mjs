@@ -739,27 +739,63 @@ app.get('/api/models', requireAuth, (req, res) => {
 app.get('/api/models/available', requireAuth, async (req, res) => {
   const enabledModels = listModelsForUser(req.user.id, req.user.role).filter((m) => m.enabled);
   const BUILTIN_VARIANTS = {
+    chatgpt: [
+      { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra', tier: 'High', isNew: true },
+      { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', tier: 'Medium', isNew: false },
+      { id: 'gpt-6-luna', label: 'GPT-6 Luna', tier: 'Low', isNew: false },
+      { id: 'gpt-image-1', label: 'GPT Image 1', tier: 'High', isNew: false },
+    ],
     liblib: [
       { id: 'liblib-flux-pro', label: 'Liblib Flux', tier: 'High', isNew: true },
       { id: 'liblib-lineart-v2', label: 'Liblib Lineart', tier: 'Medium', isNew: false },
     ],
     jimeng: [
-      { id: 'doubao-seedream-4-0-250828', label: '即梦 Seedream 4.0', tier: 'High', isNew: true },
-      { id: 'doubao-seedream-3-0-t2i-250415', label: '即梦 Seedream 3.0', tier: 'Medium', isNew: false },
+      { id: 'doubao-seedream-4-5', label: '即梦 Seedream 4.5', tier: 'High', isNew: true },
+      { id: 'doubao-seedream-4-0', label: '即梦 Seedream 4.0', tier: 'Medium', isNew: false },
     ],
     doubao: [
-      { id: 'doubao-1-5-pro-32k-250115', label: '豆包 1.5 Pro', tier: 'Medium', isNew: false },
-      { id: 'doubao-seedream-3-0-t2i-250415', label: '豆包 Seedream 3.0', tier: 'Low', isNew: false },
-    ],
-    chatgpt: [
-      { id: 'gpt-image-1', label: 'GPT Image 1', tier: 'High', isNew: true },
-      { id: 'gpt-4o', label: 'GPT-4o', tier: 'High', isNew: false },
-      { id: 'gpt-4o-mini', label: 'GPT-4o Mini', tier: 'Medium', isNew: false },
+      { id: 'doubao-seed-2-0', label: '豆包 Seed 2.0', tier: 'High', isNew: true },
+      { id: 'doubao-pro', label: '豆包 Pro', tier: 'Medium', isNew: false },
     ],
     roco: [
       { id: 'roco-jewelry-3d-v2', label: 'Roco-AI 3D', tier: 'High', isNew: false },
     ],
+    gemini: [
+      { id: 'gemini-4-neon', label: 'Gemini 4 Neon', tier: 'High', isNew: true },
+      { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', tier: 'Medium', isNew: false },
+      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', tier: 'Medium', isNew: false },
+    ],
+    claude: [
+      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', tier: 'High', isNew: true },
+      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', tier: 'Medium', isNew: false },
+    ],
+    deepseek: [
+      { id: 'deepseek-v4', label: 'DeepSeek V4', tier: 'High', isNew: true },
+      { id: 'deepseek-v4-1-flash', label: 'DeepSeek V4.1 Flash', tier: 'Low', isNew: false },
+    ],
+    flux: [
+      { id: 'flux-2-pro', label: 'Flux 2 Pro', tier: 'High', isNew: true },
+    ],
+    kling: [
+      { id: 'kling-2-1', label: '可灵 Kling 2.1', tier: 'High', isNew: true },
+    ],
+    wanxiang: [
+      { id: 'wanx-2-5', label: '通义万相 2.5', tier: 'Medium', isNew: false },
+    ],
   };
+
+  // Extra mainstream frontier models always selectable in Workbench (routed via OpenAI-compatible/relay key if configured)
+  const FRONTIER_CATALOG = [
+    { providerId: 'gemini', providerName: 'Gemini', accentColor: '#1A73E8', modelVersion: 'gemini-4-neon', label: 'Gemini 4 Neon', tier: 'High', isNew: true },
+    { providerId: 'gemini', providerName: 'Gemini', accentColor: '#1A73E8', modelVersion: 'gemini-4-carbon', label: 'Gemini 4 Carbon', tier: 'Medium', isNew: false },
+    { providerId: 'gemini', providerName: 'Gemini', accentColor: '#1A73E8', modelVersion: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', tier: 'Medium', isNew: false },
+    { providerId: 'claude', providerName: 'Claude', accentColor: '#D97757', modelVersion: 'claude-opus-5-5', label: 'Claude Opus 5.5', tier: 'High', isNew: true },
+    { providerId: 'claude', providerName: 'Claude', accentColor: '#D97757', modelVersion: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', tier: 'Medium', isNew: false },
+    { providerId: 'deepseek', providerName: 'DeepSeek', accentColor: '#4D6BFE', modelVersion: 'deepseek-v4', label: 'DeepSeek V4', tier: 'High', isNew: true },
+    { providerId: 'flux', providerName: 'Flux', accentColor: '#1E293B', modelVersion: 'flux-2-pro', label: 'Flux 2 Pro', tier: 'High', isNew: true },
+    { providerId: 'kling', providerName: '可灵', accentColor: '#0D9488', modelVersion: 'kling-2-1', label: '可灵 Kling 2.1', tier: 'High', isNew: true },
+    { providerId: 'wanxiang', providerName: '通义万相', accentColor: '#615CED', modelVersion: 'wanx-2-5', label: '通义万相 2.5', tier: 'Medium', isNew: false },
+  ];
 
   const results = await Promise.all(
     enabledModels.map(async (m) => {
@@ -793,7 +829,7 @@ app.get('/api/models/available', requireAuth, async (req, res) => {
           hasKey: true,
           keySource: resolved.keySource,
           isLive: true,
-          isNew: /4\.0|2\.5|image-1|pro|flux|v3/i.test(mid),
+          isNew: /6\.|5\.5|4\.5|4|v4|pro|flux|astra|neon/i.test(mid),
         });
       }
 
@@ -819,23 +855,6 @@ app.get('/api/models/available', requireAuth, async (req, res) => {
             isNew: v.isNew,
           });
         }
-        // Only append configuredVer if it's a custom version not already covered by defaults
-        if (configuredVer && !seen.has(configuredVer)) {
-          seen.add(configuredVer);
-          items.unshift({
-            providerId: m.id,
-            providerName: m.name,
-            monogram: m.monogram || m.shortName.slice(0, 3),
-            accentColor: m.accentColor,
-            modelVersion: configuredVer,
-            label: configuredVer,
-            tier: 'High',
-            hasKey,
-            keySource: resolved?.keySource || 'none',
-            isLive: false,
-            isNew: false,
-          });
-        }
       }
 
       return {
@@ -847,6 +866,27 @@ app.get('/api/models/available', requireAuth, async (req, res) => {
       };
     })
   );
+
+  // Append mainstream frontier models for providers not yet explicitly added in Model Center
+  const existingProviderIds = new Set(enabledModels.map((m) => m.id));
+  const extraItems = FRONTIER_CATALOG.filter((fc) => !existingProviderIds.has(fc.providerId)).map(
+    (fc) => ({
+      ...fc,
+      monogram: fc.providerName.slice(0, 2),
+      hasKey: false,
+      keySource: 'none',
+      isLive: false,
+    })
+  );
+  if (extraItems.length > 0) {
+    results.push({
+      providerId: 'frontier',
+      providerName: '主流前沿模型',
+      hasKey: false,
+      liveCount: 0,
+      items: extraItems,
+    });
+  }
 
   // Sort: providers with active Key first!
   results.sort((a, b) => Number(b.hasKey) - Number(a.hasKey));

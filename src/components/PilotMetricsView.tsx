@@ -83,8 +83,8 @@ const NEW_MODEL_TEMPLATES: {
     accentColor: '#4F46E5',
     protocol: 'openai_compat',
     endpoint: 'https://openrouter.ai/api/v1',
-    modelVersion: 'google/gemini-2.5-pro',
-    tagline: '一个 Key 接入全球 200+ 模型（Claude / Gemini / GPT / Flux），自动拉取列表',
+    modelVersion: 'google/gemini-4-neon',
+    tagline: '一个 Key 接入全球 200+ 模型（GPT-6.3 / Gemini 4 / Claude 5.5 / Flux 2），自动拉取列表',
   },
   {
     id: 'siliconflow',
@@ -99,36 +99,36 @@ const NEW_MODEL_TEMPLATES: {
   },
   {
     id: 'claude',
-    name: 'Claude',
+    name: 'Claude 5.5',
     shortName: 'Claude',
     monogram: 'CL',
     accentColor: '#D97757',
     protocol: 'openai_compat',
     endpoint: 'https://api.anthropic.com/v1',
-    modelVersion: 'claude-sonnet-4-5',
-    tagline: '高审美品味与深度策划 · 适合文创理念撰写与复杂提示词精修',
+    modelVersion: 'claude-opus-5-5',
+    tagline: '高审美品味与深度策划 · Claude Opus 5.5 / Sonnet 5.5',
   },
   {
     id: 'gemini',
-    name: 'Gemini / Nano Banana',
+    name: 'Gemini 4',
     shortName: 'Gemini',
     monogram: 'Gem',
     accentColor: '#1A73E8',
     protocol: 'openai_compat',
     endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    modelVersion: 'gemini-2.5-flash',
-    tagline: '多模态图文理解 · 创意概念生图 · 跨视角一致性表现',
+    modelVersion: 'gemini-4-neon',
+    tagline: 'Gemini 4 Neon / Carbon / Hydrogen 多模态创意与生图',
   },
   {
     id: 'deepseek',
-    name: 'DeepSeek',
+    name: 'DeepSeek V4',
     shortName: 'DeepSeek',
     monogram: 'DS',
     accentColor: '#2E5AAC',
     protocol: 'openai_compat',
     endpoint: 'https://api.deepseek.com/v1',
-    modelVersion: 'deepseek-chat',
-    tagline: '中文文化寓意提炼 · 提示词转译 · 极低成本文本推理',
+    modelVersion: 'deepseek-v4',
+    tagline: 'DeepSeek V4 / V4.1 Flash 中文寓意提炼与高性价比推理',
   },
   {
     id: 'wanxiang',
@@ -177,10 +177,10 @@ const NEW_MODEL_TEMPLATES: {
 ];
 
 const QUICK_VERSION_SUGGESTIONS: Record<string, string[]> = {
-  chatgpt: ['gpt-4o-mini', 'gpt-4o', 'gpt-image-1', 'deepseek-chat', 'gemini-2.5-flash'],
-  jimeng: ['doubao-seedream-3-0-t2i-250415', 'doubao-seedream-4-0-250828', 'wanx2.1-t2i-turbo'],
-  doubao: ['doubao-seedream-3-0-t2i-250415', 'doubao-1-5-pro-32k-250115', 'deepseek-v3'],
-  roco: ['roco-jewelry-3d-v2', 'roco-jewelry-3d-v3', 'flux-pro-1.1'],
+  chatgpt: ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-image-1', 'claude-opus-5-5', 'gemini-4-neon'],
+  jimeng: ['doubao-seedream-4-5', 'doubao-seedream-4-0', 'wanx-2-5'],
+  doubao: ['doubao-seed-2-0', 'doubao-pro', 'deepseek-v4'],
+  roco: ['roco-jewelry-3d-v2', 'flux-2-pro'],
 };
 
 const DEFAULT_ROUTING_SCENARIOS: StageRoutingRule[] = [
