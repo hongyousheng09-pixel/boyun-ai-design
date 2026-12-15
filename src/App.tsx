@@ -35,15 +35,56 @@ import { LoginView } from './components/LoginView';
 export function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [currentUser, setCurrentUser] = useState<PilotDesigner | null>(null);
-  const [activeTab, setActiveTab] = useState<NavTab>('tasks');
+  const [activeTab, setActiveTab] = useState<NavTab>(() => {
+    try {
+      const saved = sessionStorage.getItem('boyun_nav_tab') as NavTab | null;
+      return saved && ['tasks', 'workbench', 'knowledge', 'team', 'models'].includes(saved)
+        ? saved
+        : 'tasks';
+    } catch {
+      return 'tasks';
+    }
+  });
 
   const [tasks, setTasks] = useState<DesignTask[]>([]);
   const [designers, setDesigners] = useState<PilotDesigner[]>([]);
   const [groups, setGroups] = useState<string[]>([]);
   const [initialTaskDesignerFilter, setInitialTaskDesignerFilter] = useState<string>('all');
-  const [activeTaskId, setActiveTaskId] = useState<string>('');
-  const [workbenchViewMode, setWorkbenchViewMode] = useState<'hub' | 'editor'>('hub');
-  const [activeStage, setActiveStage] = useState<DesignStage>('lineart');
+  const [activeTaskId, setActiveTaskId] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem('boyun_active_task') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [workbenchViewMode, setWorkbenchViewMode] = useState<'hub' | 'editor'>(() => {
+    try {
+      return sessionStorage.getItem('boyun_wb_mode') === 'editor' ? 'editor' : 'hub';
+    } catch {
+      return 'hub';
+    }
+  });
+  const [activeStage, setActiveStage] = useState<DesignStage>(() => {
+    try {
+      const saved = sessionStorage.getItem('boyun_active_stage') as DesignStage | null;
+      return saved && ['lineart', 'concept', 'deepen', 'archive'].includes(saved)
+        ? saved
+        : 'lineart';
+    } catch {
+      return 'lineart';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('boyun_nav_tab', activeTab);
+      sessionStorage.setItem('boyun_wb_mode', workbenchViewMode);
+      sessionStorage.setItem('boyun_active_stage', activeStage);
+      if (activeTaskId) sessionStorage.setItem('boyun_active_task', activeTaskId);
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeTab, workbenchViewMode, activeStage, activeTaskId]);
 
   const [knowledge, setKnowledge] = useState<KnowledgeAsset[]>([]);
   const [totalKnowledgeCount, setTotalKnowledgeCount] = useState<number>(0);
