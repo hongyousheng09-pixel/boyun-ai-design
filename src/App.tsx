@@ -563,6 +563,7 @@ export function App() {
             activeTaskId={safeActiveTaskId || ''}
             activeStage={activeStage}
             models={models}
+            routingRules={routingRules}
             designers={designers}
             currentUserId={currentUser.id}
             currentUserName={currentUser.name}

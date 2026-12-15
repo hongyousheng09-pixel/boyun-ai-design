@@ -197,6 +197,35 @@ function seedIfEmpty() {
 
 seedIfEmpty();
 
+// Upgrade untouched legacy default seed modelVersion values to current 2026 flagship IDs
+function migrateLegacySeedVersions() {
+  const LEGACY_MAP = {
+    chatgpt: { old: ['gpt-4o-mini', 'gpt-4o'], next: 'gpt-6.3-astra' },
+    jimeng: { old: ['doubao-seedream-3-0-t2i-250415'], next: 'doubao-seedream-4-5' },
+    doubao: { old: ['doubao-seedream-3-0-t2i-250415'], next: 'doubao-seed-2-0' },
+  };
+  const rows = db.prepare('SELECT id, payload_json FROM ai_models').all();
+  for (const row of rows) {
+    const rule = LEGACY_MAP[row.id];
+    if (!rule) continue;
+    try {
+      const obj = JSON.parse(row.payload_json);
+      const cur = obj?.apiConfig?.modelVersion;
+      if (cur && rule.old.includes(cur)) {
+        obj.apiConfig.modelVersion = rule.next;
+        db.prepare('UPDATE ai_models SET payload_json = ? WHERE id = ?').run(
+          JSON.stringify(obj),
+          row.id
+        );
+      }
+    } catch {
+      // ignore malformed json
+    }
+  }
+}
+
+migrateLegacySeedVersions();
+
 export function rowToUser(row) {
   if (!row) return null;
   return {

@@ -834,7 +834,8 @@ app.get('/api/models/available', requireAuth, async (req, res) => {
       }
 
       // 2. Always honor a user-configured new modelVersion from Model Center even if provider doesn't expose /models
-      if (configuredVer && !seen.has(configuredVer)) {
+      const LEGACY_SEED_SLUGS = new Set(['doubao-seedream-3-0-t2i-250415', 'gpt-4o-mini', 'gpt-4o']);
+      if (configuredVer && !seen.has(configuredVer) && !LEGACY_SEED_SLUGS.has(configuredVer)) {
         const builtinMatch = (BUILTIN_VARIANTS[m.id] || []).find((v) => v.id === configuredVer);
         if (!builtinMatch) {
           seen.add(configuredVer);

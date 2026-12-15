@@ -21,6 +21,9 @@ interface WorkbenchModelSwitcherProps {
   selectedModelId: ModelId;
   selectedModelVersion: string;
   thinkingEffort: ThinkingEffort;
+  isAutoRouted?: boolean;
+  autoRouteReason?: string;
+  onResetAutoRoute?: () => void;
   onSelectModel: (
     providerId: ModelId,
     modelVersion: string,
@@ -35,6 +38,9 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
   selectedModelId,
   selectedModelVersion,
   thinkingEffort,
+  isAutoRouted = true,
+  autoRouteReason,
+  onResetAutoRoute,
   onSelectModel,
   onOpenModelCenter,
 }) => {
@@ -220,7 +226,11 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
             loadAvailable();
           }
         }}
-        title="点击快速切换当前工作台使用的 AI 模型"
+        title={
+          isAutoRouted
+            ? `已按「${autoRouteReason || '当前环节'}」自动匹配最适模型（点击可临时切换）`
+            : '当前为手动指定模型，进入下一步将自动切回推荐模型'
+        }
         className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs transition-all cursor-pointer select-none ${
           open
             ? 'border-[#135B56] bg-white shadow-[0_4px_14px_rgba(19,91,86,0.12)]'
@@ -235,6 +245,11 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
         />
         <span className="font-medium text-[#1A1816] max-w-[132px] truncate">{activeLabel}</span>
         <span className="text-[11px] text-[#8C877E] font-normal shrink-0">{thinkingEffort}</span>
+        {isAutoRouted && (
+          <span className="px-1.5 py-0.2 rounded-full bg-[#E9F3F1] text-[#135B56] text-[9.5px] font-medium shrink-0">
+            自动
+          </span>
+        )}
         <ChevronDown
           className={`w-3.5 h-3.5 text-[#7A756D] transition-transform shrink-0 ${
             open ? 'rotate-180 text-[#135B56]' : ''
@@ -252,14 +267,32 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
               className="fixed z-[9998] rounded-2xl bg-[#FCFBF8]/98 text-[#1A1816] border border-[#1C1917]/[0.1] shadow-[0_18px_48px_rgba(28,25,23,0.14)] overflow-hidden backdrop-blur-xl"
             >
               {/* Header */}
-              <div className="px-3.5 pt-2.5 pb-2 flex items-center justify-between border-b border-[#1C1917]/[0.06]">
-                <span className="text-[11.5px] font-medium text-[#8C877E]">模型</span>
+              <div className="px-3.5 pt-2.5 pb-2 flex items-center justify-between gap-2 border-b border-[#1C1917]/[0.06]">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-[11.5px] font-medium text-[#8C877E] shrink-0">模型</span>
+                  {isAutoRouted && autoRouteReason ? (
+                    <span className="text-[10.5px] text-[#135B56] bg-[#E9F3F1] px-1.5 py-0.5 rounded-md truncate">
+                      按「{autoRouteReason}」自动匹配
+                    </span>
+                  ) : !isAutoRouted && onResetAutoRoute ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onResetAutoRoute();
+                        setOpen(false);
+                      }}
+                      className="text-[10.5px] text-[#135B56] hover:underline cursor-pointer truncate"
+                    >
+                      恢复自动匹配
+                    </button>
+                  ) : null}
+                </div>
                 <button
                   type="button"
                   onClick={loadAvailable}
                   disabled={loading}
                   title="刷新可用模型列表"
-                  className="inline-flex items-center gap-1 text-[10.5px] text-[#8C877E] hover:text-[#135B56] cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1 text-[10.5px] text-[#8C877E] hover:text-[#135B56] cursor-pointer disabled:opacity-50 shrink-0"
                 >
                   <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
                 </button>

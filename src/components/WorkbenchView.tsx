@@ -56,6 +56,7 @@ import type {
   PermissionScope,
   PilotDesigner,
   RevisionNote,
+  StageRoutingRule,
 } from '../types';
 import { PsAiExportModal } from './PsAiExportModal';
 import { ImageLightbox } from './ImageLightbox';
@@ -83,6 +84,7 @@ interface WorkbenchViewProps {
   activeTaskId: string;
   activeStage: DesignStage;
   models: AIModelConfig[];
+  routingRules?: StageRoutingRule[];
   designers: PilotDesigner[];
   currentUserId?: string;
   currentUserName?: string;
@@ -384,6 +386,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   activeTaskId,
   activeStage,
   models,
+  routingRules = [],
   designers,
   currentUserId,
   currentUserName,
@@ -466,11 +469,11 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
 
   // Stage 02 Concept states
   const [conceptSubMode, setConceptSubMode] = useState<'generate' | 'lighting' | 'typography' | 'inspiration'>('generate');
-  const [selectedModel, setSelectedModel] = useState<ModelId>(
-    task.category.includes('饰品') ? 'roco' : 'liblib'
-  );
-  const [selectedModelVersion, setSelectedModelVersion] = useState<string>('');
-  const [thinkingEffort, setThinkingEffort] = useState<ThinkingEffort>('High');
+  const [selectedModel, setSelectedModel] = useState<ModelId>('liblib');
+  const [selectedModelVersion, setSelectedModelVersion] = useState<string>('liblib-lineart-v2');
+  const [thinkingEffort, setThinkingEffort] = useState<ThinkingEffort>('Medium');
+  const [isAutoRouted, setIsAutoRouted] = useState<boolean>(true);
+  const [autoRouteReason, setAutoRouteReason] = useState<string>('线稿提取');
   const [promptText, setPromptText] = useState(
     task.concepts[0]?.prompt ||
       `${task.artifactName}灵感文创，${task.category}，材质：${task.materials.join('、')}，博物馆文创棚拍`
@@ -588,7 +591,6 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       task.concepts[0]?.prompt ||
         `${task.artifactName}灵感文创，${task.category}，材质：${task.materials.join('、')}，博物馆文创棚拍`
     );
-    setSelectedModel(task.category.includes('饰品') ? 'roco' : 'liblib');
     setConceptSubMode('generate');
     setStarredConceptIds(task.concepts[0] ? [task.concepts[0].id] : []);
     setOnlyStarredConcepts(false);
@@ -640,16 +642,188 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       setPromptText(reusedPromptBanner.prompt);
       if (reusedPromptBanner.modelId) {
         const reusedEngine = models.find((m) => m.id === reusedPromptBanner.modelId);
-        if (reusedEngine?.enabled) setSelectedModel(reusedPromptBanner.modelId);
+        if (reusedEngine?.enabled) {
+          setSelectedModel(reusedPromptBanner.modelId);
+          setSelectedModelVersion(reusedEngine.apiConfig.modelVersion || '');
+          setIsAutoRouted(false);
+        }
       }
     }
   }, [reusedPromptBanner, models]);
 
+  // Helper: map providerId -> default flagship version for a given task context
+  const defaultVersionForProvider = (
+    providerId: ModelId,
+    intent: 'lineart' | 'image' | 'chat' | 'deepen' | '3d' | 'video'
+  ): string => {
+    if (providerId === 'liblib') return intent === 'lineart' ? 'liblib-lineart-v2' : 'liblib-flux-pro';
+    if (providerId === 'jimeng') return 'doubao-seedream-4-5';
+    if (providerId === 'doubao') return intent === 'chat' ? 'doubao-pro' : 'doubao-seed-2-0';
+    if (providerId === 'chatgpt') return intent === 'image' ? 'gpt-image-1' : 'gpt-6.3-astra';
+    if (providerId === 'roco') return 'roco-jewelry-3d-v2';
+    if (providerId === 'gemini') return 'gemini-4-neon';
+    if (providerId === 'claude') return 'claude-opus-5-5';
+    if (providerId === 'deepseek') return 'deepseek-v4';
+    if (providerId === 'flux') return 'flux-2-pro';
+    if (providerId === 'kling') return 'kling-2-1';
+    if (providerId === 'wanxiang') return 'wanx-2-5';
+    return models.find((m) => m.id === providerId)?.apiConfig?.modelVersion || '';
+  };
+
+  // Resolve the optimal model automatically based on current stage, sub-tool, category & Model Center routing rules
+  const computeRecommendedModel = (): {
+    providerId: ModelId;
+    modelVersion: string;
+    effort: ThinkingEffort;
+    reason: string;
+  } => {
+    const pickFromRule = (ruleId: string, fallbackId: ModelId): ModelId => {
+      const rule = routingRules.find((r) => r.id === ruleId);
+      const candidates = [rule?.primaryModelId, rule?.fallbackModelId, fallbackId].filter(
+        Boolean
+      ) as ModelId[];
+      for (const cid of candidates) {
+        const found = models.find((m) => m.id === cid);
+        if (!found || found.enabled) return cid;
+      }
+      return models.find((m) => m.enabled)?.id || fallbackId;
+    };
+
+    if (activeStage === 'lineart') {
+      const pid = pickFromRule('lineart', 'liblib');
+      return {
+        providerId: pid,
+        modelVersion: defaultVersionForProvider(pid, 'lineart'),
+        effort: 'Medium',
+        reason: '线稿提取',
+      };
+    }
+
+    if (activeStage === 'concept') {
+      if (conceptSubMode === 'inspiration') {
+        const pid = pickFromRule('prompt', 'chatgpt');
+        return {
+          providerId: pid,
+          modelVersion: defaultVersionForProvider(pid, 'chat'),
+          effort: 'High',
+          reason: '灵感对话与提示词',
+        };
+      }
+      if (conceptSubMode === 'lighting') {
+        const pid = pickFromRule('deepen', 'liblib');
+        return {
+          providerId: pid,
+          modelVersion: defaultVersionForProvider(pid, 'deepen'),
+          effort: 'High',
+          reason: '多图融图打光',
+        };
+      }
+      if (conceptSubMode === 'typography') {
+        const pid = pickFromRule('concept', 'jimeng');
+        return {
+          providerId: pid,
+          modelVersion: defaultVersionForProvider(pid, 'image'),
+          effort: 'High',
+          reason: '国风艺术字生成',
+        };
+      }
+      // Main concept image generation
+      if (task.category.includes('饰品')) {
+        const pid = pickFromRule('jewelry', 'roco');
+        return {
+          providerId: pid,
+          modelVersion: defaultVersionForProvider(pid, '3d'),
+          effort: 'High',
+          reason: '饰品概念生图',
+        };
+      }
+      const pid = pickFromRule('concept', 'jimeng');
+      return {
+        providerId: pid,
+        modelVersion: defaultVersionForProvider(pid, 'image'),
+        effort: 'High',
+        reason: '概念生图',
+      };
+    }
+
+    if (activeStage === 'deepen') {
+      if (deepenSubTab === '3d') {
+        const pid = pickFromRule('jewelry', 'roco');
+        return {
+          providerId: pid,
+          modelVersion: defaultVersionForProvider(pid, '3d'),
+          effort: 'High',
+          reason: '3D 建模预演',
+        };
+      }
+      if (deepenSubTab === 'video') {
+        return {
+          providerId: 'kling',
+          modelVersion: 'kling-2-1',
+          effort: 'High',
+          reason: '动态视频展示',
+        };
+      }
+      if (deepenSubTab === 'packaging') {
+        const pid = pickFromRule('concept', 'jimeng');
+        return {
+          providerId: pid,
+          modelVersion: defaultVersionForProvider(pid, 'image'),
+          effort: 'High',
+          reason: '包装礼盒延伸',
+        };
+      }
+      if (deepenSubTab === 'bom') {
+        const pid = pickFromRule('prompt', 'chatgpt');
+        return {
+          providerId: pid,
+          modelVersion: defaultVersionForProvider(pid, 'chat'),
+          effort: 'Medium',
+          reason: '工艺与部件清单',
+        };
+      }
+      const pid = pickFromRule('deepen', 'liblib');
+      return {
+        providerId: pid,
+        modelVersion: defaultVersionForProvider(pid, 'deepen'),
+        effort: 'High',
+        reason: deepenSubTab === 'inpaint' ? '局部重绘' : '多视角套图',
+      };
+    }
+
+    // Stage 04: Archive & Export
+    const pid = pickFromRule('prompt', 'chatgpt');
+    return {
+      providerId: pid,
+      modelVersion: defaultVersionForProvider(pid, 'chat'),
+      effort: 'Medium',
+      reason: '定稿说明与沉淀',
+    };
+  };
+
+  // Automatically follow the stage/sub-tool routing rules whenever moving to a new step or tool!
+  useEffect(() => {
+    const rec = computeRecommendedModel();
+    setSelectedModel(rec.providerId);
+    setSelectedModelVersion(rec.modelVersion);
+    setThinkingEffort(rec.effort);
+    setAutoRouteReason(rec.reason);
+    setIsAutoRouted(true);
+    if (activeStage === 'deepen' && deepenSubTab === 'packaging') {
+      setPkgModel(rec.providerId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeStage, conceptSubMode, deepenSubTab, task.id, routingRules]);
+
   useEffect(() => {
     const cur = models.find((m) => m.id === selectedModel);
-    if (!cur || !cur.enabled) {
+    // Only fall back if an explicitly registered provider was disabled (preserve Frontier picks like Gemini/Claude/Kling!)
+    if (cur && !cur.enabled) {
       const firstEnabled = models.find((m) => m.enabled);
-      if (firstEnabled) setSelectedModel(firstEnabled.id);
+      if (firstEnabled) {
+        setSelectedModel(firstEnabled.id);
+        setSelectedModelVersion(firstEnabled.apiConfig.modelVersion || '');
+      }
     }
   }, [models, selectedModel]);
 
@@ -2224,12 +2398,24 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
             selectedModelId={selectedModel}
             selectedModelVersion={selectedModelVersion}
             thinkingEffort={thinkingEffort}
+            isAutoRouted={isAutoRouted}
+            autoRouteReason={autoRouteReason}
+            onResetAutoRoute={() => {
+              const rec = computeRecommendedModel();
+              setSelectedModel(rec.providerId);
+              setSelectedModelVersion(rec.modelVersion);
+              setThinkingEffort(rec.effort);
+              setAutoRouteReason(rec.reason);
+              setIsAutoRouted(true);
+              onNotify(`已恢复按「${rec.reason}」环节自动匹配最适模型`);
+            }}
             onSelectModel={(providerId, version, label, effort) => {
               setSelectedModel(providerId);
               setSelectedModelVersion(version);
               setThinkingEffort(effort);
               setPkgModel(providerId);
-              onNotify(`已切换模型：${label} (${effort})`);
+              setIsAutoRouted(false);
+              onNotify(`当前步骤已手动切换为：${label} (${effort})，进入下一步将自动切回推荐模型`);
             }}
             onOpenModelCenter={() => onJumpToModels?.()}
           />
@@ -3443,7 +3629,8 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                       disabled={!m.enabled}
                       onClick={() => {
                         setSelectedModel(m.id);
-                        setSelectedModelVersion(m.apiConfig.modelVersion || '');
+                        setSelectedModelVersion(defaultVersionForProvider(m.id, 'image'));
+                        setIsAutoRouted(false);
                       }}
                       className={`py-1.5 px-2.5 rounded-xl border text-center transition-all cursor-pointer disabled:opacity-40 flex-1 min-w-[60px] ${
                         selected
@@ -3469,6 +3656,8 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                         const targetEngine = models.find((m) => m.id === tpl.model);
                         if (targetEngine?.enabled) {
                           setSelectedModel(tpl.model);
+                          setSelectedModelVersion(defaultVersionForProvider(tpl.model, 'image'));
+                          setIsAutoRouted(false);
                         }
                         setPromptText(tpl.prompt);
                         onNotify(
