@@ -115,7 +115,7 @@ export async function testProviderConnectivity({ modelId, endpoint, apiKey, secr
     let body = null;
     let method = 'POST';
 
-    if (modelId === 'chatgpt') {
+    if (modelId === 'chatgpt' || endpoint.includes('/chat/completions') || endpoint.includes('/v1/')) {
       headers.Authorization = `Bearer ${apiKey.trim()}`;
       if (endpoint.includes('/chat/completions')) {
         body = JSON.stringify({

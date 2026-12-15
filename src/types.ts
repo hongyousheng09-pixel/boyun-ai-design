@@ -2,7 +2,18 @@ export type NavTab = 'tasks' | 'workbench' | 'knowledge' | 'team' | 'models';
 
 export type UserRole = 'lead' | 'designer';
 
-export type ModelId = 'liblib' | 'jimeng' | 'doubao' | 'chatgpt' | 'roco';
+export type ModelId = string;
+
+export type ModelProtocol = 'openai_compat' | 'volcengine' | 'liblib' | 'custom_rest';
+
+export interface StageRoutingRule {
+  id: string;
+  label: string;
+  primaryModelId: ModelId;
+  fallbackModelId: ModelId;
+  reason: string;
+  exportFormat: string;
+}
 
 export type DesignStage = 'lineart' | 'concept' | 'deepen' | 'archive';
 
@@ -49,6 +60,9 @@ export interface AIModelConfig {
   avgLatencySec: number;
   pilotCallsThisWeek: number;
   enabled: boolean;
+  monogram?: string;
+  protocol?: ModelProtocol;
+  isCustom?: boolean;
   apiConfig: ModelApiConfig;
 }
 

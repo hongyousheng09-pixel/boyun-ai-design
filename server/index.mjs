@@ -279,6 +279,62 @@ app.post('/api/auth/change-password', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
+const DEFAULT_STAGE_ROUTING = [
+  {
+    id: 'lineart',
+    label: '线稿提取',
+    primaryModelId: 'liblib',
+    fallbackModelId: 'doubao',
+    reason: '轮廓控制稳定，锚点闭合度高，导出 SVG 至 Illustrator 修改量最小。',
+    exportFormat: 'SVG / AI 矢量路径 + 300DPI 透明 PNG',
+  },
+  {
+    id: 'concept',
+    label: '概念与艺术字',
+    primaryModelId: 'jimeng',
+    fallbackModelId: 'doubao',
+    reason: '国风氛围构图与中文艺术字表现突出，批量初探时可并行切换备用引擎降本。',
+    exportFormat: '高清参考图 + 种子参数快照',
+  },
+  {
+    id: 'prompt',
+    label: '寓意与提示词',
+    primaryModelId: 'chatgpt',
+    fallbackModelId: 'doubao',
+    reason: '结合文物年代与工艺背景提炼设计卖点，将口语需求转译为精准材质光影提示词。',
+    exportFormat: '结构化设计理念 + 双语提示词',
+  },
+  {
+    id: 'jewelry',
+    label: '饰品 3D 预演',
+    primaryModelId: 'roco',
+    fallbackModelId: 'liblib',
+    reason: '针对珠宝花丝、鎏金与玉石质感专项优化，支持实时 3D 网格预演。',
+    exportFormat: '3D 渲染预览 + GLB / OBJ + 分层 PSD',
+  },
+  {
+    id: 'deepen',
+    label: '多视角与局部重绘',
+    primaryModelId: 'liblib',
+    fallbackModelId: 'roco',
+    reason: '基于锁定的产品特征档案与固定 Seed 执行同源套图及局部蒙版改色，控制纹样不漂移。',
+    exportFormat: 'PSD 多图层精修包（Photoshop）',
+  },
+];
+
+function getStageRouting() {
+  try {
+    const row = db.prepare("SELECT value_json FROM app_settings WHERE key = 'stage_routing'").get();
+    if (row?.value_json) {
+      const parsed = JSON.parse(row.value_json);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // fallback to default
+  }
+  return DEFAULT_STAGE_ROUTING;
+}
+
 // ==================== BOOTSTRAP (Initial authenticated workspace load) ====================
 app.get('/api/bootstrap', requireAuth, (req, res) => {
   const isLead = req.user.role === 'lead';
@@ -350,6 +406,7 @@ app.get('/api/bootstrap', requireAuth, (req, res) => {
     knowledge: visibleKb,
     totalKnowledgeCount: allKb.length,
     models: listModelsForUser(req.user.id, req.user.role),
+    routingRules: getStageRouting(),
     callLogs: logs,
     metrics: getRuntimeMetrics(),
   });
@@ -671,9 +728,97 @@ app.get('/api/models', requireAuth, (req, res) => {
   const logs = db.prepare('SELECT * FROM ai_call_logs ORDER BY rowid DESC LIMIT 30').all();
   res.json({
     models: listModelsForUser(req.user.id, req.user.role),
+    routingRules: getStageRouting(),
     callLogs: logs,
     metrics: getRuntimeMetrics(),
   });
+});
+
+app.post('/api/models', requireAuth, requireLead, (req, res) => {
+  const b = req.body || {};
+  const name = String(b.name || '').trim();
+  const endpoint = String(b.endpoint || '').trim();
+  if (!name) return res.status(400).json({ error: '模型名称不能为空' });
+  if (!endpoint) return res.status(400).json({ error: '接口 Endpoint 不能为空' });
+
+  const slug = String(b.id || `custom-${Date.now()}`)
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]/g, '')
+    .slice(0, 32) || `custom-${Date.now()}`;
+  const exists = db.prepare('SELECT id FROM ai_models WHERE id = ?').get(slug);
+  const id = exists ? `${slug}-${crypto.randomBytes(2).toString('hex')}` : slug;
+
+  const shortName = String(b.shortName || name).trim().slice(0, 14);
+  const monogram = String(b.monogram || shortName.slice(0, 3)).trim();
+  const protocol = b.protocol || 'openai_compat';
+  const payload = {
+    id,
+    name,
+    shortName,
+    monogram,
+    protocol,
+    isCustom: true,
+    tagline: String(b.tagline || '自定义第三方 AI 引擎 · 支持随时切换与路由').trim(),
+    billing: '',
+    status: 'connected',
+    bestFor: Array.isArray(b.bestFor) && b.bestFor.length > 0 ? b.bestFor : ['文生图', '对话优化'],
+    autoRouteStages: [],
+    accentColor: String(b.accentColor || '#135B56'),
+    avgLatencySec: 6,
+    pilotCallsThisWeek: 0,
+    enabled: true,
+    apiConfig: {
+      keyMode: 'enterprise_pool',
+      keyPriority: 'company_first',
+      endpoint,
+      apiKey: '',
+      secretKey: '',
+      monthlyQuotaPerUser: Number(b.monthlyQuotaPerUser) || 200,
+      modelVersion: String(b.modelVersion || '').trim(),
+      timeoutSec: 60,
+      disableTraining: true,
+      lastTestedAt: b.companyApiKey ? '已配置待测' : '待配置 Key',
+      lastLatencyMs: 0,
+    },
+  };
+
+  const keyEnc = b.companyApiKey ? encryptSecret(String(b.companyApiKey).trim()) : '';
+  const secEnc = b.companySecretKey ? encryptSecret(String(b.companySecretKey).trim()) : '';
+
+  db.prepare(
+    `INSERT INTO ai_models (id, enabled, company_api_key_enc, company_secret_enc, payload_json)
+     VALUES (?, 1, ?, ?, ?)`
+  ).run(id, keyEnc, secEnc, JSON.stringify(payload));
+
+  const models = listModelsForUser(req.user.id, req.user.role);
+  res.status(201).json({
+    models,
+    created: models.find((m) => m.id === id) || payload,
+  });
+});
+
+app.put('/api/models/routing', requireAuth, requireLead, (req, res) => {
+  const rules = req.body?.rules;
+  if (!Array.isArray(rules) || rules.length === 0) {
+    return res.status(400).json({ error: '无效的路由规则列表' });
+  }
+  db.prepare(
+    `INSERT INTO app_settings (key, value_json, updated_at)
+     VALUES ('stage_routing', ?, datetime('now', 'localtime'))
+     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = datetime('now', 'localtime')`
+  ).run(JSON.stringify(rules));
+  res.json({ routingRules: rules });
+});
+
+app.delete('/api/models/:id', requireAuth, requireLead, (req, res) => {
+  const modelId = req.params.id;
+  const row = db.prepare('SELECT id FROM ai_models WHERE id = ?').get(modelId);
+  if (!row) return res.status(404).json({ error: '引擎不存在' });
+  const total = db.prepare('SELECT COUNT(*) AS cnt FROM ai_models').get().cnt;
+  if (total <= 1) return res.status(400).json({ error: '至少保留 1 个可用模型引擎' });
+
+  db.prepare('DELETE FROM ai_models WHERE id = ?').run(modelId);
+  res.json({ models: listModelsForUser(req.user.id, req.user.role) });
 });
 
 app.patch('/api/models/:id/toggle', requireAuth, requireLead, (req, res) => {
@@ -698,6 +843,12 @@ app.put('/api/models/:id/config', requireAuth, (req, res) => {
   if (req.user.role === 'lead') {
     const nextPayload = {
       ...existing,
+      name: cfg.name ? String(cfg.name).trim() : existing.name,
+      shortName: cfg.shortName ? String(cfg.shortName).trim() : existing.shortName,
+      tagline: cfg.tagline !== undefined ? String(cfg.tagline).trim() : existing.tagline,
+      monogram: cfg.monogram ? String(cfg.monogram).trim() : existing.monogram,
+      accentColor: cfg.accentColor || existing.accentColor,
+      protocol: cfg.protocol || existing.protocol,
       apiConfig: {
         ...existing.apiConfig,
         endpoint: cfg.endpoint ?? existing.apiConfig.endpoint,

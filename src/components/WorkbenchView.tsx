@@ -3410,8 +3410,8 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                 </button>
               </div>
 
-              {/* 5 Engines Selector */}
-              <div className="grid grid-cols-5 gap-1.5">
+              {/* Dynamic Engines Selector (Auto-includes newly added custom models!) */}
+              <div className="flex flex-wrap gap-1.5">
                 {models.map((m) => {
                   const selected = selectedModel === m.id;
                   return (
@@ -3419,7 +3419,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                       key={m.id}
                       disabled={!m.enabled}
                       onClick={() => setSelectedModel(m.id)}
-                      className={`py-2 px-1 rounded-xl border text-center transition-all cursor-pointer disabled:opacity-40 ${
+                      className={`py-1.5 px-2.5 rounded-xl border text-center transition-all cursor-pointer disabled:opacity-40 flex-1 min-w-[60px] ${
                         selected
                           ? 'border-[#0F5F5B] bg-[#EBF5F4] text-[#0F5F5B]'
                           : 'border-black/[0.08] bg-white text-[#525866] hover:bg-[#F5F6F8]'
@@ -3943,24 +3943,23 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                   {/* Engine */}
                   <div className="space-y-1">
                     <div className="text-[11px] font-medium text-[#5C5954]">3. 生成引擎</div>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {(['jimeng', 'liblib', 'doubao'] as ModelId[]).map((mid) => {
-                        const mObj = models.find((m) => m.id === mid);
-                        return (
+                    <div className="flex flex-wrap gap-1.5">
+                      {models
+                        .filter((m) => m.enabled)
+                        .map((mObj) => (
                           <button
-                            key={mid}
+                            key={mObj.id}
                             type="button"
-                            onClick={() => setPkgModel(mid)}
-                            className={`py-1.5 rounded-xl border text-[11px] font-medium cursor-pointer transition-all ${
-                              pkgModel === mid
+                            onClick={() => setPkgModel(mObj.id)}
+                            className={`py-1.5 px-2.5 rounded-xl border text-[11px] font-medium cursor-pointer transition-all flex-1 min-w-[64px] ${
+                              pkgModel === mObj.id
                                 ? 'border-[#135B56] bg-[#E9F3F1] text-[#135B56]'
                                 : 'border-[#1C1917]/[0.08] text-[#5C5954] hover:bg-[#FAF8F4]'
                             }`}
                           >
-                            {mObj?.shortName || mid}
+                            {mObj.shortName}
                           </button>
-                        );
-                      })}
+                        ))}
                     </div>
                   </div>
 

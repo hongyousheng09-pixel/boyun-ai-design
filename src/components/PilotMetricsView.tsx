@@ -17,21 +17,53 @@ import {
   User,
   Trash2,
   Clock,
+  Plus,
 } from 'lucide-react';
-import type { AIModelConfig, KeyPriority, ModelApiConfig, ModelId, UserRole } from '../types';
+import type {
+  AIModelConfig,
+  KeyPriority,
+  ModelApiConfig,
+  ModelId,
+  ModelProtocol,
+  StageRoutingRule,
+  UserRole,
+} from '../types';
 import { api, type AiCallLogRecord, type RuntimeMetrics } from '../api';
+import { StudioSelect } from './StudioSelect';
 
 interface ModelCenterViewProps {
   models: AIModelConfig[];
+  routingRules?: StageRoutingRule[];
   callLogs?: AiCallLogRecord[];
   metrics?: RuntimeMetrics;
   currentRole: UserRole;
   currentDesignerName: string;
   onToggleModel: (modelId: ModelId) => void;
-  onUpdateModelConfig: (modelId: ModelId, apiConfig: ModelApiConfig, customToast?: string) => void;
+  onAddModel?: (payload: {
+    id?: string;
+    name: string;
+    shortName?: string;
+    monogram?: string;
+    tagline: string;
+    accentColor?: string;
+    protocol?: ModelProtocol;
+    endpoint: string;
+    modelVersion?: string;
+    companyApiKey?: string;
+    companySecretKey?: string;
+    monthlyQuotaPerUser?: number;
+  }) => Promise<void>;
+  onDeleteModel?: (modelId: ModelId) => Promise<void>;
+  onUpdateRouting?: (rules: StageRoutingRule[]) => Promise<void>;
+  onUpdateModelConfig: (
+    modelId: ModelId,
+    apiConfig: ModelApiConfig,
+    customToast?: string,
+    meta?: { name?: string; shortName?: string; tagline?: string; protocol?: ModelProtocol }
+  ) => void;
 }
 
-const MODEL_MONOGRAMS: Record<ModelId, string> = {
+const DEFAULT_MONOGRAMS: Record<string, string> = {
   liblib: 'Lib',
   jimeng: '即',
   doubao: '豆',
@@ -39,51 +71,133 @@ const MODEL_MONOGRAMS: Record<ModelId, string> = {
   roco: '3D',
 };
 
-const ROUTING_SCENARIOS: {
+const getModelMonogram = (m: AIModelConfig) =>
+  m.monogram || DEFAULT_MONOGRAMS[m.id] || m.shortName.slice(0, 3);
+
+const NEW_MODEL_TEMPLATES: {
   id: string;
-  label: string;
-  recommendedModel: ModelId;
-  fallbackModel: ModelId;
-  reason: string;
-  exportFormat: string;
+  name: string;
+  shortName: string;
+  monogram: string;
+  accentColor: string;
+  protocol: ModelProtocol;
+  endpoint: string;
+  modelVersion: string;
+  tagline: string;
 }[] = [
+  {
+    id: 'deepseek',
+    name: 'DeepSeek',
+    shortName: 'DeepSeek',
+    monogram: 'DS',
+    accentColor: '#2E5AAC',
+    protocol: 'openai_compat',
+    endpoint: 'https://api.deepseek.com/v1/chat/completions',
+    modelVersion: 'deepseek-chat',
+    tagline: '中文文化寓意提炼 · 提示词转译 · 极低成本文本推理',
+  },
+  {
+    id: 'gemini',
+    name: 'Gemini / Nano Banana',
+    shortName: 'Gemini',
+    monogram: 'Gem',
+    accentColor: '#1A73E8',
+    protocol: 'openai_compat',
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+    modelVersion: 'gemini-2.5-flash',
+    tagline: '多模态图文理解 · 创意概念生图 · 跨视角一致性表现',
+  },
+  {
+    id: 'wanxiang',
+    name: '通义万相',
+    shortName: '通义万相',
+    monogram: '万',
+    accentColor: '#615CED',
+    protocol: 'openai_compat',
+    endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1/images/generations',
+    modelVersion: 'wanx2.1-t2i-turbo',
+    tagline: '阿里云文生图 · 国风插画与中文字体渲染稳定',
+  },
+  {
+    id: 'flux',
+    name: 'Flux Pro',
+    shortName: 'Flux',
+    monogram: 'FLX',
+    accentColor: '#1E293B',
+    protocol: 'openai_compat',
+    endpoint: 'https://api.bfl.ml/v1/flux-pro-1.1',
+    modelVersion: 'flux-pro-1.1',
+    tagline: '写实棚拍光影 · 金属/玉石/陶瓷微距质感表现极佳',
+  },
+  {
+    id: 'kling',
+    name: '可灵 Kling',
+    shortName: '可灵',
+    monogram: '灵',
+    accentColor: '#0D9488',
+    protocol: 'custom_rest',
+    endpoint: 'https://api.klingai.com/v1/videos/image2video',
+    modelVersion: 'kling-v1-6',
+    tagline: '图生产品展示短视频 · 展台运镜与流光动效生成',
+  },
+  {
+    id: 'comfyui',
+    name: '本地 ComfyUI',
+    shortName: 'ComfyUI',
+    monogram: 'CFY',
+    accentColor: '#B45309',
+    protocol: 'custom_rest',
+    endpoint: 'https://comfy.your-company.com/api/prompt',
+    modelVersion: 'sdxl-museum-lora-v2',
+    tagline: '公司内网私有工作流 · 定制文物 LoRA 与安全数据不出内网',
+  },
+];
+
+const QUICK_VERSION_SUGGESTIONS: Record<string, string[]> = {
+  chatgpt: ['gpt-4o-mini', 'gpt-4o', 'gpt-image-1', 'deepseek-chat', 'gemini-2.5-flash'],
+  jimeng: ['doubao-seedream-3-0-t2i-250415', 'doubao-seedream-4-0-250828', 'wanx2.1-t2i-turbo'],
+  doubao: ['doubao-seedream-3-0-t2i-250415', 'doubao-1-5-pro-32k-250115', 'deepseek-v3'],
+  roco: ['roco-jewelry-3d-v2', 'roco-jewelry-3d-v3', 'flux-pro-1.1'],
+};
+
+const DEFAULT_ROUTING_SCENARIOS: StageRoutingRule[] = [
   {
     id: 'lineart',
     label: '线稿提取',
-    recommendedModel: 'liblib',
-    fallbackModel: 'doubao',
-    reason: 'Liblib Lineart 轮廓控制稳定，锚点闭合度高，导出 SVG 至 Illustrator 修改量最小。',
+    primaryModelId: 'liblib',
+    fallbackModelId: 'doubao',
+    reason: '轮廓控制稳定，锚点闭合度高，导出 SVG 至 Illustrator 修改量最小。',
     exportFormat: 'SVG / AI 矢量路径 + 300DPI 透明 PNG',
   },
   {
     id: 'concept',
     label: '概念与艺术字',
-    recommendedModel: 'jimeng',
-    fallbackModel: 'doubao',
-    reason: '即梦在中文艺术字与国风氛围构图上表现突出，批量初探时可并行切换豆包降低成本。',
+    primaryModelId: 'jimeng',
+    fallbackModelId: 'doubao',
+    reason: '国风氛围构图与中文艺术字表现突出，批量初探时可并行切换备用引擎降本。',
     exportFormat: '高清参考图 + 种子参数快照',
   },
   {
     id: 'prompt',
     label: '寓意与提示词',
-    recommendedModel: 'chatgpt',
-    fallbackModel: 'doubao',
+    primaryModelId: 'chatgpt',
+    fallbackModelId: 'doubao',
     reason: '结合文物年代与工艺背景提炼设计卖点，将口语需求转译为精准材质光影提示词。',
     exportFormat: '结构化设计理念 + 双语提示词',
   },
   {
     id: 'jewelry',
     label: '饰品 3D 预演',
-    recommendedModel: 'roco',
-    fallbackModel: 'liblib',
-    reason: 'Roco-AI 针对珠宝花丝、鎏金与玉石质感专项优化，饰品设计组按算力按需调用。',
-    exportFormat: '3D 渲染预览 + 金属高光分层 PSD',
+    primaryModelId: 'roco',
+    fallbackModelId: 'liblib',
+    reason: '针对珠宝花丝、鎏金与玉石质感专项优化，支持实时 3D 网格预演。',
+    exportFormat: '3D 渲染预览 + GLB / OBJ + 分层 PSD',
   },
   {
     id: 'deepen',
     label: '多视角与局部重绘',
-    recommendedModel: 'liblib',
-    fallbackModel: 'roco',
+    primaryModelId: 'liblib',
+    fallbackModelId: 'roco',
     reason: '基于锁定的产品特征档案与固定 Seed 执行同源套图及局部蒙版改色，控制纹样不漂移。',
     exportFormat: 'PSD 多图层精修包（Photoshop）',
   },
@@ -97,16 +211,42 @@ const getPriority = (cfg: ModelApiConfig): KeyPriority => {
 
 export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
   models,
+  routingRules,
   callLogs = [],
   metrics,
   currentRole,
   currentDesignerName,
   onToggleModel,
+  onAddModel,
+  onDeleteModel,
+  onUpdateRouting,
   onUpdateModelConfig,
 }) => {
-  const [selectedScenario, setSelectedScenario] = useState(ROUTING_SCENARIOS[0].id);
+  const activeRoutingRules =
+    routingRules && routingRules.length > 0 ? routingRules : DEFAULT_ROUTING_SCENARIOS;
+  const [selectedScenario, setSelectedScenario] = useState(activeRoutingRules[0].id);
   const [configModelId, setConfigModelId] = useState<ModelId | null>(null);
   const [draftConfig, setDraftConfig] = useState<ModelApiConfig | null>(null);
+  const [draftMeta, setDraftMeta] = useState<{
+    name: string;
+    tagline: string;
+    protocol: ModelProtocol;
+  }>({ name: '', tagline: '', protocol: 'openai_compat' });
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [newModelForm, setNewModelForm] = useState({
+    id: '',
+    name: 'DeepSeek',
+    shortName: 'DeepSeek',
+    monogram: 'DS',
+    accentColor: '#2E5AAC',
+    protocol: 'openai_compat' as ModelProtocol,
+    endpoint: 'https://api.deepseek.com/v1/chat/completions',
+    modelVersion: 'deepseek-chat',
+    tagline: '中文文化寓意提炼 · 提示词转译 · 极低成本文本推理',
+    companyApiKey: '',
+    monthlyQuotaPerUser: 300,
+  });
+  const [addingModel, setAddingModel] = useState(false);
   const [modalTab, setModalTab] = useState<'company' | 'personal'>('company');
   const [showKey, setShowKey] = useState(false);
   const [showSecret, setShowSecret] = useState(false);
@@ -114,7 +254,8 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
   const [pingMessage, setPingMessage] = useState('');
 
   const isLead = currentRole === 'lead';
-  const currentScenario = ROUTING_SCENARIOS.find((s) => s.id === selectedScenario) ?? ROUTING_SCENARIOS[0];
+  const currentScenario =
+    activeRoutingRules.find((s) => s.id === selectedScenario) ?? activeRoutingRules[0];
   const activeConfigModel = models.find((m) => m.id === configModelId) ?? null;
 
   const totalCalls = models.reduce((acc, m) => acc + m.pilotCallsThisWeek, 0);
@@ -131,6 +272,17 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
     setDraftConfig({
       ...model.apiConfig,
       keyPriority: resolvedPriority,
+    });
+    setDraftMeta({
+      name: model.name,
+      tagline: model.tagline,
+      protocol:
+        model.protocol ||
+        (model.id === 'liblib'
+          ? 'liblib'
+          : model.id === 'jimeng' || model.id === 'doubao'
+            ? 'volcengine'
+            : 'openai_compat'),
     });
     setModalTab(initialTab ?? (isLead ? 'company' : 'personal'));
     setShowKey(false);
@@ -208,6 +360,7 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
     e.preventDefault();
     if (!configModelId || !draftConfig || !activeConfigModel) return;
     const priority = getPriority(draftConfig);
+    const nextName = draftMeta.name.trim() || activeConfigModel.name;
     onUpdateModelConfig(
       configModelId,
       {
@@ -215,11 +368,55 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
         keyPriority: priority,
         usePersonalOverride: priority === 'personal_first',
       },
-      `已保存 ${activeConfigModel.name} 配置（当前：${
+      `已保存 ${nextName} 配置（当前：${
         priority === 'personal_first' ? '个人 Key 优先' : '公司 Key 优先'
-      }）`
+      }）`,
+      isLead
+        ? {
+            name: nextName,
+            shortName: nextName.slice(0, 12),
+            tagline: draftMeta.tagline.trim() || activeConfigModel.tagline,
+            protocol: draftMeta.protocol,
+          }
+        : undefined
     );
     setConfigModelId(null);
+  };
+
+  const handleCreateCustomModel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onAddModel || !newModelForm.name.trim() || !newModelForm.endpoint.trim()) return;
+    setAddingModel(true);
+    try {
+      await onAddModel({
+        id: newModelForm.id || undefined,
+        name: newModelForm.name.trim(),
+        shortName: newModelForm.shortName.trim() || newModelForm.name.trim().slice(0, 10),
+        monogram: newModelForm.monogram.trim() || newModelForm.name.trim().slice(0, 3),
+        accentColor: newModelForm.accentColor,
+        protocol: newModelForm.protocol,
+        endpoint: newModelForm.endpoint.trim(),
+        modelVersion: newModelForm.modelVersion.trim(),
+        tagline: newModelForm.tagline.trim() || '自定义第三方 AI 引擎',
+        companyApiKey: newModelForm.companyApiKey.trim(),
+        monthlyQuotaPerUser: newModelForm.monthlyQuotaPerUser,
+      });
+      setShowAddModal(false);
+    } finally {
+      setAddingModel(false);
+    }
+  };
+
+  const handleChangeStageModel = (
+    scenarioId: string,
+    field: 'primaryModelId' | 'fallbackModelId',
+    nextModelId: ModelId
+  ) => {
+    if (!onUpdateRouting) return;
+    const nextRules = activeRoutingRules.map((r) =>
+      r.id === scenarioId ? { ...r, [field]: nextModelId } : r
+    );
+    onUpdateRouting(nextRules);
   };
 
   return (
@@ -241,14 +438,24 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
           </p>
         </div>
         <div className="flex items-center gap-2 self-start sm:self-auto">
+          {isLead && onAddModel && (
+            <button
+              type="button"
+              onClick={() => setShowAddModal(true)}
+              className="studio-btn-primary inline-flex items-center gap-1.5 text-xs font-medium px-4 py-2 rounded-xl cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              新增 / 接入新模型
+            </button>
+          )}
           <span
             className={`inline-flex items-center gap-1.5 text-xs font-medium px-4 py-2 rounded-xl ${
               isLead
-                ? 'studio-btn-primary'
+                ? 'bg-white border border-[#1C1917]/[0.1] text-[#1A1816]'
                 : 'bg-[#E9F3F1] text-[#135B56] border border-[#135B56]/15'
             }`}
           >
-            {isLead ? <Building2 className="w-3.5 h-3.5" /> : <User className="w-3.5 h-3.5" />}
+            {isLead ? <Building2 className="w-3.5 h-3.5 text-[#135B56]" /> : <User className="w-3.5 h-3.5" />}
             {isLead ? '管理员视图' : currentDesignerName}
           </span>
         </div>
@@ -316,7 +523,7 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
           {models.map((m) => {
             const priority = getPriority(m.apiConfig);
             const hasPersonalKey = !!m.apiConfig.personalApiKey?.trim();
@@ -345,36 +552,52 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                       className="w-9 h-9 rounded-xl text-white font-semibold text-xs flex items-center justify-center shadow-[0_3px_10px_rgba(28,25,23,0.14)]"
                       style={{ backgroundColor: m.enabled ? m.accentColor : '#9CA3AF' }}
                     >
-                      {MODEL_MONOGRAMS[m.id]}
+                      {getModelMonogram(m)}
                     </span>
 
-                    {isLead ? (
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={m.enabled}
-                        onClick={() => onToggleModel(m.id)}
-                        className={`w-9 h-5 rounded-full transition-colors p-0.5 cursor-pointer ${
-                          m.enabled ? 'bg-[#135B56]' : 'bg-[#D4CFC5]'
-                        }`}
-                      >
-                        <span
-                          className={`block w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${
-                            m.enabled ? 'translate-x-4' : 'translate-x-0'
+                    <div className="flex items-center gap-1.5">
+                      {isLead && m.isCustom && onDeleteModel && (
+                        <button
+                          type="button"
+                          title="删除此自定义引擎"
+                          onClick={() => {
+                            if (window.confirm(`确认移除自定义模型引擎「${m.name}」？`)) {
+                              onDeleteModel(m.id);
+                            }
+                          }}
+                          className="p-1 rounded-lg text-[#9CA3AF] hover:text-[#B91C1C] hover:bg-red-50 cursor-pointer transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      {isLead ? (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={m.enabled}
+                          onClick={() => onToggleModel(m.id)}
+                          className={`w-9 h-5 rounded-full transition-colors p-0.5 cursor-pointer ${
+                            m.enabled ? 'bg-[#135B56]' : 'bg-[#D4CFC5]'
                           }`}
-                        />
-                      </button>
-                    ) : (
-                      <span
-                        className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
-                          m.enabled
-                            ? 'bg-[#E9F3F1] text-[#135B56]'
-                            : 'bg-[#ECE9E2] text-[#8C877E]'
-                        }`}
-                      >
-                        {m.enabled ? '已启用' : '已停用'}
-                      </span>
-                    )}
+                        >
+                          <span
+                            className={`block w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${
+                              m.enabled ? 'translate-x-4' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+                      ) : (
+                        <span
+                          className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${
+                            m.enabled
+                              ? 'bg-[#E9F3F1] text-[#135B56]'
+                              : 'bg-[#ECE9E2] text-[#8C877E]'
+                          }`}
+                        >
+                          {m.enabled ? '已启用' : '已停用'}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex items-center justify-between gap-1 mb-1">
@@ -454,12 +677,17 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
           })}
         </div>
 
-        {/* Intelligent Routing Rule Strip */}
+        {/* Intelligent Routing Rule Strip (1-Click Switchable Primary & Fallback Engines) */}
         <div className="rounded-2xl bg-[#F5F3EE] p-4 space-y-3 border border-[#1A1D1C]/[0.05]">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[#1A1D1C]">环节自动路由策略</span>
+            <div>
+              <span className="text-xs font-semibold text-[#1A1D1C]">环节自动路由策略</span>
+              <span className="text-[11px] text-[#7A756D] ml-2">
+                {isLead ? '可直接下拉切换各环节主力与备选模型，实时同步全团队工作台' : '由管理员统一维护默认路由'}
+              </span>
+            </div>
             <div className="inline-flex flex-wrap gap-1 bg-[#EAE6DD]/90 p-1 rounded-xl">
-              {ROUTING_SCENARIOS.map((sc) => (
+              {activeRoutingRules.map((sc) => (
                 <button
                   key={sc.id}
                   onClick={() => setSelectedScenario(sc.id)}
@@ -476,17 +704,60 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
           </div>
 
           <div className="bg-white rounded-xl p-4 grid grid-cols-1 md:grid-cols-12 gap-4 items-center text-xs border border-black/[0.05]">
-            <div className="md:col-span-4 flex items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EBF5F4] text-[#0F5F5B] font-semibold">
-                <Sparkles className="w-3.5 h-3.5" />
-                {models.find((m) => m.id === currentScenario.recommendedModel)?.name}
-              </span>
-              <ArrowRight className="w-3.5 h-3.5 text-[#868C98]" />
-              <span className="text-[#868C98]">
-                备选 {models.find((m) => m.id === currentScenario.fallbackModel)?.name}
-              </span>
+            <div className="md:col-span-5 flex flex-wrap items-center gap-2">
+              {isLead && onUpdateRouting ? (
+                <>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-[#135B56] shrink-0">主力模型</span>
+                    <StudioSelect
+                      size="sm"
+                      value={currentScenario.primaryModelId}
+                      onChange={(val) =>
+                        handleChangeStageModel(currentScenario.id, 'primaryModelId', val)
+                      }
+                      className="w-[140px]"
+                      options={models.map((m) => ({
+                        value: m.id,
+                        label: m.name,
+                        sublabel: m.enabled ? '已启用' : '已停用',
+                      }))}
+                    />
+                  </div>
+                  <ArrowRight className="w-3.5 h-3.5 text-[#868C98] shrink-0" />
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-[#7A756D] shrink-0">备选</span>
+                    <StudioSelect
+                      size="sm"
+                      value={currentScenario.fallbackModelId}
+                      onChange={(val) =>
+                        handleChangeStageModel(currentScenario.id, 'fallbackModelId', val)
+                      }
+                      className="w-[132px]"
+                      options={models.map((m) => ({
+                        value: m.id,
+                        label: m.name,
+                        sublabel: m.enabled ? '已启用' : '已停用',
+                      }))}
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EBF5F4] text-[#0F5F5B] font-semibold">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    {models.find((m) => m.id === currentScenario.primaryModelId)?.name ||
+                      currentScenario.primaryModelId}
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5 text-[#868C98]" />
+                  <span className="text-[#868C98]">
+                    备选{' '}
+                    {models.find((m) => m.id === currentScenario.fallbackModelId)?.name ||
+                      currentScenario.fallbackModelId}
+                  </span>
+                </>
+              )}
             </div>
-            <div className="md:col-span-5 text-[#525866] leading-relaxed">
+            <div className="md:col-span-4 text-[#525866] leading-relaxed">
               {currentScenario.reason}
             </div>
             <div className="md:col-span-3 md:text-right font-medium text-[#111318]">
@@ -611,7 +882,7 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                   className="w-8 h-8 rounded-xl text-white font-semibold text-xs flex items-center justify-center"
                   style={{ backgroundColor: activeConfigModel.accentColor }}
                 >
-                  {MODEL_MONOGRAMS[activeConfigModel.id]}
+                  {getModelMonogram(activeConfigModel)}
                 </span>
                 <div>
                   <h3 className="text-sm font-semibold text-[#111318]">
@@ -734,6 +1005,38 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
               {/* Tab Content: Company Pool Config (Lead only) */}
               {isLead && modalTab === 'company' ? (
                 <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-[#525866] mb-1.5">
+                        引擎显示名称（换模型可改名）
+                      </label>
+                      <input
+                        type="text"
+                        value={draftMeta.name}
+                        onChange={(e) => setDraftMeta({ ...draftMeta, name: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-[#525866] mb-1.5">
+                        接口协议类型
+                      </label>
+                      <StudioSelect
+                        size="sm"
+                        value={draftMeta.protocol}
+                        onChange={(v) =>
+                          setDraftMeta({ ...draftMeta, protocol: v as ModelProtocol })
+                        }
+                        options={[
+                          { value: 'openai_compat', label: 'OpenAI 兼容（通用/中转）' },
+                          { value: 'volcengine', label: '火山方舟（即梦 / 豆包）' },
+                          { value: 'liblib', label: 'Liblib OpenAPI（AK/SK）' },
+                          { value: 'custom_rest', label: '自定义 REST / ComfyUI' },
+                        ]}
+                      />
+                    </div>
+                  </div>
+
                   <div>
                     <label className="block text-xs font-medium text-[#525866] mb-1.5">
                       API Endpoint（接口地址）
@@ -840,9 +1143,9 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                       </div>
                     </>
                   ) : (
-                    <div>
-                      <label className="block text-xs font-medium text-[#525866] mb-1.5">
-                        模型版本标识（Model ID）
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-[#525866]">
+                        模型版本标识（Model ID · 可随时切换）
                       </label>
                       <input
                         type="text"
@@ -850,8 +1153,40 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                         onChange={(e) =>
                           setDraftConfig({ ...draftConfig, modelVersion: e.target.value })
                         }
+                        placeholder="如：gpt-4o / deepseek-chat / doubao-seedream-3-0-t2i-250415"
                         className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
                       />
+                      {(QUICK_VERSION_SUGGESTIONS[activeConfigModel.id] || [
+                        'gpt-4o-mini',
+                        'deepseek-chat',
+                        'gemini-2.5-flash',
+                        'flux-pro-1.1',
+                      ]).length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                          <span className="text-[10px] text-[#8C877E]">一键切换：</span>
+                          {(
+                            QUICK_VERSION_SUGGESTIONS[activeConfigModel.id] || [
+                              'gpt-4o-mini',
+                              'deepseek-chat',
+                              'gemini-2.5-flash',
+                              'flux-pro-1.1',
+                            ]
+                          ).map((ver) => (
+                            <button
+                              key={ver}
+                              type="button"
+                              onClick={() => setDraftConfig({ ...draftConfig, modelVersion: ver })}
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-mono cursor-pointer transition-colors ${
+                                draftConfig.modelVersion === ver
+                                  ? 'bg-[#135B56] text-white'
+                                  : 'bg-[#F5F3EE] text-[#5C5954] hover:bg-[#E9F3F1] hover:text-[#135B56]'
+                              }`}
+                            >
+                              {ver}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1020,6 +1355,185 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                     保存配置
                   </button>
                 </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Add Custom Model Engine Modal (1-Click Provider Templates + Custom OpenAI Compat) */}
+      {showAddModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[3px] flex items-center justify-center p-4"
+          onClick={() => setShowAddModal(false)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-black/[0.08] w-full max-w-xl max-h-[90vh] overflow-y-auto shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between sticky top-0 bg-white z-10">
+              <div>
+                <h3 className="text-sm font-semibold text-[#111318]">新增 / 接入第三方 AI 模型</h3>
+                <p className="text-[11px] text-[#8C877E] mt-0.5">
+                  点选常用模板自动填充接口，接入后自动出现在工作台引擎列表与环节路由中
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddModal(false)}
+                className="p-1.5 rounded-lg hover:bg-[#F5F6F8] text-[#868C98] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateCustomModel} className="p-6 space-y-4">
+              <div className="space-y-1.5">
+                <div className="text-xs font-medium text-[#525866]">1. 快捷厂商模板（点击一键填入）</div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {NEW_MODEL_TEMPLATES.map((tpl) => {
+                    const active = newModelForm.name === tpl.name;
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() =>
+                          setNewModelForm((prev) => ({
+                            ...prev,
+                            id: tpl.id,
+                            name: tpl.name,
+                            shortName: tpl.shortName,
+                            monogram: tpl.monogram,
+                            accentColor: tpl.accentColor,
+                            protocol: tpl.protocol,
+                            endpoint: tpl.endpoint,
+                            modelVersion: tpl.modelVersion,
+                            tagline: tpl.tagline,
+                          }))
+                        }
+                        className={`flex items-center gap-2 p-2.5 rounded-xl border text-left cursor-pointer transition-all ${
+                          active
+                            ? 'border-[#135B56] bg-[#E9F3F1] text-[#135B56]'
+                            : 'border-black/[0.08] bg-[#FAF8F4] text-[#1A1816] hover:border-[#135B56]/40'
+                        }`}
+                      >
+                        <span
+                          className="w-7 h-7 rounded-lg text-white text-[10px] font-bold flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: tpl.accentColor }}
+                        >
+                          {tpl.monogram}
+                        </span>
+                        <span className="text-xs font-semibold truncate">{tpl.shortName}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#525866] mb-1">引擎名称 *</label>
+                  <input
+                    type="text"
+                    required
+                    value={newModelForm.name}
+                    onChange={(e) =>
+                      setNewModelForm({
+                        ...newModelForm,
+                        name: e.target.value,
+                        shortName: e.target.value.slice(0, 10),
+                      })
+                    }
+                    placeholder="如：DeepSeek / 通义万相 / 私有中转"
+                    className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#525866] mb-1">接口协议</label>
+                  <StudioSelect
+                    size="sm"
+                    value={newModelForm.protocol}
+                    onChange={(v) =>
+                      setNewModelForm({ ...newModelForm, protocol: v as ModelProtocol })
+                    }
+                    options={[
+                      { value: 'openai_compat', label: 'OpenAI 兼容（通用/中转）' },
+                      { value: 'volcengine', label: '火山方舟（即梦 / 豆包）' },
+                      { value: 'liblib', label: 'Liblib OpenAPI' },
+                      { value: 'custom_rest', label: '自定义 REST / ComfyUI' },
+                    ]}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#525866] mb-1">
+                  API Endpoint（接口地址）*
+                </label>
+                <input
+                  type="url"
+                  required
+                  value={newModelForm.endpoint}
+                  onChange={(e) => setNewModelForm({ ...newModelForm, endpoint: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#525866] mb-1">
+                    模型版本标识（Model ID）
+                  </label>
+                  <input
+                    type="text"
+                    value={newModelForm.modelVersion}
+                    onChange={(e) =>
+                      setNewModelForm({ ...newModelForm, modelVersion: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#525866] mb-1">
+                    公司公共 API Key（可选，随时可补）
+                  </label>
+                  <input
+                    type="password"
+                    value={newModelForm.companyApiKey}
+                    onChange={(e) =>
+                      setNewModelForm({ ...newModelForm, companyApiKey: e.target.value })
+                    }
+                    placeholder="sk-..."
+                    className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#525866] mb-1">擅长场景说明</label>
+                <input
+                  type="text"
+                  value={newModelForm.tagline}
+                  onChange={(e) => setNewModelForm({ ...newModelForm, tagline: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-black/[0.06]">
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(false)}
+                  className="px-3.5 py-2 rounded-xl border border-black/[0.1] text-xs text-[#525866] hover:bg-[#F5F6F8] cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={addingModel}
+                  className="studio-btn-primary px-4 py-2 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-60"
+                >
+                  {addingModel ? '正在接入...' : '确认添加并启用'}
+                </button>
               </div>
             </form>
           </div>

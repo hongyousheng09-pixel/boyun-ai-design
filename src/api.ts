@@ -97,6 +97,7 @@ export interface BootstrapResponse {
   knowledge: KnowledgeAsset[];
   totalKnowledgeCount: number;
   models: AIModelConfig[];
+  routingRules?: import('./types').StageRoutingRule[];
   callLogs: AiCallLogRecord[];
   metrics?: RuntimeMetrics;
 }
@@ -244,9 +245,43 @@ export const api = {
 
   // Models & AES-256 Key Vault
   getModels: () =>
-    apiFetch<{ models: AIModelConfig[]; callLogs: AiCallLogRecord[]; metrics?: RuntimeMetrics }>(
-      '/api/models'
-    ),
+    apiFetch<{
+      models: AIModelConfig[];
+      routingRules?: import('./types').StageRoutingRule[];
+      callLogs: AiCallLogRecord[];
+      metrics?: RuntimeMetrics;
+    }>('/api/models'),
+
+  createModel: (payload: {
+    id?: string;
+    name: string;
+    shortName?: string;
+    monogram?: string;
+    tagline: string;
+    accentColor?: string;
+    protocol?: 'openai_compat' | 'volcengine' | 'liblib' | 'custom_rest';
+    endpoint: string;
+    modelVersion?: string;
+    companyApiKey?: string;
+    companySecretKey?: string;
+    monthlyQuotaPerUser?: number;
+    bestFor?: string[];
+  }) =>
+    apiFetch<{ models: AIModelConfig[]; created: AIModelConfig }>('/api/models', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteModel: (id: ModelId) =>
+    apiFetch<{ models: AIModelConfig[] }>(`/api/models/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  saveStageRouting: (rules: import('./types').StageRoutingRule[]) =>
+    apiFetch<{ routingRules: import('./types').StageRoutingRule[] }>('/api/models/routing', {
+      method: 'PUT',
+      body: JSON.stringify({ rules }),
+    }),
 
   toggleModel: (id: ModelId) =>
     apiFetch<{ models: AIModelConfig[] }>(`/api/models/${encodeURIComponent(id)}/toggle`, {
@@ -256,6 +291,12 @@ export const api = {
   saveModelConfig: (
     id: ModelId,
     cfg: {
+      name?: string;
+      shortName?: string;
+      tagline?: string;
+      monogram?: string;
+      accentColor?: string;
+      protocol?: 'openai_compat' | 'volcengine' | 'liblib' | 'custom_rest';
       endpoint?: string;
       companyApiKey?: string;
       companySecretKey?: string;

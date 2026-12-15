@@ -21,6 +21,7 @@ import type {
   ModelId,
   NavTab,
   PilotDesigner,
+  StageRoutingRule,
   TaskStatus,
   UserRole,
 } from './types';
@@ -89,6 +90,7 @@ export function App() {
   const [knowledge, setKnowledge] = useState<KnowledgeAsset[]>([]);
   const [totalKnowledgeCount, setTotalKnowledgeCount] = useState<number>(0);
   const [models, setModels] = useState<AIModelConfig[]>([]);
+  const [routingRules, setRoutingRules] = useState<StageRoutingRule[]>([]);
   const [callLogs, setCallLogs] = useState<AiCallLogRecord[]>([]);
   const [runtimeMetrics, setRuntimeMetrics] = useState<RuntimeMetrics | undefined>(undefined);
 
@@ -101,6 +103,7 @@ export function App() {
     setKnowledge(data.knowledge);
     setTotalKnowledgeCount(data.totalKnowledgeCount);
     setModels(data.models);
+    if (data.routingRules) setRoutingRules(data.routingRules);
     setCallLogs(data.callLogs || []);
     setRuntimeMetrics(data.metrics);
     setActiveTaskId((prev) =>
@@ -751,14 +754,46 @@ export function App() {
         {activeTab === 'models' && (
           <PilotMetricsView
             models={models}
+            routingRules={routingRules}
             callLogs={callLogs}
             metrics={runtimeMetrics}
             currentRole={role}
             currentDesignerName={currentUser.name}
             onToggleModel={handleToggleModel}
-            onUpdateModelConfig={async (modelId, apiConfig, customToast) => {
+            onAddModel={async (payload) => {
+              try {
+                const res = await api.createModel(payload);
+                setModels(res.models);
+                notify(`已接入新模型引擎「${res.created.name}」，工作台与环节路由已同步可用`);
+              } catch (err) {
+                notify(err instanceof Error ? err.message : '新增模型失败');
+              }
+            }}
+            onDeleteModel={async (modelId) => {
+              try {
+                const res = await api.deleteModel(modelId);
+                setModels(res.models);
+                notify('已移除该自定义模型引擎');
+              } catch (err) {
+                notify(err instanceof Error ? err.message : '删除模型失败');
+              }
+            }}
+            onUpdateRouting={async (rules) => {
+              setRoutingRules(rules);
+              try {
+                await api.saveStageRouting(rules);
+                notify('已保存环节自动路由策略并同步全团队');
+              } catch (err) {
+                notify(err instanceof Error ? err.message : '保存路由策略失败');
+              }
+            }}
+            onUpdateModelConfig={async (modelId, apiConfig, customToast, meta) => {
               try {
                 const res = await api.saveModelConfig(modelId, {
+                  name: meta?.name,
+                  shortName: meta?.shortName,
+                  tagline: meta?.tagline,
+                  protocol: meta?.protocol,
                   endpoint: apiConfig.endpoint,
                   companyApiKey: apiConfig.apiKey,
                   companySecretKey: apiConfig.secretKey,
