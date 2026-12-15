@@ -108,17 +108,20 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
 
   const allItems = useMemo(() => groups.flatMap((g) => g.items), [groups]);
 
+  const exactMatchItem: AvailableModelOption | undefined = useMemo(() => {
+    if (!selectedModelVersion) return undefined;
+    return allItems.find(
+      (it) => it.providerId === selectedModelId && it.modelVersion === selectedModelVersion
+    );
+  }, [allItems, selectedModelId, selectedModelVersion]);
+
   const currentItem: AvailableModelOption | undefined = useMemo(() => {
     return (
-      allItems.find(
-        (it) =>
-          it.providerId === selectedModelId &&
-          (!selectedModelVersion || it.modelVersion === selectedModelVersion)
-      ) ||
+      exactMatchItem ||
       allItems.find((it) => it.providerId === selectedModelId) ||
       allItems[0]
     );
-  }, [allItems, selectedModelId, selectedModelVersion]);
+  }, [exactMatchItem, allItems, selectedModelId]);
 
   const currentFallbackModel = models.find((m) => m.id === selectedModelId) ?? models[0];
 
@@ -177,7 +180,27 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
     );
   }, [allItems, query]);
 
-  const activeLabel = currentItem?.label || currentFallbackModel?.name || '选择模型';
+  const activeLabel =
+    exactMatchItem?.label ||
+    (selectedModelVersion ? selectedModelVersion : currentItem?.label) ||
+    currentFallbackModel?.name ||
+    '选择模型';
+
+  const inferProviderForCustomId = (rawId: string): ModelId => {
+    const s = rawId.toLowerCase();
+    if (/gpt|o[1345]|openai|chatgpt|sora/.test(s)) return 'chatgpt';
+    if (/gemini|imagen|veo/.test(s)) return 'gemini';
+    if (/claude/.test(s)) return 'claude';
+    if (/deepseek/.test(s)) return 'deepseek';
+    if (/seedream|jimeng/.test(s)) return 'jimeng';
+    if (/doubao/.test(s)) return 'doubao';
+    if (/flux/.test(s)) return 'flux';
+    if (/kling/.test(s)) return 'kling';
+    if (/wanx|qwen/.test(s)) return 'wanxiang';
+    if (/liblib/.test(s)) return 'liblib';
+    if (/roco/.test(s)) return 'roco';
+    return selectedModelId;
+  };
 
   // Position the cascading Thinking Depth submenu cleanly on the right if room, else left!
   const subWidth = 172;
@@ -261,7 +284,24 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
               {/* Clean Single-Line Model List */}
               <div className="max-h-[340px] overflow-y-auto py-1.5 px-1.5 space-y-0.5">
                 {filteredItems.length === 0 ? (
-                  <div className="py-5 text-center text-xs text-[#8C877E]">无匹配模型</div>
+                  <div className="p-2 text-center space-y-2">
+                    <div className="text-xs text-[#8C877E]">列表中暂无此模型</div>
+                    {query.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const customId = query.trim();
+                          const inferredProvider = inferProviderForCustomId(customId);
+                          onSelectModel(inferredProvider, customId, customId, thinkingEffort);
+                          setQuery('');
+                          setOpen(false);
+                        }}
+                        className="w-full px-2.5 py-2 rounded-xl bg-[#E9F3F1] hover:bg-[#DCECE9] text-[#135B56] text-xs font-medium cursor-pointer transition-colors truncate"
+                      >
+                        直接使用新模型「{query.trim()}」
+                      </button>
+                    )}
+                  </div>
                 ) : (
                   filteredItems.map((item) => {
                     const isSelected =

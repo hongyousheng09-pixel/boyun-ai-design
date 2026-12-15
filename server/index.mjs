@@ -829,11 +829,32 @@ app.get('/api/models/available', requireAuth, async (req, res) => {
           hasKey: true,
           keySource: resolved.keySource,
           isLive: true,
-          isNew: /6\.|5\.5|4\.5|4|v4|pro|flux|astra|neon/i.test(mid),
+          isNew: /7\.|6\.|5\.5|5\.|4\.5|4|v4|v5|pro|flux|astra|neon/i.test(mid),
         });
       }
 
-      // 2. Built-in clean model names when no live list returned
+      // 2. Always honor a user-configured new modelVersion from Model Center even if provider doesn't expose /models
+      if (configuredVer && !seen.has(configuredVer)) {
+        const builtinMatch = (BUILTIN_VARIANTS[m.id] || []).find((v) => v.id === configuredVer);
+        if (!builtinMatch) {
+          seen.add(configuredVer);
+          items.unshift({
+            providerId: m.id,
+            providerName: m.name,
+            monogram: m.monogram || m.shortName.slice(0, 3),
+            accentColor: m.accentColor,
+            modelVersion: configuredVer,
+            label: configuredVer,
+            tier: 'High',
+            hasKey,
+            keySource: resolved?.keySource || 'none',
+            isLive: false,
+            isNew: true,
+          });
+        }
+      }
+
+      // 3. Built-in clean model names when no live list returned
       if (liveIds.length === 0) {
         const defaults = BUILTIN_VARIANTS[m.id] || [
           { id: configuredVer || m.id, label: m.name, tier: 'Medium', isNew: false },
