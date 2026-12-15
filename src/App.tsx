@@ -614,6 +614,7 @@ export function App() {
             onUpdateTask={handleUpdateTask}
             onArchiveToKnowledge={handleArchiveToKnowledge}
             onJumpToKnowledge={() => setActiveTab('knowledge')}
+            onJumpToModels={() => setActiveTab('models')}
             onAiCallCompleted={refreshModelsAndLogs}
             onNotify={notify}
           />

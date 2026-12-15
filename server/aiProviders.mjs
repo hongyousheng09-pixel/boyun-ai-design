@@ -90,6 +90,59 @@ export function assertSafeOutboundUrl(rawUrl) {
 }
 
 /**
+ * Fetch live available models from an OpenAI-compatible / Volcengine Ark / relay provider
+ * when a valid API key is configured. Returns string[] of model IDs (empty if unsupported/offline).
+ */
+export async function fetchProviderLiveModels({ modelId, endpoint, apiKey, protocol }) {
+  if (!apiKey || !apiKey.trim() || !endpoint) return [];
+  if (modelId === 'liblib' || protocol === 'liblib') return [];
+
+  let modelsUrl = '';
+  if (endpoint.includes('/api/v3/')) {
+    modelsUrl = endpoint.replace(/\/api\/v3\/.*/, '/api/v3/models');
+  } else if (endpoint.includes('/v1beta/openai/')) {
+    modelsUrl = endpoint.replace(/\/v1beta\/openai\/.*/, '/v1beta/openai/models');
+  } else if (endpoint.includes('/v1/')) {
+    modelsUrl = endpoint.replace(/\/v1\/.*/, '/v1/models');
+  } else if (protocol === 'openai_compat') {
+    modelsUrl = `${endpoint.replace(/\/+$/, '')}/models`;
+  } else {
+    return [];
+  }
+
+  try {
+    assertSafeOutboundUrl(modelsUrl);
+  } catch {
+    return [];
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const resp = await fetch(modelsUrl, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${apiKey.trim()}` },
+      signal: controller.signal,
+    });
+    if (!resp.ok) return [];
+    const json = await resp.json().catch(() => null);
+    const list = Array.isArray(json?.data)
+      ? json.data
+      : Array.isArray(json?.models)
+        ? json.models
+        : [];
+    return list
+      .map((item) => String(item?.id || item?.name || '').trim())
+      .filter(Boolean)
+      .slice(0, 40);
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Test real outbound HTTP connectivity to a configured provider endpoint.
  */
 export async function testProviderConnectivity({ modelId, endpoint, apiKey, secretKey, modelVersion }) {

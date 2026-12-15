@@ -61,6 +61,7 @@ import { PsAiExportModal } from './PsAiExportModal';
 import { ImageLightbox } from './ImageLightbox';
 import { StudioSelect } from './StudioSelect';
 import { ZoomPanImage } from './ZoomPanImage';
+import { WorkbenchModelSwitcher } from './WorkbenchModelSwitcher';
 import { api } from '../api';
 import { MultiImageLightingPanel } from './studio/MultiImageLightingPanel';
 import { ArtTypographyPanel } from './studio/ArtTypographyPanel';
@@ -94,6 +95,7 @@ interface WorkbenchViewProps {
   onUpdateTask: (updated: DesignTask) => void;
   onArchiveToKnowledge: (asset: KnowledgeAsset) => void;
   onJumpToKnowledge: () => void;
+  onJumpToModels?: () => void;
   onAiCallCompleted?: () => void;
   onNotify: (msg: string) => void;
 }
@@ -394,6 +396,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   onUpdateTask: onUpdateTaskProp,
   onArchiveToKnowledge,
   onJumpToKnowledge,
+  onJumpToModels,
   onAiCallCompleted,
   onNotify,
 }) => {
@@ -466,6 +469,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   const [selectedModel, setSelectedModel] = useState<ModelId>(
     task.category.includes('饰品') ? 'roco' : 'liblib'
   );
+  const [selectedModelVersion, setSelectedModelVersion] = useState<string>('');
   const [promptText, setPromptText] = useState(
     task.concepts[0]?.prompt ||
       `${task.artifactName}灵感文创，${task.category}，材质：${task.materials.join('、')}，博物馆文创棚拍`
@@ -1199,6 +1203,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       const res = await api.aiGenerate({
         taskId: task.id,
         modelId: selectedModel,
+        modelVersion: selectedModelVersion || undefined,
         prompt: promptText,
         negativePrompt,
         aspectRatio: '1:1',
@@ -1567,7 +1572,8 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
 
       const res = await api.aiInpaint({
         taskId: task.id,
-        modelId: 'liblib',
+        modelId: selectedModel || 'liblib',
+        modelVersion: selectedModelVersion || undefined,
         sourceImageUrl: baseSrc,
         maskDataUrl,
         localCompositeDataUrl: compositeDataUrl,
@@ -1634,6 +1640,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       const res = await api.aiGenerate({
         taskId: task.id,
         modelId: pkgModel,
+        modelVersion: pkgModel === selectedModel ? selectedModelVersion || undefined : undefined,
         prompt: pkgPrompt,
         aspectRatio: '4:3',
         styleTag: `包装延伸 · ${pkgBoxType}`,
@@ -1701,7 +1708,8 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     try {
       const res = await api.aiGenerate({
         taskId: task.id,
-        modelId: 'liblib',
+        modelId: selectedModel || 'liblib',
+        modelVersion: selectedModelVersion || undefined,
         prompt: mvPrompt,
         aspectRatio: '4:3',
         styleTag: `同源三视图 · ${mvLayout}`,
@@ -2208,8 +2216,20 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
           })}
         </div>
 
-        {/* Right Actions: Project Brief + Queue Status + Export */}
+        {/* Right Actions: Live Global Model Switcher + Project Brief + Queue + Export */}
         <div className="flex items-center gap-2 shrink-0">
+          <WorkbenchModelSwitcher
+            models={models}
+            selectedModelId={selectedModel}
+            selectedModelVersion={selectedModelVersion}
+            onSelectModel={(providerId, version, label) => {
+              setSelectedModel(providerId);
+              setSelectedModelVersion(version);
+              setPkgModel(providerId);
+              onNotify(`工作台已切换当前模型：${label}`);
+            }}
+            onOpenModelCenter={() => onJumpToModels?.()}
+          />
           <button
             type="button"
             onClick={() => setShowProjectBriefDrawer(true)}
@@ -3418,7 +3438,10 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                     <button
                       key={m.id}
                       disabled={!m.enabled}
-                      onClick={() => setSelectedModel(m.id)}
+                      onClick={() => {
+                        setSelectedModel(m.id);
+                        setSelectedModelVersion(m.apiConfig.modelVersion || '');
+                      }}
                       className={`py-1.5 px-2.5 rounded-xl border text-center transition-all cursor-pointer disabled:opacity-40 flex-1 min-w-[60px] ${
                         selected
                           ? 'border-[#0F5F5B] bg-[#EBF5F4] text-[#0F5F5B]'

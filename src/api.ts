@@ -89,6 +89,28 @@ export interface RuntimeMetrics {
   configuredCompanyKeys: number;
 }
 
+export interface AvailableModelOption {
+  providerId: ModelId;
+  providerName: string;
+  monogram: string;
+  accentColor: string;
+  modelVersion: string;
+  label: string;
+  tier: string;
+  hasKey: boolean;
+  keySource: string;
+  isLive: boolean;
+  isNew: boolean;
+}
+
+export interface AvailableModelGroup {
+  providerId: ModelId;
+  providerName: string;
+  hasKey: boolean;
+  liveCount: number;
+  items: AvailableModelOption[];
+}
+
 export interface BootstrapResponse {
   user: PilotDesigner;
   groups: string[];
@@ -252,6 +274,11 @@ export const api = {
       metrics?: RuntimeMetrics;
     }>('/api/models'),
 
+  getAvailableModels: () =>
+    apiFetch<{ groups: AvailableModelGroup[]; items: AvailableModelOption[] }>(
+      '/api/models/available'
+    ),
+
   createModel: (payload: {
     id?: string;
     name: string;
@@ -340,6 +367,7 @@ export const api = {
     dynasty?: string;
     category?: string;
     modelId?: ModelId;
+    modelVersion?: string;
     messages: { role: 'user' | 'assistant'; content: string }[];
   }) =>
     apiFetch<{ reply: string; executionMode: string; keySource: string; latencyMs: number }>(
@@ -350,6 +378,7 @@ export const api = {
   aiGenerate: (payload: {
     taskId: string;
     modelId: ModelId;
+    modelVersion?: string;
     prompt: string;
     negativePrompt?: string;
     aspectRatio?: string;
@@ -368,6 +397,7 @@ export const api = {
   aiInpaint: (payload: {
     taskId: string;
     modelId: ModelId;
+    modelVersion?: string;
     sourceImageUrl: string;
     maskDataUrl?: string;
     localCompositeDataUrl?: string;

@@ -24,6 +24,7 @@ import {
   executeLiveChat,
   executeLiveImageGeneration,
   executeLiveInpaint,
+  fetchProviderLiveModels,
   saveDataUrlToUploads,
   testProviderConnectivity,
 } from './aiProviders.mjs';
@@ -734,6 +735,128 @@ app.get('/api/models', requireAuth, (req, res) => {
   });
 });
 
+// Live available models list for the Workbench Model Switcher (auto-queries provider /models when API Key is connected!)
+app.get('/api/models/available', requireAuth, async (req, res) => {
+  const enabledModels = listModelsForUser(req.user.id, req.user.role).filter((m) => m.enabled);
+  const BUILTIN_VARIANTS = {
+    liblib: [
+      { id: 'liblib-lineart-v2', label: 'Liblib 线稿与同源三视图', tier: 'Pro', isNew: false },
+      { id: 'liblib-inpaint-flux', label: 'Liblib Flux 局部重绘', tier: 'High', isNew: true },
+    ],
+    jimeng: [
+      { id: 'doubao-seedream-4-0-250828', label: '即梦 Seedream 4.0', tier: 'High', isNew: true },
+      { id: 'doubao-seedream-3-0-t2i-250415', label: '即梦 Seedream 3.0', tier: 'Medium', isNew: false },
+    ],
+    doubao: [
+      { id: 'doubao-seedream-3-0-t2i-250415', label: '豆包 Seedream 3.0', tier: 'Fast', isNew: false },
+      { id: 'doubao-1-5-pro-32k-250115', label: '豆包 1.5 Pro 文案', tier: 'Medium', isNew: false },
+    ],
+    chatgpt: [
+      { id: 'gpt-image-1', label: 'GPT Image 1 生图/重绘', tier: 'High', isNew: true },
+      { id: 'gpt-4o', label: 'GPT-4o 创意总监', tier: 'High', isNew: false },
+      { id: 'gpt-4o-mini', label: 'GPT-4o Mini 快速', tier: 'Fast', isNew: false },
+    ],
+    roco: [
+      { id: 'roco-jewelry-3d-v2', label: 'Roco-AI 3D 饰品精模 v2', tier: 'High', isNew: false },
+    ],
+  };
+
+  const results = await Promise.all(
+    enabledModels.map(async (m) => {
+      const resolved = resolveExecutionKey(req.user.id, m.id);
+      const hasKey = Boolean(resolved?.activeKey);
+      let liveIds = [];
+      if (hasKey) {
+        liveIds = await fetchProviderLiveModels({
+          modelId: m.id,
+          endpoint: resolved.endpoint,
+          apiKey: resolved.activeKey,
+          protocol: m.protocol,
+        });
+      }
+      const configuredVer = m.apiConfig?.modelVersion?.trim();
+      const items = [];
+      const seen = new Set();
+
+      // 1. Live models fetched from provider API when Key is configured!
+      for (const mid of liveIds) {
+        if (seen.has(mid)) continue;
+        seen.add(mid);
+        items.push({
+          providerId: m.id,
+          providerName: m.name,
+          monogram: m.monogram || m.shortName.slice(0, 3),
+          accentColor: m.accentColor,
+          modelVersion: mid,
+          label: mid,
+          tier: '实时拉取',
+          hasKey: true,
+          keySource: resolved.keySource,
+          isLive: true,
+          isNew: /4\.0|2\.5|image-1|pro|flux|v3/i.test(mid),
+        });
+      }
+
+      // 2. Configured default version if not already included
+      if (configuredVer && !seen.has(configuredVer)) {
+        seen.add(configuredVer);
+        items.push({
+          providerId: m.id,
+          providerName: m.name,
+          monogram: m.monogram || m.shortName.slice(0, 3),
+          accentColor: m.accentColor,
+          modelVersion: configuredVer,
+          label: `${m.shortName} · ${configuredVer}`,
+          tier: hasKey ? '已配 Key' : '默认',
+          hasKey,
+          keySource: resolved?.keySource || 'none',
+          isLive: false,
+          isNew: false,
+        });
+      }
+
+      // 3. Built-in presets when no live list returned
+      if (liveIds.length === 0) {
+        const defaults = BUILTIN_VARIANTS[m.id] || [
+          { id: configuredVer || m.id, label: m.name, tier: 'Default', isNew: false },
+        ];
+        for (const v of defaults) {
+          if (seen.has(v.id)) continue;
+          seen.add(v.id);
+          items.push({
+            providerId: m.id,
+            providerName: m.name,
+            monogram: m.monogram || m.shortName.slice(0, 3),
+            accentColor: m.accentColor,
+            modelVersion: v.id,
+            label: v.label,
+            tier: v.tier,
+            hasKey,
+            keySource: resolved?.keySource || 'none',
+            isLive: false,
+            isNew: v.isNew,
+          });
+        }
+      }
+
+      return {
+        providerId: m.id,
+        providerName: m.name,
+        hasKey,
+        liveCount: liveIds.length,
+        items,
+      };
+    })
+  );
+
+  // Sort: providers with active Key first!
+  results.sort((a, b) => Number(b.hasKey) - Number(a.hasKey));
+  res.json({
+    groups: results,
+    items: results.flatMap((g) => g.items),
+  });
+});
+
 app.post('/api/models', requireAuth, requireLead, (req, res) => {
   const b = req.body || {};
   const name = String(b.name || '').trim();
@@ -949,9 +1072,10 @@ app.post('/api/models/:id/test', requireAuth, async (req, res) => {
 
 // 1. Cultural Creative Chat & Prompt Assistant (ChatGPT / Doubao)
 app.post('/api/ai/chat', requireAuth, async (req, res) => {
-  const { taskId, taskTitle, museum, artifactName, dynasty, category, messages = [], modelId = 'chatgpt' } = req.body || {};
+  const { taskId, taskTitle, museum, artifactName, dynasty, category, messages = [], modelId = 'chatgpt', modelVersion } = req.body || {};
   const started = Date.now();
-  const resolved = resolveExecutionKey(req.user.id, modelId);
+  const baseResolved = resolveExecutionKey(req.user.id, modelId);
+  const resolved = baseResolved && modelVersion ? { ...baseResolved, modelVersion } : baseResolved;
   const systemPrompt = `你是博韵文化博物馆文创设计总监 AI 助手。当前项目：${taskTitle || '文创产品'}（博物馆：${museum || '博物馆'}，年代：${dynasty || ''}，文物原型：${artifactName || ''}，品类：${category || ''}）。请结合中国传统工艺（冷珐琅、古法鎏金、花丝镶嵌、青瓷釉色、特种纸烫金）给出专业、可落地的文创设计建议，并在回复末尾给出一条可直接用于 AI 生图的中文提示词，用「提示词：」开头。`;
 
   let reply = '';
@@ -1004,6 +1128,7 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
   const {
     taskId,
     modelId = 'liblib',
+    modelVersion,
     prompt = '',
     negativePrompt = '',
     aspectRatio = '1:1',
@@ -1012,7 +1137,8 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
   } = req.body || {};
 
   const started = Date.now();
-  const resolved = resolveExecutionKey(req.user.id, modelId);
+  const baseResolved = resolveExecutionKey(req.user.id, modelId);
+  const resolved = baseResolved && modelVersion ? { ...baseResolved, modelVersion } : baseResolved;
   const taskRow = taskId ? db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId) : null;
   const taskObj = taskRow ? JSON.parse(taskRow.payload_json) : null;
 
@@ -1093,6 +1219,7 @@ app.post('/api/ai/inpaint', requireAuth, async (req, res) => {
   const {
     taskId,
     modelId = 'liblib',
+    modelVersion,
     sourceImageUrl = '',
     maskDataUrl = '',
     localCompositeDataUrl = '',
@@ -1102,7 +1229,8 @@ app.post('/api/ai/inpaint', requireAuth, async (req, res) => {
   } = req.body || {};
 
   const started = Date.now();
-  const resolved = resolveExecutionKey(req.user.id, modelId);
+  const baseResolved = resolveExecutionKey(req.user.id, modelId);
+  const resolved = baseResolved && modelVersion ? { ...baseResolved, modelVersion } : baseResolved;
   const taskRow = taskId ? db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId) : null;
   const taskObj = taskRow ? JSON.parse(taskRow.payload_json) : null;
 
