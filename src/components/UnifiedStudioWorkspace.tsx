@@ -169,7 +169,8 @@ export const UnifiedStudioWorkspace: React.FC<UnifiedStudioWorkspaceProps> = ({
     task.concepts.find((c) => c.isMaster) ||
     task.concepts[0];
 
-  // Build unified Filmstrip of EVERY real image in this project
+  // Build unified Filmstrip in natural creation pipeline order:
+  // ① 文物原图 -> ② 提取线稿 -> ③ 定稿主方案 -> ④ 局部重绘 -> ⑤ 同源三视图 -> ⑥ 包装延伸 -> 其他方案
   const filmstrip: FilmstripItem[] = useMemo(() => {
     const items: FilmstripItem[] = [];
     const seenUrl = new Set<string>();
@@ -179,24 +180,12 @@ export const UnifiedStudioWorkspace: React.FC<UnifiedStudioWorkspaceProps> = ({
       items.push(it);
     };
 
-    if (masterConcept?.image) {
-      add({
-        id: `c-${masterConcept.id}`,
-        url: masterConcept.image,
-        label: masterConcept.title,
-        tag: '主方案',
-        kind: 'master',
-        conceptId: masterConcept.id,
-        prompt: masterConcept.prompt,
-        isTypography: masterConcept.styleTag.includes('艺术字'),
-      });
-    }
     if (task.artifactImage) {
       add({
         id: 'artifact',
         url: task.artifactImage,
         label: task.artifactName,
-        tag: '文物原图',
+        tag: '① 原图',
         kind: 'artifact',
       });
     }
@@ -205,17 +194,29 @@ export const UnifiedStudioWorkspace: React.FC<UnifiedStudioWorkspaceProps> = ({
         id: 'lineart',
         url: task.lineartImage,
         label: '提取线稿',
-        tag: '线稿',
+        tag: '② 线稿',
         kind: 'lineart',
         isLineart: true,
+      });
+    }
+    if (masterConcept?.image) {
+      add({
+        id: `c-${masterConcept.id}`,
+        url: masterConcept.image,
+        label: masterConcept.title,
+        tag: '③ 主方案',
+        kind: 'master',
+        conceptId: masterConcept.id,
+        prompt: masterConcept.prompt,
+        isTypography: masterConcept.styleTag.includes('艺术字'),
       });
     }
     if (task.inpaintAfterImage && task.inpaintAfterImage !== masterConcept?.image) {
       add({
         id: 'inpaint-latest',
         url: task.inpaintAfterImage,
-        label: '局部重绘稿',
-        tag: '重绘',
+        label: '局部重绘配色稿',
+        tag: '④ 重绘',
         kind: 'inpaint',
       });
     }
@@ -224,7 +225,7 @@ export const UnifiedStudioWorkspace: React.FC<UnifiedStudioWorkspaceProps> = ({
         id: 'multiview',
         url: task.multiviewImage,
         label: '同源四视角',
-        tag: '三视图',
+        tag: '⑤ 三视图',
         kind: 'multiview',
       });
     }
@@ -233,7 +234,7 @@ export const UnifiedStudioWorkspace: React.FC<UnifiedStudioWorkspaceProps> = ({
         id: 'packaging',
         url: task.packagingImage,
         label: '包装延伸图',
-        tag: '包装',
+        tag: '⑥ 包装',
         kind: 'packaging',
       });
     }
@@ -242,7 +243,7 @@ export const UnifiedStudioWorkspace: React.FC<UnifiedStudioWorkspaceProps> = ({
         id: `c-${c.id}`,
         url: c.image,
         label: c.title,
-        tag: c.styleTag.includes('艺术字') ? '艺术字' : c.styleTag.includes('本地导入') ? '导入图' : '方案',
+        tag: c.styleTag.includes('艺术字') ? '艺术字' : c.styleTag.includes('本地导入') ? '导入图' : '备选方案',
         kind: c.styleTag.includes('艺术字') ? 'typography' : 'concept',
         conceptId: c.id,
         prompt: c.prompt,
@@ -260,6 +261,8 @@ export const UnifiedStudioWorkspace: React.FC<UnifiedStudioWorkspaceProps> = ({
     return masterConcept?.image || task.artifactImage;
   });
   const [compareMode, setCompareMode] = useState(false);
+  const [compareLayout, setCompareLayout] = useState<'side' | 'slider'>('side');
+  const [compareTargetUrl, setCompareTargetUrl] = useState<string>('');
   const [compareSplit, setCompareSplit] = useState(50);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
 
@@ -958,12 +961,53 @@ export const UnifiedStudioWorkspace: React.FC<UnifiedStudioWorkspaceProps> = ({
     tool === 'video' ||
     tool === 'bom';
 
-  const compareBaseUrl =
-    activeAsset.kind === 'artifact'
-      ? masterConcept?.image || task.artifactImage
-      : activeAsset.kind === 'inpaint'
-        ? masterConcept?.image || task.artifactImage
-        : task.artifactImage || masterConcept?.image || activeAsset.url;
+  // Natural next-step recommendation when clicking any image in the Filmstrip (zero guesswork!)
+  const recommendedToolForAsset = (item: FilmstripItem): { tool: StudioToolMode; hint: string } => {
+    if (item.kind === 'artifact') return { tool: 'lineart', hint: '已自动切到「提线稿」，也可直接点「生概念」' };
+    if (item.kind === 'lineart') return { tool: 'concept', hint: '已自动切到「生概念」（自动关联此线稿轮廓）' };
+    if (item.kind === 'master' || item.kind === 'concept')
+      return { tool: 'inpaint', hint: '已自动切到「涂抹改图」，也可直接「出三视图 / 延包装」' };
+    if (item.kind === 'inpaint') return { tool: 'multiview', hint: '已自动切到「出三视图」，也可直接「延包装」' };
+    if (item.kind === 'multiview' || item.kind === 'typography')
+      return { tool: 'packaging', hint: '已自动切到「延包装」，也可直接导出独立 PSD' };
+    return { tool: 'packaging', hint: '全套图纸已齐，可直接单下 PSD 或打包交付件' };
+  };
+
+  const handleSelectFilmstripItem = (item: FilmstripItem) => {
+    setActiveUrl(item.url);
+    setCompareMode(false);
+    setCompareTargetUrl('');
+    const rec = recommendedToolForAsset(item);
+    setTool(rec.tool);
+    if (item.kind === 'lineart') setUseLineartRef(true);
+    if (item.prompt) setPromptText(item.prompt);
+  };
+
+  const openSmartCompare = () => {
+    if (compareMode) {
+      setCompareMode(false);
+      return;
+    }
+    // Only use split slider for truly pixel-aligned pairs (lineart vs artifact, inpaint vs master);
+    // Use clean Side-by-Side 2-up view for cross-composition assets (e.g. painting vs tea box)!
+    const isPixelAligned = activeAsset.kind === 'lineart' || activeAsset.kind === 'inpaint';
+    setCompareLayout(isPixelAligned ? 'slider' : 'side');
+    if (activeAsset.kind === 'lineart') {
+      setCompareTargetUrl(task.artifactImage || masterConcept?.image || '');
+    } else if (activeAsset.kind === 'inpaint') {
+      setCompareTargetUrl(masterConcept?.image || task.inpaintBeforeImage || task.artifactImage || '');
+    } else if (activeAsset.kind === 'multiview' || activeAsset.kind === 'packaging') {
+      setCompareTargetUrl(masterConcept?.image || task.artifactImage || '');
+    } else {
+      setCompareTargetUrl(task.artifactImage || filmstrip.find((f) => f.url !== activeAsset.url)?.url || '');
+    }
+    setCompareMode(true);
+  };
+
+  const compareItem =
+    filmstrip.find((f) => f.url === compareTargetUrl) ||
+    filmstrip.find((f) => f.url !== activeAsset.url) ||
+    activeAsset;
 
   return (
     <div
@@ -1128,13 +1172,7 @@ export const UnifiedStudioWorkspace: React.FC<UnifiedStudioWorkspaceProps> = ({
               return (
                 <div
                   key={item.id}
-                  onClick={() => {
-                    setActiveUrl(item.url);
-                    setCompareMode(false);
-                    if (isExtensionTool && tool !== 'video' && tool !== 'bom') {
-                      setTool('concept');
-                    }
-                  }}
+                  onClick={() => handleSelectFilmstripItem(item)}
                   className={`group relative rounded-xl overflow-hidden cursor-pointer transition-all border ${
                     selected
                       ? 'border-[#135B56] ring-2 ring-[#135B56]/25 bg-white shadow-sm'
@@ -1376,7 +1414,7 @@ export const UnifiedStudioWorkspace: React.FC<UnifiedStudioWorkspaceProps> = ({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setCompareMode((v) => !v)}
+                    onClick={openSmartCompare}
                     className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors ${
                       compareMode
                         ? 'bg-[#135B56] border-[#135B56] text-white'
@@ -1384,7 +1422,7 @@ export const UnifiedStudioWorkspace: React.FC<UnifiedStudioWorkspaceProps> = ({
                     }`}
                   >
                     <Columns2 className="w-3.5 h-3.5" />
-                    {compareMode ? '退出对比' : '对比原图'}
+                    {compareMode ? '退出对比' : '对比参考'}
                   </button>
                   <button
                     type="button"
@@ -1406,46 +1444,99 @@ export const UnifiedStudioWorkspace: React.FC<UnifiedStudioWorkspaceProps> = ({
               </div>
 
               {/* Hero Artwork Frame */}
-              <div className="flex-1 min-h-0 flex items-center justify-center">
+              <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2.5">
                 {compareMode ? (
-                  <div className="relative h-full max-h-[calc(100vh-195px)] aspect-square rounded-[22px] overflow-hidden bg-white shadow-[0_20px_56px_rgba(28,25,23,0.12)] border border-[#1C1917]/[0.07] select-none">
-                    <img
-                      src={activeAsset.url}
-                      alt="当前图"
-                      className="w-full h-full object-contain bg-white"
-                    />
-                    <div
-                      className="absolute inset-0 overflow-hidden"
-                      style={{ clipPath: `inset(0 ${100 - compareSplit}% 0 0)` }}
-                    >
-                      <img
-                        src={compareBaseUrl}
-                        alt="对照原图"
-                        className="w-full h-full object-contain bg-white"
+                  <div className="w-full h-full flex flex-col items-center gap-2.5 min-h-0">
+                    {/* Compare Control Strip: Pick ANY project image + Side-by-Side / Slider toggle */}
+                    <div className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-white/95 border border-[#1C1917]/[0.08] shadow-xs text-xs shrink-0">
+                      <span className="text-[#8C877E] text-[11px]">左侧对照图：</span>
+                      <StudioSelect
+                        size="sm"
+                        value={compareItem.url}
+                        onChange={(v) => setCompareTargetUrl(v)}
+                        className="w-[180px]"
+                        options={filmstrip
+                          .filter((f) => f.url !== activeAsset.url)
+                          .map((f) => ({ value: f.url, label: `${f.tag} · ${f.label}` }))}
                       />
-                    </div>
-                    <div
-                      className="absolute top-0 bottom-0 w-[2px] bg-white shadow-[0_0_12px_rgba(0,0,0,0.45)] pointer-events-none"
-                      style={{ left: `${compareSplit}%` }}
-                    >
-                      <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-8 h-8 rounded-full bg-white text-[#1A1816] flex items-center justify-center shadow-lg text-xs font-bold border border-black/10">
-                        ⇄
+                      <div className="flex items-center bg-[#EFECE5] p-0.5 rounded-lg text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setCompareLayout('side')}
+                          className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                            compareLayout === 'side' ? 'bg-white text-[#135B56] font-semibold shadow-2xs' : 'text-[#6E6A63]'
+                          }`}
+                        >
+                          并排对比
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCompareLayout('slider')}
+                          className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                            compareLayout === 'slider' ? 'bg-white text-[#135B56] font-semibold shadow-2xs' : 'text-[#6E6A63]'
+                          }`}
+                        >
+                          滑块叠加
+                        </button>
                       </div>
                     </div>
-                    <span className="absolute bottom-3 left-3 px-2 py-0.5 rounded-md bg-black/65 text-white text-[10px]">
-                      对照图
-                    </span>
-                    <span className="absolute bottom-3 right-3 px-2 py-0.5 rounded-md bg-[#135B56]/90 text-white text-[10px]">
-                      {activeAsset.label}
-                    </span>
-                    <input
-                      type="range"
-                      min={5}
-                      max={95}
-                      value={compareSplit}
-                      onChange={(e) => setCompareSplit(Number(e.target.value))}
-                      className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-10"
-                    />
+
+                    {compareLayout === 'side' ? (
+                      <div className="flex-1 min-h-0 w-full max-w-[1040px] grid grid-cols-2 gap-4">
+                        <div className="relative rounded-[20px] overflow-hidden bg-white border border-[#1C1917]/[0.07] shadow-sm flex items-center justify-center p-3">
+                          <img src={compareItem.url} alt={compareItem.label} className="max-w-full max-h-full object-contain" />
+                          <span className="absolute top-3 left-3 px-2 py-0.5 rounded-md bg-[#1A1816]/75 text-white text-[10.5px]">
+                            对照：{compareItem.tag} · {compareItem.label}
+                          </span>
+                        </div>
+                        <div className="relative rounded-[20px] overflow-hidden bg-white border border-[#135B56]/30 shadow-sm flex items-center justify-center p-3">
+                          <img src={activeAsset.url} alt={activeAsset.label} className="max-w-full max-h-full object-contain" />
+                          <span className="absolute top-3 left-3 px-2 py-0.5 rounded-md bg-[#135B56] text-white text-[10.5px]">
+                            当前：{activeAsset.tag} · {activeAsset.label}
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="relative flex-1 min-h-0 max-h-[calc(100vh-235px)] aspect-square rounded-[22px] overflow-hidden bg-white shadow-[0_20px_56px_rgba(28,25,23,0.12)] border border-[#1C1917]/[0.07] select-none">
+                        <img
+                          src={activeAsset.url}
+                          alt="当前图"
+                          className="w-full h-full object-contain bg-white"
+                        />
+                        <div
+                          className="absolute inset-0 overflow-hidden"
+                          style={{ clipPath: `inset(0 ${100 - compareSplit}% 0 0)` }}
+                        >
+                          <img
+                            src={compareItem.url}
+                            alt={compareItem.label}
+                            className="w-full h-full object-contain bg-white"
+                          />
+                        </div>
+                        <div
+                          className="absolute top-0 bottom-0 w-[2px] bg-white shadow-[0_0_12px_rgba(0,0,0,0.45)] pointer-events-none"
+                          style={{ left: `${compareSplit}%` }}
+                        >
+                          <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-8 h-8 rounded-full bg-white text-[#1A1816] flex items-center justify-center shadow-lg text-xs font-bold border border-black/10">
+                            ⇄
+                          </div>
+                        </div>
+                        <span className="absolute bottom-3 left-3 px-2 py-0.5 rounded-md bg-black/65 text-white text-[10px]">
+                          {compareItem.tag} · {compareItem.label}
+                        </span>
+                        <span className="absolute bottom-3 right-3 px-2 py-0.5 rounded-md bg-[#135B56]/90 text-white text-[10px]">
+                          {activeAsset.tag} · {activeAsset.label}
+                        </span>
+                        <input
+                          type="range"
+                          min={5}
+                          max={95}
+                          value={compareSplit}
+                          onChange={(e) => setCompareSplit(Number(e.target.value))}
+                          className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-10"
+                        />
+                      </div>
+                    )}
                   </div>
                 ) : tool === 'inpaint' || (tool === 'lineart' && lineTouchupMode) ? (
                   /* Direct Smooth Paint Canvas right on the Hero Artwork */
@@ -1637,16 +1728,21 @@ export const UnifiedStudioWorkspace: React.FC<UnifiedStudioWorkspaceProps> = ({
         {!isExtensionTool && (
           <aside className="w-[312px] shrink-0 bg-[#FCFBF8] border-l border-[#1C1917]/[0.07] p-4 flex flex-col justify-between overflow-y-auto">
             <div className="space-y-4">
-              {/* Target Image Indicator */}
-              <div className="p-2.5 rounded-xl bg-[#F4F1EA] flex items-center gap-2.5">
-                <img
-                  src={activeAsset.url}
-                  alt={activeAsset.label}
-                  className="w-9 h-9 rounded-lg object-cover border border-black/[0.08] bg-white shrink-0"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="text-[10px] text-[#8C877E]">当前操作对象</div>
-                  <div className="text-xs font-semibold text-[#1A1816] truncate">{activeAsset.label}</div>
+              {/* Target Image Indicator + Clear Auto-Matched Next-Step Hint */}
+              <div className="p-2.5 rounded-xl bg-[#F4F1EA] space-y-2">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src={activeAsset.url}
+                    alt={activeAsset.label}
+                    className="w-9 h-9 rounded-lg object-cover border border-black/[0.08] bg-white shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[10px] text-[#8C877E]">{activeAsset.tag} · 当前画布</div>
+                    <div className="text-xs font-semibold text-[#1A1816] truncate">{activeAsset.label}</div>
+                  </div>
+                </div>
+                <div className="text-[10.5px] text-[#135B56] bg-[#E9F3F1]/80 px-2 py-1 rounded-lg leading-snug">
+                  {recommendedToolForAsset(activeAsset).hint}
                 </div>
               </div>
 

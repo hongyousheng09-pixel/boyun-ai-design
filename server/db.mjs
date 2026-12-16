@@ -228,19 +228,42 @@ function migrateLegacySeedVersions() {
 
 migrateLegacySeedVersions();
 
-// Fix legacy task-03 default master mismatch so master concept matches multiview_landscape_tea.jpg (egg-shaped quick tea set)
+// Fix legacy task-03 inconsistent handled-teapot assets & purge auto-generated fake rev-def notes across DB
 function migrateTask03ConsistentMaster() {
   try {
-    const row = db.prepare("SELECT payload_json FROM tasks WHERE id = 'task-03'").get();
-    if (!row?.payload_json) return;
-    const obj = JSON.parse(row.payload_json);
-    if (obj?.consistency?.masterConceptId === 'c-301') {
-      const seedTask03 = SEED_TASKS.find((t) => t.id === 'task-03');
-      if (seedTask03) {
-        obj.concepts = seedTask03.concepts;
-        obj.consistency = seedTask03.consistency;
-        obj.inpaintBeforeImage = seedTask03.inpaintBeforeImage;
-        db.prepare("UPDATE tasks SET payload_json = ? WHERE id = 'task-03'").run(JSON.stringify(obj));
+    const seedTask03 = SEED_TASKS.find((t) => t.id === 'task-03');
+    const rows = db.prepare('SELECT id, payload_json FROM tasks').all();
+    for (const row of rows) {
+      const obj = JSON.parse(row.payload_json);
+      let changed = false;
+
+      // Remove legacy auto-generated placeholder notes (rev-def-*)
+      if (Array.isArray(obj.revisionNotes) && obj.revisionNotes.some((n) => String(n.id || '').startsWith('rev-def-'))) {
+        obj.revisionNotes = obj.revisionNotes.filter((n) => !String(n.id || '').startsWith('rev-def-'));
+        changed = true;
+      }
+
+      // Sync task-03 to strictly consistent egg-shaped quick tea set assets
+      if (row.id === 'task-03' && seedTask03) {
+        const hasMismatch =
+          obj?.consistency?.masterConceptId === 'c-301' ||
+          (obj?.concepts || []).some((c) => c.image === '/assets/concept_landscape_tea.jpg') ||
+          String(obj?.lineartImage || '').startsWith('/uploads/') ||
+          String(obj?.inpaintAfterImage || '').startsWith('/uploads/');
+        if (hasMismatch) {
+          obj.concepts = seedTask03.concepts;
+          obj.consistency = seedTask03.consistency;
+          obj.lineartImage = seedTask03.lineartImage;
+          obj.multiviewImage = seedTask03.multiviewImage;
+          obj.packagingImage = seedTask03.packagingImage;
+          obj.inpaintBeforeImage = seedTask03.inpaintBeforeImage;
+          obj.inpaintAfterImage = seedTask03.inpaintAfterImage;
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        db.prepare('UPDATE tasks SET payload_json = ? WHERE id = ?').run(JSON.stringify(obj), row.id);
       }
     }
   } catch {
