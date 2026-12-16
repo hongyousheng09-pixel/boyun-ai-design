@@ -1,38 +1,163 @@
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { UPLOADS_DIR } from './db.mjs';
 
+const ALLOWED_DATA_URL_MIMES = new Map([
+  ['image/png', 'png'],
+  ['image/jpeg', 'jpg'],
+  ['image/jpg', 'jpg'],
+  ['image/webp', 'webp'],
+  ['image/gif', 'gif'],
+]);
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // 20MB hard cap
+
+function sanitizeUploadPrefix(prefix, fallback = 'gen') {
+  const cleaned = String(prefix || fallback)
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 24);
+  return cleaned || fallback;
+}
+
 /**
- * Save a data URL (image/png, image/jpeg, image/webp) to server/uploads and return its public /uploads URL.
+ * Save a data URL (image/png, image/jpeg, image/webp, image/gif) to server/uploads safely.
  */
 export function saveDataUrlToUploads(dataUrl, prefix = 'gen') {
-  const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(dataUrl || '');
+  const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUrl || '');
   if (!match) return null;
-  const mime = match[1];
-  const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
-  const filename = `${prefix}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
-  const fullPath = path.join(UPLOADS_DIR, filename);
-  fs.writeFileSync(fullPath, Buffer.from(match[2], 'base64'));
+  const mime = match[1].toLowerCase();
+  const ext = ALLOWED_DATA_URL_MIMES.get(mime);
+  if (!ext) return null; // Reject image/svg+xml and arbitrary MIME types
+
+  const buf = Buffer.from(match[2], 'base64');
+  if (buf.length === 0 || buf.length > MAX_UPLOAD_BYTES) return null;
+
+  const safePrefix = sanitizeUploadPrefix(prefix, 'gen');
+  const filename = `${safePrefix}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
+  const uploadsRoot = path.resolve(UPLOADS_DIR);
+  const fullPath = path.resolve(uploadsRoot, filename);
+  if (!fullPath.startsWith(uploadsRoot + path.sep)) {
+    throw new Error('非法文件存储路径');
+  }
+  fs.writeFileSync(fullPath, buf);
   return `/uploads/${filename}`;
 }
 
 /**
- * Download a remote image URL returned by an AI provider and persist it in server/uploads.
+ * Check whether an IPv4 address string falls into loopback, private, link-local, or cloud metadata ranges.
+ */
+function isPrivateOrReservedIpv4(ip) {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b] = parts;
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // 10.0.0.0/8
+  if (a === 127) return true; // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 AWS/GCP/Azure link-local & metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT + Alibaba Cloud 100.100.100.200 metadata
+  if (a >= 224) return true; // multicast & reserved
+  return false;
+}
+
+/**
+ * Check whether an IPv6 address (including IPv4-mapped ::ffff:x.x.x.x / ::ffff:xxxx:xxxx) is private/reserved.
+ */
+function isPrivateOrReservedIp(rawIp) {
+  const ip = String(rawIp || '').toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
+  if (!ip) return true;
+  if (net.isIPv4(ip)) return isPrivateOrReservedIpv4(ip);
+  if (net.isIPv6(ip)) {
+    if (ip === '::' || ip === '::1' || ip === '0:0:0:0:0:0:0:0' || ip === '0:0:0:0:0:0:0:1') {
+      return true;
+    }
+    // IPv4-mapped IPv6 dotted form: ::ffff:127.0.0.1
+    const v4MappedDotted = /(?:^|:)ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
+    if (v4MappedDotted) return isPrivateOrReservedIpv4(v4MappedDotted[1]);
+    // IPv4-mapped IPv6 hex form (WHATWG URL normalizes ::ffff:127.0.0.1 -> ::ffff:7f00:1)
+    const v4MappedHex = /(?:^|:)ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(ip);
+    if (v4MappedHex) {
+      const hi = parseInt(v4MappedHex[1], 16);
+      const lo = parseInt(v4MappedHex[2], 16);
+      const v4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+      return isPrivateOrReservedIpv4(v4);
+    }
+    // Unique local (fc00::/7), link-local (fe80::/10), multicast (ff00::/8)
+    if (/^(fc|fd|fe[89ab]|ff)/i.test(ip)) return true;
+    return false;
+  }
+  return false;
+}
+
+/**
+ * Download a remote image URL returned by an AI provider safely (SSRF-checked, size-capped, MIME-verified).
  */
 export async function downloadRemoteImageToUploads(url, prefix = 'ai') {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`下载生成图片失败 (${res.status})`);
-  const contentType = res.headers.get('content-type') || 'image/png';
-  const ext = contentType.includes('jpeg') || contentType.includes('jpg')
-    ? 'jpg'
-    : contentType.includes('webp')
-      ? 'webp'
-      : 'png';
-  const buf = Buffer.from(await res.arrayBuffer());
-  const filename = `${prefix}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
-  fs.writeFileSync(path.join(UPLOADS_DIR, filename), buf);
-  return `/uploads/${filename}`;
+  let currentUrl = await assertSafeOutboundUrlResolved(url);
+  let res = null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+  try {
+    for (let hops = 0; hops < 3; hops++) {
+      res = await fetch(currentUrl, { redirect: 'manual', signal: controller.signal });
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get('location');
+        if (!loc) throw new Error('远端图片重定向地址缺失');
+        currentUrl = await assertSafeOutboundUrlResolved(new URL(loc, currentUrl).toString());
+        continue;
+      }
+      break;
+    }
+    if (!res || !res.ok) throw new Error(`下载生成图片失败 (${res?.status || 'network'})`);
+
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (contentType && (!contentType.startsWith('image/') || contentType.includes('svg'))) {
+      throw new Error('安全策略拦截：远端返回非安全图片类型');
+    }
+    const contentLen = Number(res.headers.get('content-length') || 0);
+    if (contentLen > MAX_UPLOAD_BYTES) {
+      throw new Error('远端生成图片超出 20MB 体积上限');
+    }
+
+    const chunks = [];
+    let total = 0;
+    if (res.body) {
+      for await (const chunk of res.body) {
+        total += chunk.byteLength;
+        if (total > MAX_UPLOAD_BYTES) {
+          throw new Error('远端生成图片超出 20MB 体积上限');
+        }
+        chunks.push(chunk);
+      }
+    }
+    const buf = chunks.length > 0 ? Buffer.concat(chunks) : Buffer.from(await res.arrayBuffer());
+    if (buf.length === 0 || buf.length > MAX_UPLOAD_BYTES) {
+      throw new Error('远端图片内容为空或超出限制');
+    }
+
+    const ext =
+      contentType.includes('jpeg') || contentType.includes('jpg')
+        ? 'jpg'
+        : contentType.includes('webp')
+          ? 'webp'
+          : 'png';
+    const safePrefix = sanitizeUploadPrefix(prefix, 'ai');
+    const filename = `${safePrefix}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
+    const uploadsRoot = path.resolve(UPLOADS_DIR);
+    const fullPath = path.resolve(uploadsRoot, filename);
+    if (!fullPath.startsWith(uploadsRoot + path.sep)) {
+      throw new Error('非法文件存储路径');
+    }
+    fs.writeFileSync(fullPath, buf);
+    return `/uploads/${filename}`;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -58,7 +183,7 @@ function buildLiblibSignedUrl(endpointUrl, accessKey, secretKey) {
 }
 
 /**
- * Prevent SSRF against localhost, private LANs, and cloud metadata IPs.
+ * Prevent SSRF against localhost, private LANs, IPv4-mapped IPv6, CGNAT, and cloud metadata IPs.
  */
 export function assertSafeOutboundUrl(rawUrl) {
   let parsed;
@@ -72,21 +197,40 @@ export function assertSafeOutboundUrl(rawUrl) {
   }
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (
+    !host ||
     host === 'localhost' ||
     host === '0.0.0.0' ||
+    host === '::' ||
     host === '::1' ||
     host.endsWith('.local') ||
     host.endsWith('.internal') ||
-    /^127\./.test(host) ||
-    /^10\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    /^169\.254\./.test(host) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-    /^fc|^fd|^fe80:/i.test(host)
+    host.endsWith('.localhost') ||
+    isPrivateOrReservedIp(host)
   ) {
     throw new Error('安全策略拦截：禁止访问内网或本机保留地址');
   }
   return parsed.toString();
+}
+
+/**
+ * Async SSRF guard: validates URL syntax/literal IP AND resolves DNS records to prevent DNS rebinding to LAN/metadata IPs.
+ */
+export async function assertSafeOutboundUrlResolved(rawUrl) {
+  const safe = assertSafeOutboundUrl(rawUrl);
+  const parsed = new URL(safe);
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (net.isIP(host)) return safe;
+  try {
+    const records = await dns.lookup(host, { all: true });
+    for (const rec of records) {
+      if (isPrivateOrReservedIp(rec.address)) {
+        throw new Error('安全策略拦截：目标域名解析至内网或保留地址');
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('安全策略拦截')) throw err;
+  }
+  return safe;
 }
 
 /**
@@ -130,7 +274,7 @@ export async function fetchProviderLiveModels({ modelId, endpoint, apiKey, proto
   if (!modelsUrl || !modelsUrl.endsWith('/models')) return [];
 
   try {
-    assertSafeOutboundUrl(modelsUrl);
+    await assertSafeOutboundUrlResolved(modelsUrl);
   } catch {
     return [];
   }
@@ -140,6 +284,7 @@ export async function fetchProviderLiveModels({ modelId, endpoint, apiKey, proto
   try {
     const resp = await fetch(modelsUrl, {
       method: 'GET',
+      redirect: 'error',
       headers: { Authorization: `Bearer ${apiKey.trim()}` },
       signal: controller.signal,
     });
@@ -167,7 +312,7 @@ export async function fetchProviderLiveModels({ modelId, endpoint, apiKey, proto
 export async function testProviderConnectivity({ modelId, endpoint, apiKey, secretKey, modelVersion }) {
   const started = Date.now();
   try {
-    assertSafeOutboundUrl(endpoint);
+    await assertSafeOutboundUrlResolved(endpoint);
   } catch (err) {
     return { ok: false, latencyMs: 0, message: err instanceof Error ? err.message : 'Endpoint 地址无效' };
   }
@@ -204,6 +349,7 @@ export async function testProviderConnectivity({ modelId, endpoint, apiKey, secr
 
     const resp = await fetch(targetUrl, {
       method,
+      redirect: 'error',
       headers,
       body: method === 'POST' ? body : undefined,
       signal: controller.signal,
@@ -249,22 +395,32 @@ export async function executeLiveChat({ resolved, systemPrompt, messages }) {
     return null;
   }
   const { endpoint, activeKey, modelVersion, timeoutSec } = resolved;
-  const chatUrl = assertSafeOutboundUrl(resolveCompatibleRoute(endpoint, '/chat/completions'));
+  const chatUrl = await assertSafeOutboundUrlResolved(resolveCompatibleRoute(endpoint, '/chat/completions'));
+  const safeMessages = Array.isArray(messages)
+    ? messages
+        .filter((m) => m && typeof m === 'object' && typeof m.content === 'string')
+        .slice(-30)
+        .map((m) => ({
+          role: m.role === 'assistant' ? 'assistant' : 'user',
+          content: m.content.slice(0, 8000),
+        }))
+    : [];
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), (timeoutSec || 30) * 1000);
   try {
     const resp = await fetch(chatUrl, {
       method: 'POST',
+      redirect: 'error',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${activeKey}`,
       },
       body: JSON.stringify({
-        model: modelVersion || 'gpt-4o-mini',
+        model: modelVersion || 'gpt-6.3-astra',
         messages: [
-          { role: 'system', content: systemPrompt },
-          ...messages.map((m) => ({ role: m.role, content: m.content })),
+          { role: 'system', content: String(systemPrompt || '').slice(0, 4000) },
+          ...safeMessages,
         ],
         temperature: 0.7,
       }),
@@ -289,7 +445,7 @@ export async function executeLiveChat({ resolved, systemPrompt, messages }) {
 export async function executeLiveImageGeneration({ resolved, prompt, aspectRatio = '1:1', negativePrompt = '' }) {
   if (!resolved?.activeKey) return null;
   const { model, endpoint, activeKey, activeSecret, modelVersion, workflowDeepenId, timeoutSec } = resolved;
-  assertSafeOutboundUrl(endpoint);
+  await assertSafeOutboundUrlResolved(endpoint);
   const sizeMap = { '1:1': '1024x1024', '4:3': '1152x896', '3:4': '896x1152', '16:9': '1344x768' };
   const size = sizeMap[aspectRatio] || '1024x1024';
 
@@ -300,12 +456,13 @@ export async function executeLiveImageGeneration({ resolved, prompt, aspectRatio
       const signedUrl = buildLiblibSignedUrl(endpoint, activeKey, activeSecret);
       const resp = await fetch(signedUrl, {
         method: 'POST',
+        redirect: 'error',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           templateUuid: workflowDeepenId || undefined,
           generateParams: {
-            prompt,
-            negativePrompt,
+            prompt: String(prompt || '').slice(0, 4000),
+            negativePrompt: String(negativePrompt || '').slice(0, 2000),
             aspectRatio,
             imgCount: 1,
           },
@@ -322,17 +479,22 @@ export async function executeLiveImageGeneration({ resolved, prompt, aspectRatio
     }
 
     // OpenAI / Volcengine Ark / SiliconFlow / OpenRouter / One-API / Custom REST image generation
-    const imageUrlEndpoint = resolveCompatibleRoute(endpoint, '/images/generations');
+    const imageUrlEndpoint = await assertSafeOutboundUrlResolved(
+      resolveCompatibleRoute(endpoint, '/images/generations')
+    );
 
     const resp = await fetch(imageUrlEndpoint, {
       method: 'POST',
+      redirect: 'error',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${activeKey}`,
       },
       body: JSON.stringify({
-        model: modelVersion || (model.id === 'chatgpt' ? 'gpt-image-1' : 'doubao-seedream-3-0-t2i-250415'),
-        prompt: negativePrompt ? `${prompt}（避免：${negativePrompt}）` : prompt,
+        model: modelVersion || (model.id === 'chatgpt' ? 'gpt-image-1' : 'doubao-seedream-4-5'),
+        prompt: negativePrompt
+          ? `${String(prompt || '').slice(0, 3500)}（避免：${String(negativePrompt).slice(0, 500)}）`
+          : String(prompt || '').slice(0, 4000),
         size,
         n: 1,
         response_format: 'url',
@@ -369,8 +531,10 @@ export async function executeLiveInpaint({
 }) {
   if (!resolved?.activeKey) return null;
   const { model, endpoint, activeKey, activeSecret, workflowDeepenId, timeoutSec } = resolved;
-  assertSafeOutboundUrl(endpoint);
-  const fullPrompt = keepPrompt ? `${prompt}；严格保持不变区域：${keepPrompt}` : prompt;
+  await assertSafeOutboundUrlResolved(endpoint);
+  const fullPrompt = keepPrompt
+    ? `${String(prompt || '').slice(0, 3000)}；严格保持不变区域：${String(keepPrompt).slice(0, 1000)}`
+    : String(prompt || '').slice(0, 4000);
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), (timeoutSec || 60) * 1000);

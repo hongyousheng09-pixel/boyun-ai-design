@@ -193,7 +193,14 @@ export function App() {
     if (!target) return;
     const updated: DesignTask = { ...target, status };
     setTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
-    api.updateTask(updated).catch((err) => notify(`状态更新失败：${err.message}`));
+    api
+      .updateTask(updated)
+      .then((res) => {
+        if (res?.task) {
+          setTasks((prev) => prev.map((t) => (t.id === res.task.id ? res.task : t)));
+        }
+      })
+      .catch((err) => notify(`状态更新失败：${err.message}`));
     notify(status === 'completed' ? '任务已标记完成' : '任务状态已更新');
   };
 
@@ -211,7 +218,14 @@ export function App() {
 
   const handleUpdateTask = (updated: DesignTask) => {
     setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
-    api.updateTask(updated).catch((err) => notify(`同步保存失败：${err.message}`));
+    api
+      .updateTask(updated)
+      .then((res) => {
+        if (res?.task) {
+          setTasks((prev) => prev.map((t) => (t.id === res.task.id ? res.task : t)));
+        }
+      })
+      .catch((err) => notify(`同步保存失败：${err.message}`));
   };
 
   const handleArchiveToKnowledge = (asset: KnowledgeAsset) => {

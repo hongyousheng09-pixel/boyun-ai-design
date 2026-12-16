@@ -10,6 +10,7 @@ import {
   rowToUser,
   listModelsForUser,
   resolveExecutionKey,
+  getUserMonthlyCompanyCalls,
   recordAiCallLog,
   getRuntimeMetrics,
 } from './db.mjs';
@@ -36,7 +37,8 @@ const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 const PORT = Number(process.env.PORT || 3001);
 
 const app = express();
-app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.set('trust proxy', process.env.TRUST_PROXY === '1' ? 1 : false);
 app.use(express.json({ limit: '30mb' }));
 app.use(express.urlencoded({ extended: true, limit: '30mb' }));
 
@@ -45,16 +47,71 @@ app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; connect-src 'self' ws: wss: http: https:; font-src 'self' data:; media-src 'self' data: blob:; frame-ancestors 'self'"
+  );
   next();
 });
 
-// Safe static serving for uploaded files (block inline HTML/SVG script execution)
+function parseCookies(req) {
+  const raw = req.headers.cookie || '';
+  const map = {};
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) map[k] = decodeURIComponent(v);
+  }
+  return map;
+}
+
+function setSessionCookie(res, token, maxAgeSec = 86400) {
+  res.setHeader(
+    'Set-Cookie',
+    `boyun_sid=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSec}`
+  );
+}
+
+function clearSessionCookie(res) {
+  res.setHeader('Set-Cookie', 'boyun_sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+}
+
+function getTokenFromReq(req) {
+  const auth = req.headers.authorization || '';
+  if (auth.startsWith('Bearer ')) return auth.slice(7).trim();
+  const cookies = parseCookies(req);
+  if (cookies.boyun_sid) return cookies.boyun_sid;
+  return '';
+}
+
+function requireUploadsAuth(req, res, next) {
+  const token = getTokenFromReq(req);
+  if (!token) return res.status(401).json({ error: '访问项目上传资源需要先登录' });
+  const row = db
+    .prepare(
+      `SELECT s.expires_at, u.status
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token = ?`
+    )
+    .get(token);
+  if (!row || row.expires_at < Date.now() || row.status === 'disabled') {
+    return res.status(401).json({ error: '登录会话已失效，无法访问受保护资源' });
+  }
+  next();
+}
+
+// Safe authenticated static serving for uploaded files (blocks anonymous access & inline script execution)
 const SAFE_INLINE_IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 app.use(
   '/uploads',
+  requireUploadsAuth,
   express.static(UPLOADS_DIR, {
     setHeaders: (res, filePath) => {
       res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, max-age=3600');
       const ext = path.extname(filePath).toLowerCase();
       if (!SAFE_INLINE_IMAGE_EXTS.has(ext)) {
         res.setHeader('Content-Disposition', 'attachment');
@@ -66,17 +123,33 @@ if (fs.existsSync(PUBLIC_DIR)) {
   app.use('/assets', express.static(path.join(PUBLIC_DIR, 'assets')));
 }
 
-// In-memory captcha store (expires in 5 minutes) + login brute-force limiter
+// Bounded in-memory captcha store (max 2,000 entries) + brute-force & captcha rate limiters
 const captchaStore = new Map();
+const MAX_CAPTCHA_ENTRIES = 2000;
 const loginAttemptStore = new Map();
+const captchaRateStore = new Map();
 function purgeExpiredCaptchas() {
   const now = Date.now();
   for (const [id, entry] of captchaStore.entries()) {
     if (entry.expiresAt < now) captchaStore.delete(id);
   }
-  for (const [ip, entry] of loginAttemptStore.entries()) {
-    if (entry.resetAt < now) loginAttemptStore.delete(ip);
+  while (captchaStore.size >= MAX_CAPTCHA_ENTRIES) {
+    const oldestKey = captchaStore.keys().next().value;
+    if (!oldestKey) break;
+    captchaStore.delete(oldestKey);
   }
+  for (const [key, entry] of loginAttemptStore.entries()) {
+    if (entry.resetAt < now) loginAttemptStore.delete(key);
+  }
+  for (const [key, entry] of captchaRateStore.entries()) {
+    if (entry.resetAt < now) captchaRateStore.delete(key);
+  }
+}
+
+function getClientKey(req) {
+  return process.env.TRUST_PROXY === '1'
+    ? req.ip || req.socket?.remoteAddress || 'unknown'
+    : req.socket?.remoteAddress || 'unknown';
 }
 
 // Strict upload allowlist (prevents Stored XSS via .html / .svg / .js uploads)
@@ -126,12 +199,6 @@ function shortDateTime() {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function getTokenFromReq(req) {
-  const auth = req.headers.authorization || '';
-  if (auth.startsWith('Bearer ')) return auth.slice(7).trim();
-  return '';
-}
-
 function requireAuth(req, res, next) {
   const token = getTokenFromReq(req);
   if (!token) return res.status(401).json({ error: '未登录或会话已过期' });
@@ -163,6 +230,66 @@ function requireLead(req, res, next) {
   next();
 }
 
+const VALID_TASK_STATUSES = new Set(['pending', 'in_progress', 'completed']);
+const VALID_TASK_STAGES = new Set(['lineart', 'concept', 'deepen', 'archive']);
+
+function getMyMuseums(userId) {
+  const rows = db.prepare('SELECT payload_json FROM tasks WHERE assignee_id = ?').all(userId);
+  const set = new Set();
+  for (const r of rows) {
+    try {
+      const t = JSON.parse(r.payload_json);
+      if (t.museum) set.add(t.museum);
+    } catch {
+      // ignore
+    }
+  }
+  return set;
+}
+
+function canAccessKnowledge(user, asset, myMuseums) {
+  if (!user || !asset) return false;
+  if (user.role === 'lead') return true;
+  if (asset.scope === 'enterprise') return true;
+  if (asset.scope === 'department') return asset.department === user.group;
+  if (asset.scope === 'personal') return asset.author === user.name;
+  if (asset.scope === 'restricted') {
+    return (myMuseums && myMuseums.has(asset.museum)) || asset.author === user.name;
+  }
+  return false;
+}
+
+function assertTaskAccess(req, taskRow) {
+  if (!taskRow) return null;
+  if (req.user.role !== 'lead' && taskRow.assignee_id !== req.user.id) {
+    return '无权限访问或修改他人负责的项目';
+  }
+  return null;
+}
+
+function enforceModelEnabledAndQuota(req, resolved) {
+  if (!resolved) return null;
+  if (resolved.enabled === false) {
+    return {
+      status: 403,
+      error: `AI 引擎「${resolved.model?.shortName || resolved.model?.id || ''}」已被设计主管停用，请切换其他可用模型`,
+    };
+  }
+  if (resolved.activeKey && resolved.keySource === 'company') {
+    const quota = Number(resolved.model?.apiConfig?.monthlyQuotaPerUser || 0);
+    if (quota > 0) {
+      const used = getUserMonthlyCompanyCalls(req.user.id, resolved.model.id);
+      if (used >= quota) {
+        return {
+          status: 429,
+          error: `本月「${resolved.model.shortName}」公司池配额已用完（${used}/${quota} 次），请在模型中心绑定个人 Key 或联系设计主管扩容`,
+        };
+      }
+    }
+  }
+  return null;
+}
+
 function readLocalAssetBuffer(imageUrl) {
   if (!imageUrl) return null;
   if (imageUrl.startsWith('data:')) {
@@ -188,8 +315,16 @@ app.get('/api/health', (_req, res) => {
 });
 
 // ==================== AUTH & CAPTCHA ====================
-app.get('/api/auth/captcha', (_req, res) => {
+app.get('/api/auth/captcha', (req, res) => {
   purgeExpiredCaptchas();
+  const clientIp = getClientKey(req);
+  const rate = captchaRateStore.get(clientIp) || { count: 0, resetAt: Date.now() + 60 * 1000 };
+  if (rate.count >= 60) {
+    return res.status(429).json({ error: '获取验证码过于频繁，请稍后再试' });
+  }
+  rate.count += 1;
+  captchaRateStore.set(clientIp, rate);
+
   const cap = createSvgCaptcha();
   captchaStore.set(cap.id, { code: cap.code, expiresAt: Date.now() + 5 * 60 * 1000 });
   res.json({ captchaId: cap.id, svgDataUrl: cap.svgDataUrl });
@@ -197,14 +332,27 @@ app.get('/api/auth/captcha', (_req, res) => {
 
 app.post('/api/auth/login', (req, res) => {
   purgeExpiredCaptchas();
-  const clientIp = req.ip || 'unknown';
-  const rateEntry = loginAttemptStore.get(clientIp) || { count: 0, resetAt: Date.now() + 10 * 60 * 1000 };
-  if (rateEntry.count >= 15) {
-    return res.status(429).json({ error: '登录尝试过于频繁，请 10 分钟后再试' });
-  }
-
   const { email, password, captchaId, captchaCode, remember } = req.body || {};
   const normalized = String(email || '').trim().toLowerCase();
+  const clientIp = getClientKey(req);
+  const ipKey = `ip:${clientIp}`;
+  const acctKey = normalized ? `acct:${normalized}` : '';
+  const ipRate = loginAttemptStore.get(ipKey) || { count: 0, resetAt: Date.now() + 10 * 60 * 1000 };
+  const acctRate = acctKey
+    ? loginAttemptStore.get(acctKey) || { count: 0, resetAt: Date.now() + 10 * 60 * 1000 }
+    : null;
+  if (ipRate.count >= 15 || (acctRate && acctRate.count >= 15)) {
+    return res.status(429).json({ error: '登录尝试过于频繁，请 10 分钟后再试' });
+  }
+  const bumpFail = () => {
+    ipRate.count += 1;
+    loginAttemptStore.set(ipKey, ipRate);
+    if (acctKey && acctRate) {
+      acctRate.count += 1;
+      loginAttemptStore.set(acctKey, acctRate);
+    }
+  };
+
   if (!normalized) return res.status(400).json({ error: '请输入邮箱或账号' });
   if (!password) return res.status(400).json({ error: '请输入登录密码' });
 
@@ -212,8 +360,7 @@ app.post('/api/auth/login', (req, res) => {
   const cap = captchaStore.get(captchaId);
   captchaStore.delete(captchaId);
   if (!cap || cap.code.toUpperCase() !== String(captchaCode || '').trim().toUpperCase()) {
-    rateEntry.count += 1;
-    loginAttemptStore.set(clientIp, rateEntry);
+    bumpFail();
     return res.status(400).json({ error: '验证码不正确或已过期，请刷新后重试' });
   }
 
@@ -226,20 +373,19 @@ app.post('/api/auth/login', (req, res) => {
     )
     .get(normalized, normalized, normalized);
   if (!userRow) {
-    rateEntry.count += 1;
-    loginAttemptStore.set(clientIp, rateEntry);
+    bumpFail();
     return res.status(401).json({ error: '账号不存在，请联系设计主管在「员工管理」中开通' });
   }
   if (userRow.status === 'disabled') {
     return res.status(403).json({ error: '该账号已被停用，请联系设计主管恢复权限' });
   }
   if (!verifyPassword(password, userRow.password_hash)) {
-    rateEntry.count += 1;
-    loginAttemptStore.set(clientIp, rateEntry);
+    bumpFail();
     return res.status(401).json({ error: '登录密码不正确，请检查后重试' });
   }
 
-  loginAttemptStore.delete(clientIp);
+  loginAttemptStore.delete(ipKey);
+  if (acctKey) loginAttemptStore.delete(acctKey);
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
 
   const token = generateSessionToken();
@@ -251,17 +397,20 @@ app.post('/api/auth/login', (req, res) => {
     Date.now() + ttlMs
   );
   db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(loginTime, userRow.id);
+  setSessionCookie(res, token, Math.round(ttlMs / 1000));
 
   const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(userRow.id);
   res.json({ token, user: rowToUser(updated) });
 });
 
 app.get('/api/auth/me', requireAuth, (req, res) => {
+  setSessionCookie(res, req.authToken, 7 * 24 * 60 * 60);
   res.json({ user: req.user });
 });
 
 app.post('/api/auth/logout', requireAuth, (req, res) => {
   db.prepare('DELETE FROM sessions WHERE token = ?').run(req.authToken);
+  clearSessionCookie(res);
   res.json({ ok: true });
 });
 
@@ -277,6 +426,8 @@ app.post('/api/auth/change-password', requireAuth, (req, res) => {
     hashPassword(String(newPassword).trim()),
     req.user.id
   );
+  // Revoke all other sessions for this user except the current active token
+  db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(req.user.id, req.authToken);
   res.json({ ok: true });
 });
 
@@ -338,6 +489,7 @@ function getStageRouting() {
 
 // ==================== BOOTSTRAP (Initial authenticated workspace load) ====================
 app.get('/api/bootstrap', requireAuth, (req, res) => {
+  setSessionCookie(res, req.authToken, 7 * 24 * 60 * 60);
   const isLead = req.user.role === 'lead';
   const groupRows = db.prepare('SELECT name FROM groups ORDER BY rowid ASC').all();
   const userRows = db.prepare('SELECT * FROM users ORDER BY rowid ASC').all();
@@ -353,19 +505,13 @@ app.get('/api/bootstrap', requireAuth, (req, res) => {
 
   const kbRows = db.prepare('SELECT payload_json FROM knowledge_assets ORDER BY rowid DESC').all();
   const allKb = kbRows.map((r) => JSON.parse(r.payload_json));
-  const visibleKb = isLead
-    ? allKb
-    : allKb.filter((asset) => {
-        if (asset.scope === 'enterprise') return true;
-        if (asset.scope === 'department') return asset.department === req.user.group;
-        if (asset.scope === 'personal') return asset.author === req.user.name;
-        if (asset.scope === 'restricted') return myMuseums.has(asset.museum) || asset.author === req.user.name;
-        return false;
-      });
+  const visibleKb = allKb.filter((asset) => canAccessKnowledge(req.user, asset, myMuseums));
 
-  const logs = db
-    .prepare('SELECT * FROM ai_call_logs ORDER BY rowid DESC LIMIT 30')
-    .all();
+  const logs = isLead
+    ? db.prepare('SELECT * FROM ai_call_logs ORDER BY rowid DESC LIMIT 30').all()
+    : db
+        .prepare('SELECT * FROM ai_call_logs WHERE user_id = ? ORDER BY rowid DESC LIMIT 30')
+        .all(req.user.id);
 
   // Compute real live stats per employee directly from SQLite tasks & knowledge_assets
   const allTaskRows = db.prepare('SELECT assignee_id, status FROM tasks').all();
@@ -467,11 +613,22 @@ app.post('/api/tasks', requireAuth, requireLead, (req, res) => {
   if (!task?.id || !task?.title) {
     return res.status(400).json({ error: '缺少必要项目字段' });
   }
+  const assignee = db.prepare('SELECT id, status FROM users WHERE id = ?').get(task.assigneeId);
+  if (!assignee || assignee.status !== 'active') {
+    return res.status(400).json({ error: '所选负责设计师不存在或已被停用' });
+  }
+  const status = VALID_TASK_STATUSES.has(task.status) ? task.status : 'pending';
+  const stage = VALID_TASK_STAGES.has(task.stage) ? task.stage : 'lineart';
+  const exists = db.prepare('SELECT id FROM tasks WHERE id = ?').get(task.id);
+  if (exists) {
+    return res.status(409).json({ error: '项目编号已存在，请刷新后重试' });
+  }
+  const cleanTask = { ...task, status, stage, _rev: 1 };
   db.prepare(
     `INSERT INTO tasks (id, assignee_id, status, stage, payload_json, updated_at)
      VALUES (?, ?, ?, ?, ?, datetime('now', 'localtime'))`
-  ).run(task.id, task.assigneeId, task.status || 'pending', task.stage || 'lineart', JSON.stringify(task));
-  res.json({ task });
+  ).run(cleanTask.id, cleanTask.assigneeId, status, stage, JSON.stringify(cleanTask));
+  res.json({ task: cleanTask });
 });
 
 app.put('/api/tasks/:id', requireAuth, (req, res) => {
@@ -480,14 +637,38 @@ app.put('/api/tasks/:id', requireAuth, (req, res) => {
   if (req.user.role !== 'lead' && existing.assignee_id !== req.user.id) {
     return res.status(403).json({ error: '无权限修改他人负责的项目' });
   }
+  const prevPayload = JSON.parse(existing.payload_json);
+  const currentRev = Number(prevPayload._rev || 0);
+  if (req.body?._rev !== undefined && Number(req.body._rev) < currentRev) {
+    return res.status(409).json({
+      error: '该项目刚刚已被其他同事更新，请刷新最新方案后再保存，避免覆盖他人改动',
+      latestTask: prevPayload,
+    });
+  }
   const lockedAssigneeId =
     req.user.role === 'lead' ? req.body.assigneeId || existing.assignee_id : existing.assignee_id;
-  const task = { ...req.body, id: req.params.id, assigneeId: lockedAssigneeId };
+  if (lockedAssigneeId !== existing.assignee_id) {
+    const assignee = db.prepare('SELECT id, status FROM users WHERE id = ?').get(lockedAssigneeId);
+    if (!assignee || assignee.status !== 'active') {
+      return res.status(400).json({ error: '目标设计师不存在或已被停用' });
+    }
+  }
+  const nextStatus = VALID_TASK_STATUSES.has(req.body?.status) ? req.body.status : existing.status;
+  const nextStage = VALID_TASK_STAGES.has(req.body?.stage) ? req.body.stage : existing.stage;
+  const task = {
+    ...prevPayload,
+    ...req.body,
+    id: req.params.id,
+    assigneeId: lockedAssigneeId,
+    status: nextStatus,
+    stage: nextStage,
+    _rev: currentRev + 1,
+  };
   db.prepare(
     `UPDATE tasks
      SET assignee_id = ?, status = ?, stage = ?, payload_json = ?, updated_at = datetime('now', 'localtime')
      WHERE id = ?`
-  ).run(lockedAssigneeId, task.status, task.stage, JSON.stringify(task), req.params.id);
+  ).run(lockedAssigneeId, nextStatus, nextStage, JSON.stringify(task), req.params.id);
   res.json({ task });
 });
 
@@ -495,7 +676,12 @@ app.post('/api/tasks/:id/reassign', requireAuth, requireLead, (req, res) => {
   const { assigneeId } = req.body || {};
   const existing = db.prepare('SELECT * FROM tasks WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '项目不存在' });
-  const task = { ...JSON.parse(existing.payload_json), assigneeId };
+  const assignee = db.prepare('SELECT id, status FROM users WHERE id = ?').get(assigneeId);
+  if (!assignee || assignee.status !== 'active') {
+    return res.status(400).json({ error: '目标设计师不存在或已被停用' });
+  }
+  const prevPayload = JSON.parse(existing.payload_json);
+  const task = { ...prevPayload, assigneeId, _rev: Number(prevPayload._rev || 0) + 1 };
   db.prepare(
     `UPDATE tasks SET assignee_id = ?, payload_json = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`
   ).run(assigneeId, JSON.stringify(task), req.params.id);
@@ -511,35 +697,36 @@ app.delete('/api/tasks/:id', requireAuth, requireLead, (req, res) => {
 app.get('/api/knowledge', requireAuth, (req, res) => {
   const rows = db.prepare('SELECT payload_json FROM knowledge_assets ORDER BY rowid DESC').all();
   const all = rows.map((r) => JSON.parse(r.payload_json));
-  const visible =
-    req.user.role === 'lead'
-      ? all
-      : all.filter((a) => {
-          if (a.scope === 'enterprise') return true;
-          if (a.scope === 'department') return a.department === req.user.group;
-          if (a.scope === 'personal') return a.author === req.user.name;
-          if (a.scope === 'restricted') return a.author === req.user.name || a.department === req.user.group;
-          return false;
-        });
+  const myMuseums = req.user.role === 'lead' ? null : getMyMuseums(req.user.id);
+  const visible = all.filter((a) => canAccessKnowledge(req.user, a, myMuseums));
   res.json({ assets: visible, totalCount: all.length });
 });
 
 app.post('/api/knowledge', requireAuth, (req, res) => {
-  const asset = req.body;
-  if (!asset?.id || !asset?.title) {
+  const raw = req.body;
+  if (!raw?.id || !raw?.title) {
     return res.status(400).json({ error: '缺少必要知识资产字段' });
   }
+  const exists = db.prepare('SELECT id FROM knowledge_assets WHERE id = ?').get(raw.id);
+  if (exists) {
+    return res.status(409).json({ error: '该知识资产编号已存在' });
+  }
+  // Prevent identity spoofing: non-lead authors/departments are always derived from authenticated session
+  const lockedAuthor = req.user.role === 'lead' ? raw.author || req.user.name : req.user.name;
+  const lockedDept = req.user.role === 'lead' ? raw.department || req.user.group : req.user.group;
+  const validScopes = new Set(['personal', 'department', 'enterprise', 'restricted']);
+  const lockedScope = validScopes.has(raw.scope) ? raw.scope : 'enterprise';
+  const asset = {
+    ...raw,
+    author: lockedAuthor,
+    department: lockedDept,
+    scope: lockedScope,
+    reuseCount: 0,
+  };
   db.prepare(
     `INSERT INTO knowledge_assets (id, scope, author, department, reuse_count, payload_json)
      VALUES (?, ?, ?, ?, ?, ?)`
-  ).run(
-    asset.id,
-    asset.scope || 'enterprise',
-    asset.author || req.user.name,
-    asset.department || req.user.group,
-    asset.reuseCount || 0,
-    JSON.stringify(asset)
-  );
+  ).run(asset.id, lockedScope, lockedAuthor, lockedDept, 0, JSON.stringify(asset));
   res.json({ asset });
 });
 
@@ -549,10 +736,20 @@ app.put('/api/knowledge/:id', requireAuth, (req, res) => {
   if (req.user.role !== 'lead' && existing.author !== req.user.name) {
     return res.status(403).json({ error: '仅作者或设计主管可修改该资产' });
   }
-  const asset = { ...req.body, id: req.params.id };
+  const prev = JSON.parse(existing.payload_json);
+  const validScopes = new Set(['personal', 'department', 'enterprise', 'restricted']);
+  const nextScope = validScopes.has(req.body?.scope) ? req.body.scope : existing.scope;
+  const asset = {
+    ...prev,
+    ...req.body,
+    id: req.params.id,
+    author: req.user.role === 'lead' ? req.body?.author || prev.author : existing.author,
+    department: req.user.role === 'lead' ? req.body?.department || prev.department : existing.department,
+    scope: nextScope,
+  };
   db.prepare(
     `UPDATE knowledge_assets SET scope = ?, reuse_count = ?, payload_json = ? WHERE id = ?`
-  ).run(asset.scope, asset.reuseCount || 0, JSON.stringify(asset), req.params.id);
+  ).run(nextScope, asset.reuseCount || 0, JSON.stringify(asset), req.params.id);
   res.json({ asset });
 });
 
@@ -560,6 +757,10 @@ app.post('/api/knowledge/:id/reuse', requireAuth, (req, res) => {
   const existing = db.prepare('SELECT * FROM knowledge_assets WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '知识条目不存在' });
   const asset = JSON.parse(existing.payload_json);
+  const myMuseums = req.user.role === 'lead' ? null : getMyMuseums(req.user.id);
+  if (!canAccessKnowledge(req.user, asset, myMuseums)) {
+    return res.status(403).json({ error: '无权限访问或复用该保密知识资产' });
+  }
   asset.reuseCount = (asset.reuseCount || 0) + 1;
   db.prepare('UPDATE knowledge_assets SET reuse_count = ?, payload_json = ? WHERE id = ?').run(
     asset.reuseCount,
@@ -626,6 +827,7 @@ app.put('/api/employees/:id', requireAuth, requireLead, (req, res) => {
     .get(normalizedEmail, req.params.id);
   if (conflict) return res.status(409).json({ error: '该邮箱/账号已被其他员工使用' });
   db.prepare('INSERT OR IGNORE INTO groups (name) VALUES (?)').run(u.group || existing.group_name);
+  const nextStatus = u.status || existing.status;
   db.prepare(`
     UPDATE users
     SET name = ?, email = ?, role = ?, status = ?, phone = ?, avatar_initials = ?,
@@ -635,7 +837,7 @@ app.put('/api/employees/:id', requireAuth, requireLead, (req, res) => {
     u.name,
     normalizedEmail,
     u.role,
-    u.status || existing.status,
+    nextStatus,
     u.phone || '',
     u.avatarInitials || u.name.slice(0, 1),
     u.group,
@@ -643,11 +845,16 @@ app.put('/api/employees/:id', requireAuth, requireLead, (req, res) => {
     JSON.stringify(u.software || ['Photoshop', 'Illustrator']),
     req.params.id
   );
+  if (nextStatus === 'disabled' || u.role !== existing.role) {
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(req.params.id);
+  }
   const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
   res.json({ employee: rowToUser(updated) });
 });
 
 app.post('/api/employees/:id/reset-password', requireAuth, requireLead, (req, res) => {
+  const existing = db.prepare('SELECT id FROM users WHERE id = ?').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '员工不存在' });
   const { newPassword } = req.body || {};
   if (!newPassword || String(newPassword).trim().length < 6) {
     return res.status(400).json({ error: '新密码长度不能少于 6 位' });
@@ -656,6 +863,8 @@ app.post('/api/employees/:id/reset-password', requireAuth, requireLead, (req, re
     hashPassword(String(newPassword).trim()),
     req.params.id
   );
+  // Immediately invalidate all old sessions when password is reset
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(req.params.id);
   res.json({ ok: true });
 });
 
@@ -726,7 +935,12 @@ app.delete('/api/groups/:name', requireAuth, requireLead, (req, res) => {
 
 // ==================== AI MODELS & AES-256 KEY VAULT ====================
 app.get('/api/models', requireAuth, (req, res) => {
-  const logs = db.prepare('SELECT * FROM ai_call_logs ORDER BY rowid DESC LIMIT 30').all();
+  const logs =
+    req.user.role === 'lead'
+      ? db.prepare('SELECT * FROM ai_call_logs ORDER BY rowid DESC LIMIT 30').all()
+      : db
+          .prepare('SELECT * FROM ai_call_logs WHERE user_id = ? ORDER BY rowid DESC LIMIT 30')
+          .all(req.user.id);
   res.json({
     models: listModelsForUser(req.user.id, req.user.role),
     routingRules: getStageRouting(),
@@ -1134,8 +1348,13 @@ app.post('/api/models/:id/test', requireAuth, async (req, res) => {
 // 1. Cultural Creative Chat & Prompt Assistant (ChatGPT / Doubao)
 app.post('/api/ai/chat', requireAuth, async (req, res) => {
   const { taskId, taskTitle, museum, artifactName, dynasty, category, messages = [], modelId = 'chatgpt', modelVersion } = req.body || {};
+  const safeMessages = Array.isArray(messages)
+    ? messages.filter((m) => m && typeof m === 'object' && typeof m.content === 'string')
+    : [];
   const started = Date.now();
   const baseResolved = resolveExecutionKey(req.user.id, modelId);
+  const guardErr = enforceModelEnabledAndQuota(req, baseResolved);
+  if (guardErr) return res.status(guardErr.status).json({ error: guardErr.error });
   const resolved = baseResolved && modelVersion ? { ...baseResolved, modelVersion } : baseResolved;
   const systemPrompt = `你是博韵文化博物馆文创设计总监 AI 助手。当前项目：${taskTitle || '文创产品'}（博物馆：${museum || '博物馆'}，年代：${dynasty || ''}，文物原型：${artifactName || ''}，品类：${category || ''}）。请结合中国传统工艺（冷珐琅、古法鎏金、花丝镶嵌、青瓷釉色、特种纸烫金）给出专业、可落地的文创设计建议，并在回复末尾给出一条可直接用于 AI 生图的中文提示词，用「提示词：」开头。`;
 
@@ -1145,7 +1364,7 @@ app.post('/api/ai/chat', requireAuth, async (req, res) => {
   let errorMsg = '';
 
   try {
-    const liveReply = await executeLiveChat({ resolved, systemPrompt, messages });
+    const liveReply = await executeLiveChat({ resolved, systemPrompt, messages: safeMessages });
     if (liveReply) {
       reply = liveReply;
       executionMode = 'live';
@@ -1155,7 +1374,7 @@ app.post('/api/ai/chat', requireAuth, async (req, res) => {
   }
 
   if (!reply) {
-    const lastQ = messages[messages.length - 1]?.content || '';
+    const lastQ = safeMessages[safeMessages.length - 1]?.content || '';
     reply =
       `结合「${artifactName || taskTitle}」的${dynasty || '传统'}工艺特征，针对您的问题「${lastQ.slice(0, 40)}」给出 3 个可落地方向：\n\n` +
       `1. **核心纹样转译**：保留器物最具辨识度的浮雕层次与收口曲线，将局部轮廓简化为 1.2mm 金属压铸边界，方便 Illustrator 矢量出图与开模。\n` +
@@ -1177,7 +1396,7 @@ app.post('/api/ai/chat', requireAuth, async (req, res) => {
     executionMode,
     status: 'success',
     latencyMs,
-    promptSummary: messages[messages.length - 1]?.content || '',
+    promptSummary: safeMessages[safeMessages.length - 1]?.content || '',
     errorMessage: errorMsg,
   });
 
@@ -1198,9 +1417,14 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
   } = req.body || {};
 
   const started = Date.now();
-  const baseResolved = resolveExecutionKey(req.user.id, modelId);
-  const resolved = baseResolved && modelVersion ? { ...baseResolved, modelVersion } : baseResolved;
   const taskRow = taskId ? db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId) : null;
+  const taskAccessErr = assertTaskAccess(req, taskRow);
+  if (taskAccessErr) return res.status(403).json({ error: taskAccessErr });
+
+  const baseResolved = resolveExecutionKey(req.user.id, modelId);
+  const guardErr = enforceModelEnabledAndQuota(req, baseResolved);
+  if (guardErr) return res.status(guardErr.status).json({ error: guardErr.error });
+  const resolved = baseResolved && modelVersion ? { ...baseResolved, modelVersion } : baseResolved;
   const taskObj = taskRow ? JSON.parse(taskRow.payload_json) : null;
 
   let resultUrl = '';
@@ -1290,9 +1514,14 @@ app.post('/api/ai/inpaint', requireAuth, async (req, res) => {
   } = req.body || {};
 
   const started = Date.now();
-  const baseResolved = resolveExecutionKey(req.user.id, modelId);
-  const resolved = baseResolved && modelVersion ? { ...baseResolved, modelVersion } : baseResolved;
   const taskRow = taskId ? db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId) : null;
+  const taskAccessErr = assertTaskAccess(req, taskRow);
+  if (taskAccessErr) return res.status(403).json({ error: taskAccessErr });
+
+  const baseResolved = resolveExecutionKey(req.user.id, modelId);
+  const guardErr = enforceModelEnabledAndQuota(req, baseResolved);
+  if (guardErr) return res.status(guardErr.status).json({ error: guardErr.error });
+  const resolved = baseResolved && modelVersion ? { ...baseResolved, modelVersion } : baseResolved;
   const taskObj = taskRow ? JSON.parse(taskRow.payload_json) : null;
 
   let resultUrl = '';
@@ -1388,8 +1617,13 @@ app.post('/api/ai/inpaint', requireAuth, async (req, res) => {
 app.post('/api/ai/lineart', requireAuth, async (req, res) => {
   const { taskId, style = 'vector', denoise = 68, localLineartDataUrl = '' } = req.body || {};
   const started = Date.now();
-  const resolved = resolveExecutionKey(req.user.id, 'liblib');
   const taskRow = taskId ? db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId) : null;
+  const taskAccessErr = assertTaskAccess(req, taskRow);
+  if (taskAccessErr) return res.status(403).json({ error: taskAccessErr });
+
+  const resolved = resolveExecutionKey(req.user.id, 'liblib');
+  const guardErr = enforceModelEnabledAndQuota(req, resolved);
+  if (guardErr) return res.status(guardErr.status).json({ error: guardErr.error });
   const taskObj = taskRow ? JSON.parse(taskRow.payload_json) : null;
 
   let resultUrl = '';

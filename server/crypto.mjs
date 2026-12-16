@@ -81,7 +81,7 @@ export function decryptSecret(stored) {
 export function maskSecret(plaintext) {
   if (!plaintext || !plaintext.trim()) return '';
   const s = plaintext.trim();
-  if (s.length <= 8) return `${s.slice(0, 2)}••••${s.slice(-2)}`;
+  if (s.length <= 8) return '••••••••';
   return `${s.slice(0, 4)}••••••••${s.slice(-4)}`;
 }
 

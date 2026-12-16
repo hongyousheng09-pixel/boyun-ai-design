@@ -15,6 +15,8 @@ fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA journal_mode = WAL;');
+db.exec('PRAGMA busy_timeout = 5000;');
+db.exec('PRAGMA synchronous = NORMAL;');
 db.exec('PRAGMA foreign_keys = ON;');
 
 db.exec(`
@@ -286,7 +288,11 @@ export function listModelsForUser(userId, role) {
         keyPriority: uk?.key_priority || base.apiConfig.keyPriority || 'company_first',
         // Never send raw plaintext keys to browser; send masked indicator so UI knows whether configured!
         apiKey: companyKeyPlain ? (role === 'lead' ? maskSecret(companyKeyPlain) : '已配置公司池 Key') : '',
-        secretKey: companySecretPlain ? maskSecret(companySecretPlain) : '',
+        secretKey: companySecretPlain
+          ? role === 'lead'
+            ? maskSecret(companySecretPlain)
+            : '已配置公司池 Secret'
+          : '',
         personalApiKey: personalKeyPlain ? maskSecret(personalKeyPlain) : '',
         personalSecretKey: personalSecretPlain ? maskSecret(personalSecretPlain) : '',
         personalWorkflowId: uk?.personal_workflow_id || '',
@@ -335,9 +341,26 @@ export function resolveExecutionKey(userId, modelId) {
     }
   }
 
+  const isEnabled = Boolean(mRow.enabled);
+  if (!isEnabled) {
+    return {
+      model: base,
+      enabled: false,
+      endpoint: base.apiConfig?.endpoint || '',
+      modelVersion: base.apiConfig?.modelVersion || '',
+      workflowLineartId: '',
+      workflowDeepenId: '',
+      timeoutSec: base.apiConfig?.timeoutSec || 45,
+      activeKey: '',
+      activeSecret: '',
+      keySource: 'disabled',
+      priority,
+    };
+  }
+
   return {
     model: base,
-    enabled: Boolean(mRow.enabled),
+    enabled: true,
     endpoint: base.apiConfig?.endpoint || '',
     modelVersion: base.apiConfig?.modelVersion || '',
     workflowLineartId: uk?.personal_workflow_id || base.apiConfig?.workflowLineartId || '',
@@ -348,6 +371,21 @@ export function resolveExecutionKey(userId, modelId) {
     keySource,
     priority,
   };
+}
+
+export function getUserMonthlyCompanyCalls(userId, modelId) {
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS cnt
+       FROM ai_call_logs
+       WHERE user_id = ?
+         AND model_id = ?
+         AND key_source = 'company'
+         AND execution_mode = 'live'
+         AND created_at >= datetime('now', 'localtime', 'start of month')`
+    )
+    .get(userId, modelId);
+  return Number(row?.cnt || 0);
 }
 
 export function recordAiCallLog(entry) {
