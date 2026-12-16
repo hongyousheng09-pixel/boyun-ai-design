@@ -279,25 +279,25 @@ export async function buildMultiLayerPsdBuffer(options: PsdBuildOptions): Promis
 
   if (lineartCvs) {
     children.push({
-      name: '05_透明提取线稿（正片叠底）',
+      name: '05_透明提取线稿（正片叠底·按需开启）',
       canvas: lineartCvs,
       left: 0,
       top: 0,
-      opacity: 0.45,
+      opacity: 0.85,
       blendMode: 'multiply',
-      hidden: false,
+      hidden: true, // Hidden by default so composite preview & initial PS view stay clean
     });
   }
 
   if (annotationCvs) {
     children.push({
-      name: '06_色卡与尺寸工艺标注层',
+      name: '06_色卡与尺寸工艺标注层（按需开启）',
       canvas: annotationCvs,
       left: 0,
       top: 0,
       opacity: 1,
       blendMode: 'normal',
-      hidden: false,
+      hidden: true, // Toggle on in Photoshop Layers panel when checking color swatches & specs
     });
   }
 
