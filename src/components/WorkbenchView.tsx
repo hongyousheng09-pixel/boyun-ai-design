@@ -71,7 +71,7 @@ import { Jewelry3DPreviewPanel } from './studio/Jewelry3DPreviewPanel';
 import { ProductVideoPanel } from './studio/ProductVideoPanel';
 import { InspirationChatPanel } from './studio/InspirationChatPanel';
 import { buildZipBlob, fetchImageAsBytes, triggerBlobDownload } from '../utils/zipBuilder';
-import { buildMultiLayerPsdBuffer } from '../utils/psdExporter';
+import { buildSingleImagePsdBuffer } from '../utils/psdExporter';
 import {
   createQuickStudioTask,
   getCategoryWorkflowPreset,
@@ -1214,26 +1214,42 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
         }
       }
 
-      // Also embed a genuine multi-layer Photoshop .PSD directly inside the deliverable ZIP!
-      try {
-        const psdRes = await buildMultiLayerPsdBuffer({
-          task,
-          projectTitle: task.title,
-          previewImage: masterConcept?.image || task.artifactImage,
-          sizePx: 1536,
-          dpi: 300,
-        });
-        entries.push({
-          name: `07_${task.code}_真多图层精修稿.psd`,
-          data: new Uint8Array(psdRes.buffer),
-        });
-      } catch {
-        // keep zip export resilient
+      // Generate clean, standalone multi-layer .PSD files (one per image, zero cross-image stacking!)
+      const psdTargets: { filename: string; title: string; url?: string; isLineart?: boolean }[] = [
+        { filename: 'PSD独立分层稿/01_透明抠底线稿.psd', title: '透明抠底线稿', url: task.lineartImage, isLineart: true },
+        { filename: 'PSD独立分层稿/02_定稿主方案.psd', title: '定稿主方案', url: masterConcept?.image || task.concepts[0]?.image },
+        { filename: 'PSD独立分层稿/03_局部重绘定稿.psd', title: '局部重绘定稿', url: inpaintResultUrl || task.inpaintAfterImage },
+        { filename: 'PSD独立分层稿/04_同源四视角.psd', title: '同源四视角', url: task.multiviewImage },
+        { filename: 'PSD独立分层稿/05_包装延伸图.psd', title: '包装延伸图', url: task.packagingImage },
+        { filename: 'PSD独立分层稿/06_文物原型参考.psd', title: '文物原型参考', url: task.artifactImage },
+      ];
+      let psdCount = 0;
+      for (const item of psdTargets) {
+        if (!item.url) continue;
+        try {
+          const psdRes = await buildSingleImagePsdBuffer({
+            imageSrc: item.url,
+            layerTitle: item.title,
+            projectTitle: task.title,
+            task,
+            sizePx: 1536,
+            dpi: 300,
+            isLineart: item.isLineart,
+            includeAnnotation: true,
+          });
+          entries.push({
+            name: item.filename,
+            data: new Uint8Array(psdRes.buffer),
+          });
+          psdCount += 1;
+        } catch {
+          // keep zip export resilient per sheet
+        }
       }
 
       const zipBlob = buildZipBlob(entries);
       triggerBlobDownload(zipBlob, `${task.code}_${task.title.slice(0, 14)}_全套交付件.zip`);
-      onNotify(`已打包全套交付件 .ZIP（共 ${entries.length} 个文件，含真多图层 .PSD、说明文档与全套设计稿）`);
+      onNotify(`已打包全套交付件 .ZIP（共 ${entries.length} 个文件，含 ${psdCount} 份一图一档独立分层 .PSD、高清原图与说明文档）`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '打包交付件失败');
     } finally {

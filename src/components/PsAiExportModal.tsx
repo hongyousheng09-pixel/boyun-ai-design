@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
-import { X, Download, Layers, PenTool, CheckCircle2, Eye, EyeOff, Loader2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { X, Download, Layers, PenTool, CheckCircle2, Loader2, CheckSquare, Square } from 'lucide-react';
 import { StudioSelect } from './StudioSelect';
 import type { DesignTask } from '../types';
-import { buildMultiLayerPsdBuffer, type PsdLayerSelection } from '../utils/psdExporter';
+import { buildSingleImagePsdBuffer } from '../utils/psdExporter';
+import { buildZipBlob, triggerBlobDownload } from '../utils/zipBuilder';
 
 interface PsAiExportModalProps {
   mode: 'illustrator' | 'photoshop' | 'bundle';
@@ -13,19 +14,14 @@ interface PsAiExportModalProps {
   onConfirmExport: (message: string) => void;
 }
 
-const PSD_LAYER_ITEMS: {
-  id: keyof PsdLayerSelection;
-  name: string;
-  tag: string;
-  defaultNote: string;
-}[] = [
-  { id: 'annotation', name: '06_色卡与尺寸工艺标注层', tag: '透明顶层 · 可一键隐藏', defaultNote: '含标准色卡 Hex 与约束尺寸' },
-  { id: 'lineart', name: '05_透明提取线稿（正片叠底）', tag: 'Multiply · 45%', defaultNote: '已自动去白底转透明黑线' },
-  { id: 'inpaint', name: '04_局部重绘配色版（切换对比）', tag: '独立图层 · 默认隐藏', defaultNote: 'PS 图层栏点眼睛即可切配色' },
-  { id: 'master', name: '03_定稿主方案（精修主图层）', tag: '正常 · 100%', defaultNote: '当前项目定稿高清主图' },
-  { id: 'multiview', name: '02_同源四视角与结构工程参考', tag: '独立图层 · 默认隐藏', defaultNote: '正/侧/背/拆解工程比例参考' },
-  { id: 'artifact', name: '01_文物原型考据底图（参考）', tag: '独立图层 · 默认隐藏', defaultNote: '原始馆藏文物对照底图' },
-];
+interface SheetOption {
+  id: string;
+  filePrefix: string;
+  title: string;
+  subtitle: string;
+  imageSrc: string;
+  isLineart?: boolean;
+}
 
 const RESOLUTION_PRESETS = [
   { id: '1.5k', label: '1.5K 快速修图', px: 1536, dpi: 300, desc: '1536 × 1536 px · 300 DPI' },
@@ -41,23 +37,89 @@ export const PsAiExportModal: React.FC<PsAiExportModalProps> = ({
   onClose,
   onConfirmExport,
 }) => {
-  const [selectedLayers, setSelectedLayers] = useState<PsdLayerSelection>({
-    annotation: true,
-    lineart: true,
-    inpaint: true,
-    master: true,
-    multiview: true,
-    artifact: true,
-  });
+  const availableSheets: SheetOption[] = useMemo(() => {
+    const masterImg =
+      previewImage ||
+      task?.concepts?.find((c) => c.isMaster)?.image ||
+      task?.concepts?.[0]?.image ||
+      task?.artifactImage ||
+      '';
+    const list: SheetOption[] = [];
+    if (masterImg) {
+      list.push({
+        id: 'master',
+        filePrefix: '01_定稿主方案',
+        title: '定稿主方案精修稿',
+        subtitle: '纯白背景 + 高清主图层（独立 PSD）',
+        imageSrc: masterImg,
+      });
+    }
+    if (task?.lineartImage) {
+      list.push({
+        id: 'lineart',
+        filePrefix: '02_透明抠底线稿',
+        title: '透明抠底线稿',
+        subtitle: '自动去白底透明黑线层（独立 PSD）',
+        imageSrc: task.lineartImage,
+        isLineart: true,
+      });
+    }
+    if (task?.inpaintAfterImage) {
+      list.push({
+        id: 'inpaint',
+        filePrefix: '03_局部重绘配色稿',
+        title: '局部重绘配色稿',
+        subtitle: '局部改釉/改材独立成品（独立 PSD）',
+        imageSrc: task.inpaintAfterImage,
+      });
+    }
+    if (task?.multiviewImage) {
+      list.push({
+        id: 'multiview',
+        filePrefix: '04_同源四视角工程图',
+        title: '同源四视角工程图',
+        subtitle: '正/侧/背/拆解工程比例图（独立 PSD）',
+        imageSrc: task.multiviewImage,
+      });
+    }
+    if (task?.packagingImage) {
+      list.push({
+        id: 'packaging',
+        filePrefix: '05_包装延伸效果图',
+        title: '包装延伸效果图',
+        subtitle: '礼盒包装与工艺陈列图（独立 PSD）',
+        imageSrc: task.packagingImage,
+      });
+    }
+    if (task?.artifactImage && task.artifactImage !== masterImg) {
+      list.push({
+        id: 'artifact',
+        filePrefix: '06_文物原型考据图',
+        title: '文物原型考据图',
+        subtitle: '原始馆藏文物高清对照图（独立 PSD）',
+        imageSrc: task.artifactImage,
+      });
+    }
+    return list;
+  }, [task, previewImage]);
+
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => availableSheets.map((s) => s.id));
+  const [focusedSheetId, setFocusedSheetId] = useState<string>(() => availableSheets[0]?.id || 'master');
+  const [includeAnnotation, setIncludeAnnotation] = useState(true);
   const [resId, setResId] = useState<'1.5k' | '2k' | '3k'>('2k');
   const [colorMode, setColorMode] = useState<'RGB' | 'CMYK'>(mode === 'illustrator' ? 'CMYK' : 'RGB');
   const [exporting, setExporting] = useState(false);
+  const [singleExportingId, setSingleExportingId] = useState<string | null>(null);
 
   const selectedRes = RESOLUTION_PRESETS.find((r) => r.id === resId) ?? RESOLUTION_PRESETS[1];
+  const focusedSheet = availableSheets.find((s) => s.id === focusedSheetId) ?? availableSheets[0];
 
-  const toggleLayer = (id: keyof PsdLayerSelection) => {
-    setSelectedLayers((prev) => ({ ...prev, [id]: !prev[id] }));
+  const toggleSheet = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
+
+  const safePrefix =
+    (task?.code ? `${task.code}_` : '') + projectTitle.slice(0, 14).replace(/[\\/:*?"<>|]/g, '_');
 
   const imageToDataUrl = (src: string, targetSize: number): Promise<string> =>
     new Promise((resolve) => {
@@ -80,11 +142,32 @@ export const PsAiExportModal: React.FC<PsAiExportModalProps> = ({
       img.src = src;
     });
 
+  const handleDownloadOnePsd = async (sheet: SheetOption) => {
+    setSingleExportingId(sheet.id);
+    try {
+      const res = await buildSingleImagePsdBuffer({
+        imageSrc: sheet.imageSrc,
+        layerTitle: sheet.title,
+        projectTitle,
+        task,
+        sizePx: selectedRes.px,
+        dpi: selectedRes.dpi,
+        isLineart: sheet.isLineart,
+        includeAnnotation,
+      });
+      const blob = new Blob([res.buffer], { type: 'image/vnd.adobe.photoshop' });
+      triggerBlobDownload(blob, `${safePrefix}_${sheet.filePrefix}_${res.width}px.psd`);
+      onConfirmExport(`已单独导出「${sheet.title}」独立分层 .PSD（共 ${res.layerCount} 个图层，画面无叠加）`);
+    } catch (err) {
+      onConfirmExport(err instanceof Error ? `导出失败：${err.message}` : '导出失败，请重试');
+    } finally {
+      setSingleExportingId(null);
+    }
+  };
+
   const handleDownload = async () => {
     setExporting(true);
     try {
-      const safeName = (task?.code ? `${task.code}_` : '') + projectTitle.slice(0, 14).replace(/[\\/:*?"<>|]/g, '_');
-
       if (mode === 'illustrator') {
         const size = selectedRes.px;
         const [lineartUrl, masterUrl, artifactUrl] = await Promise.all([
@@ -116,33 +199,55 @@ export const PsAiExportModal: React.FC<PsAiExportModalProps> = ({
   </g>
 </svg>`;
         const blob = new Blob([svgContent], { type: 'image/svg+xml;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${safeName}_${size}px_Ai多图层矢量画板.svg`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        triggerBlobDownload(blob, `${safePrefix}_${size}px_Ai多图层矢量画板.svg`);
         onConfirmExport(`已导出真实多图层 Illustrator 矢量画板 .SVG（含 5 组独立图层，${size}×${size}px）`);
       } else {
-        // REAL multi-layer Adobe Photoshop .PSD binary!
-        const { buffer, layerCount, width, height } = await buildMultiLayerPsdBuffer({
-          task,
-          projectTitle,
-          previewImage,
-          sizePx: selectedRes.px,
-          dpi: selectedRes.dpi,
-          layers: selectedLayers,
-        });
-        const blob = new Blob([buffer], { type: 'image/vnd.adobe.photoshop' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${safeName}_${width}px_真分层精修稿.psd`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1500);
-        onConfirmExport(
-          `已导出真实多图层 .PSD 文件（共 ${layerCount} 个独立图层 · ${width}×${height}px · ${selectedRes.dpi} DPI），可直接拖入 Photoshop 分层编辑`
-        );
+        const chosen = availableSheets.filter((s) => selectedIds.includes(s.id));
+        if (chosen.length === 0) {
+          onConfirmExport('请至少勾选 1 张需要导出的图纸');
+          return;
+        }
+        if (chosen.length === 1) {
+          const sheet = chosen[0];
+          const res = await buildSingleImagePsdBuffer({
+            imageSrc: sheet.imageSrc,
+            layerTitle: sheet.title,
+            projectTitle,
+            task,
+            sizePx: selectedRes.px,
+            dpi: selectedRes.dpi,
+            isLineart: sheet.isLineart,
+            includeAnnotation,
+          });
+          const blob = new Blob([res.buffer], { type: 'image/vnd.adobe.photoshop' });
+          triggerBlobDownload(blob, `${safePrefix}_${sheet.filePrefix}_${res.width}px.psd`);
+          onConfirmExport(
+            `已导出独立分层 .PSD「${sheet.title}」（${res.layerCount} 个独立图层 · ${res.width}×${res.height}px），打开互不叠加`
+          );
+        } else {
+          const entries: { name: string; data: Uint8Array }[] = [];
+          for (const sheet of chosen) {
+            const res = await buildSingleImagePsdBuffer({
+              imageSrc: sheet.imageSrc,
+              layerTitle: sheet.title,
+              projectTitle,
+              task,
+              sizePx: selectedRes.px,
+              dpi: selectedRes.dpi,
+              isLineart: sheet.isLineart,
+              includeAnnotation,
+            });
+            entries.push({
+              name: `${sheet.filePrefix}_${res.width}px.psd`,
+              data: new Uint8Array(res.buffer),
+            });
+          }
+          const zipBlob = buildZipBlob(entries);
+          triggerBlobDownload(zipBlob, `${safePrefix}_独立PSD分层套包(${entries.length}份).zip`);
+          onConfirmExport(
+            `已按「一图一 PSD」导出 ${entries.length} 份独立分层 .PSD（已打包 .ZIP · ${selectedRes.px}px · 300 DPI），每份打开干净无叠加`
+          );
+        }
       }
       onClose();
     } catch (err) {
@@ -176,7 +281,7 @@ export const PsAiExportModal: React.FC<PsAiExportModalProps> = ({
               <h3 className="text-sm font-semibold text-[#111318]">
                 {mode === 'illustrator'
                   ? '导出多图层矢量画板至 Adobe Illustrator (.SVG)'
-                  : '导出真实多图层 Photoshop 源文件 (.PSD)'}
+                  : '导出独立分层 Photoshop 源文件（一图一 PSD）'}
               </h3>
               <p className="text-[11px] text-[#868C98]">{projectTitle}</p>
             </div>
@@ -190,12 +295,16 @@ export const PsAiExportModal: React.FC<PsAiExportModalProps> = ({
         </div>
 
         <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Preview + Resolution Selector */}
+          {/* Left: Preview + Resolution Selector */}
           <div className="space-y-3.5">
             <div className="rounded-xl border border-black/[0.07] overflow-hidden bg-checkerboard aspect-square flex items-center justify-center relative">
-              <img src={previewImage} alt="导出预览" className="w-full h-full object-contain p-3" />
+              <img
+                src={focusedSheet?.imageSrc || previewImage}
+                alt="导出预览"
+                className="w-full h-full object-contain p-3"
+              />
               <span className="absolute bottom-2.5 right-2.5 text-[10px] font-mono font-medium px-2 py-0.5 rounded-md bg-black/75 text-white">
-                {mode === 'illustrator' ? '.SVG 多图层' : '.PSD 真分层'} · {selectedRes.px}px
+                {mode === 'illustrator' ? '.SVG 多图层' : `${focusedSheet?.title || '独立 PSD'} · ${selectedRes.px}px`}
               </span>
             </div>
 
@@ -268,45 +377,77 @@ export const PsAiExportModal: React.FC<PsAiExportModalProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
                   <div className="text-xs font-semibold text-[#111318] flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-[#0F5F5B]" /> 真实 PSD 图层写入清单
+                    <Layers className="w-3.5 h-3.5 text-[#0F5F5B]" /> 每张图各自独立生成 PSD
                   </div>
                   <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#E9F3F1] text-[#135B56]">
-                    标准 8BPS 多图层
+                    不叠加 · 独立分层
                   </span>
                 </div>
                 <p className="text-[11px] text-[#7A756D]">
-                  勾选的图层会真实写入 `.psd` 二进制结构，拖入 Adobe Photoshop 后可逐层开关、调透明度与二次精修：
+                  不同构图的图纸不再堆叠在同一画布中，勾选的每张图都会生成独立的 `.psd`（含背景层 + 独立主体/透明线稿层），也可点击右侧单独下载单份：
                 </p>
-                <div className="space-y-1.5">
-                  {PSD_LAYER_ITEMS.map((layer) => {
-                    const active = selectedLayers[layer.id];
+                <div className="space-y-1.5 max-h-[250px] overflow-y-auto pr-0.5">
+                  {availableSheets.map((sheet) => {
+                    const checked = selectedIds.includes(sheet.id);
+                    const isFocused = focusedSheet?.id === sheet.id;
                     return (
-                      <button
-                        type="button"
-                        key={layer.id}
-                        onClick={() => toggleLayer(layer.id)}
-                        className={`w-full text-left px-3 py-2 rounded-xl border text-xs flex items-center justify-between transition-all cursor-pointer ${
-                          active
-                            ? 'bg-[#F7F8FA] border-black/[0.08] text-[#111318]'
-                            : 'bg-white border-dashed border-black/[0.08] text-[#868C98] opacity-55'
+                      <div
+                        key={sheet.id}
+                        onMouseEnter={() => setFocusedSheetId(sheet.id)}
+                        className={`px-2.5 py-2 rounded-xl border text-xs flex items-center justify-between gap-2 transition-all ${
+                          checked
+                            ? isFocused
+                              ? 'bg-[#EBF5F4]/55 border-[#0F5F5B]/40 text-[#111318]'
+                              : 'bg-[#F7F8FA] border-black/[0.08] text-[#111318]'
+                            : 'bg-white border-dashed border-black/[0.08] text-[#868C98] opacity-60'
                         }`}
                       >
-                        <span className="flex items-center gap-2 min-w-0">
-                          {active ? (
-                            <Eye className="w-3.5 h-3.5 text-[#0F5F5B] shrink-0" />
+                        <button
+                          type="button"
+                          onClick={() => toggleSheet(sheet.id)}
+                          className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          {checked ? (
+                            <CheckSquare className="w-3.5 h-3.5 text-[#0F5F5B] shrink-0" />
                           ) : (
-                            <EyeOff className="w-3.5 h-3.5 text-[#868C98] shrink-0" />
+                            <Square className="w-3.5 h-3.5 text-[#9CA3AF] shrink-0" />
                           )}
-                          <span className="truncate font-medium">{layer.name}</span>
-                        </span>
-                        <span className="text-[10px] text-[#868C98] shrink-0 ml-2">{layer.tag}</span>
-                      </button>
+                          <img
+                            src={sheet.imageSrc}
+                            alt={sheet.title}
+                            className="w-7 h-7 rounded-md object-cover border border-black/[0.08] shrink-0 bg-white"
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate font-medium text-[11.5px]">{sheet.title}</div>
+                            <div className="truncate text-[10px] text-[#868C98]">{sheet.subtitle}</div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={singleExportingId === sheet.id || exporting}
+                          onClick={() => handleDownloadOnePsd(sheet)}
+                          title="仅下载这一张的独立 PSD"
+                          className="px-2 py-1 rounded-lg border border-black/[0.09] bg-white hover:border-[#0F5F5B] hover:text-[#0F5F5B] text-[10px] font-medium text-[#525866] shrink-0 cursor-pointer disabled:opacity-50"
+                        >
+                          {singleExportingId === sheet.id ? '生成中' : '单下 PSD'}
+                        </button>
+                      </div>
                     );
                   })}
                 </div>
+
+                <label className="flex items-center gap-2 text-[11px] text-[#5C5954] pt-1 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={includeAnnotation}
+                    onChange={(e) => setIncludeAnnotation(e.target.checked)}
+                    className="accent-[#0F5F5B] rounded"
+                  />
+                  每份 PSD 附带色卡与工艺尺寸标注层（默认隐藏，PS 内按需点开）
+                </label>
               </div>
             )}
 
@@ -320,7 +461,7 @@ export const PsAiExportModal: React.FC<PsAiExportModalProps> = ({
               </button>
               <button
                 type="button"
-                disabled={exporting}
+                disabled={exporting || (mode !== 'illustrator' && selectedIds.length === 0)}
                 onClick={handleDownload}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F5F5B] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer disabled:opacity-60"
               >
@@ -330,10 +471,12 @@ export const PsAiExportModal: React.FC<PsAiExportModalProps> = ({
                   <Download className="w-3.5 h-3.5" />
                 )}
                 {exporting
-                  ? '正在编码真实多图层文件...'
+                  ? '正在编码独立分层文件...'
                   : mode === 'illustrator'
-                    ? `导出多图层 .SVG`
-                    : `导出真实多图层 .PSD`}
+                    ? '导出多图层 .SVG'
+                    : selectedIds.length <= 1
+                      ? '导出独立 .PSD'
+                      : `打包导出 ${selectedIds.length} 份独立 .PSD`}
               </button>
             </div>
           </div>

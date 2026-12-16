@@ -162,6 +162,148 @@ function renderAnnotationOverlayCanvas(
   return canvas;
 }
 
+export interface SinglePsdBuildOptions {
+  imageSrc: string;
+  layerTitle: string;
+  projectTitle: string;
+  task?: DesignTask;
+  sizePx?: number;
+  dpi?: number;
+  isLineart?: boolean;
+  includeAnnotation?: boolean;
+}
+
+/**
+ * Generates a clean, standalone multi-layer .PSD for ONE single design image (zero cross-image stacking).
+ * Layers inside:
+ * - 00_纯白画布背景 (visible)
+ * - 01_{layerTitle} (visible; transparent knocked-out ink layer when isLineart=true)
+ * - 01b_原线稿扫描底图 (hidden reference when isLineart=true)
+ * - 02_色卡与工艺标注层 (hidden by default, toggle on in PS Layers panel when needed)
+ */
+export async function buildSingleImagePsdBuffer(options: SinglePsdBuildOptions): Promise<{
+  buffer: ArrayBuffer;
+  layerCount: number;
+  width: number;
+  height: number;
+}> {
+  const size = options.sizePx || 2048;
+  const dpi = options.dpi || 300;
+  const isLineart = Boolean(options.isLineart);
+
+  const [mainCvs, rawLineartCvs] = await Promise.all([
+    renderImageToLayerCanvas(options.imageSrc, size, 'contain', isLineart),
+    isLineart
+      ? renderImageToLayerCanvas(options.imageSrc, size, 'contain', false)
+      : Promise.resolve(null),
+  ]);
+
+  if (!mainCvs) {
+    throw new Error(`无法加载图片资源：${options.layerTitle}`);
+  }
+
+  const annotationCvs =
+    options.includeAnnotation !== false
+      ? renderAnnotationOverlayCanvas(size, options.projectTitle, options.task)
+      : null;
+
+  const children: Layer[] = [];
+
+  const bgCanvas = document.createElement('canvas');
+  bgCanvas.width = size;
+  bgCanvas.height = size;
+  const bgCtx = bgCanvas.getContext('2d')!;
+  bgCtx.fillStyle = '#FFFFFF';
+  bgCtx.fillRect(0, 0, size, size);
+  children.push({
+    name: '00_纯白画布背景',
+    canvas: bgCanvas,
+    left: 0,
+    top: 0,
+    opacity: 1,
+    blendMode: 'normal',
+    hidden: false,
+  });
+
+  if (rawLineartCvs) {
+    children.push({
+      name: '01_原始线稿底图（参考·按需开启）',
+      canvas: rawLineartCvs,
+      left: 0,
+      top: 0,
+      opacity: 1,
+      blendMode: 'normal',
+      hidden: true,
+    });
+  }
+
+  children.push({
+    name: isLineart ? `02_${options.layerTitle}（透明底独立线稿）` : `01_${options.layerTitle}（精修主图层）`,
+    canvas: mainCvs,
+    left: 0,
+    top: 0,
+    opacity: 1,
+    blendMode: 'normal',
+    hidden: false,
+  });
+
+  if (annotationCvs) {
+    children.push({
+      name: isLineart ? '03_色卡与尺寸工艺标注（按需开启）' : '02_色卡与尺寸工艺标注（按需开启）',
+      canvas: annotationCvs,
+      left: 0,
+      top: 0,
+      opacity: 1,
+      blendMode: 'normal',
+      hidden: true,
+    });
+  }
+
+  // Clean composite preview: strictly only visible layers (background + this single subject)
+  const composite = document.createElement('canvas');
+  composite.width = size;
+  composite.height = size;
+  const cctx = composite.getContext('2d')!;
+  cctx.fillStyle = '#FFFFFF';
+  cctx.fillRect(0, 0, size, size);
+  for (const layer of children) {
+    if (!layer.hidden && layer.canvas) {
+      cctx.save();
+      cctx.globalAlpha = layer.opacity ?? 1;
+      cctx.drawImage(layer.canvas, layer.left || 0, layer.top || 0);
+      cctx.restore();
+    }
+  }
+
+  const psd: Psd = {
+    width: size,
+    height: size,
+    channels: 3,
+    bitsPerChannel: 8,
+    colorMode: 3,
+    canvas: composite,
+    imageResources: {
+      resolutionInfo: {
+        horizontalResolution: dpi,
+        horizontalResolutionUnit: 'PPI',
+        widthUnit: 'Inches',
+        verticalResolution: dpi,
+        verticalResolutionUnit: 'PPI',
+        heightUnit: 'Inches',
+      },
+    },
+    children,
+  };
+
+  const buffer = writePsd(psd, { generateThumbnail: true });
+  return {
+    buffer,
+    layerCount: children.length,
+    width: size,
+    height: size,
+  };
+}
+
 /**
  * Generates a 100% genuine multi-layer Adobe Photoshop .PSD binary buffer using ag-psd.
  * Opens directly in Adobe Photoshop with individually toggleable & editable named layers.
