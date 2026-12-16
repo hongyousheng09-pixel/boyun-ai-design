@@ -143,6 +143,16 @@ export interface RevisionNote {
   resolved: boolean;
 }
 
+export interface SampleRecord {
+  id: string;
+  round: '首次打样' | '二次打样' | '终审样品';
+  photoUrl?: string;
+  feedback: string;
+  status: '需修改' | '已确认';
+  linkedVersion: string;
+  createdAt: string;
+}
+
 export interface DesignTask {
   id: string;
   code: string;
@@ -159,6 +169,7 @@ export interface DesignTask {
   meetingNotesUrl?: string;
   elementPins?: ElementPin[];
   revisionNotes?: RevisionNote[];
+  sampleRecords?: SampleRecord[];
   assigneeId: string;
   dispatchedBy: string;
   dispatchedAt: string;

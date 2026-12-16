@@ -63,6 +63,7 @@ import { ImageLightbox } from './ImageLightbox';
 import { StudioSelect } from './StudioSelect';
 import { ZoomPanImage } from './ZoomPanImage';
 import { WorkbenchModelSwitcher, type ThinkingEffort } from './WorkbenchModelSwitcher';
+import { ProjectContextRibbon } from './ProjectContextRibbon';
 import { api } from '../api';
 import { MultiImageLightingPanel } from './studio/MultiImageLightingPanel';
 import { ArtTypographyPanel } from './studio/ArtTypographyPanel';
@@ -556,6 +557,9 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   const [archivedDone, setArchivedDone] = useState(false);
   const [newRevisionText, setNewRevisionText] = useState('');
   const [newRevisionSource, setNewRevisionSource] = useState('博物馆意见');
+  const [sampleRound, setSampleRound] = useState<'首次打样' | '二次打样' | '终审样品'>('首次打样');
+  const [sampleFeedback, setSampleFeedback] = useState('');
+  const [samplePhotoUrl, setSamplePhotoUrl] = useState('');
   const [showVersionDiff, setShowVersionDiff] = useState(false);
 
   const defaultRevisionNotes: RevisionNote[] = [
@@ -587,11 +591,41 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   const [lightbox, setLightbox] = useState<{ src: string; title: string; subtitle?: string } | null>(null);
 
   useEffect(() => {
-    setPromptText(
+    const defaultPrompt =
       task.concepts[0]?.prompt ||
-        `${task.artifactName}灵感文创，${task.category}，材质：${task.materials.join('、')}，博物馆文创棚拍`
-    );
-    setConceptSubMode('generate');
+      `${task.artifactName}灵感文创，${task.category}，材质：${task.materials.join('、')}，博物馆文创棚拍`;
+    const nextPresets = getProjectInpaintPresets(task);
+    const defaultInpaintKeep =
+      task.consistency.immutableElements[0] || `保持「${task.artifactName}」核心纹样与外轮廓锁定不变`;
+    const defaultPkgPrompt = `沿用「${task.artifactName}」主方案色卡与核心矢量纹样，高端博物馆文创${pkgBoxType}包装，${pkgCraft}，米白丝绸内衬，极简留白与朱砂小印章，棚拍柔和自然光`;
+    const defaultMvPrompt = `基于主方案（Seed ${task.consistency.seedLock}）生成严格等比例同源${mvLayout}，保持全部不可变元素零漂移，纯白底工业棚拍`;
+
+    // Restore per-project preserved workbench context so switching tabs/stages/projects never loses work!
+    let savedCtx: Partial<{
+      conceptSubMode: 'generate' | 'lighting' | 'typography' | 'inspiration';
+      deepenSubTab: 'multiview' | 'inpaint' | 'packaging' | 'bom' | '3d' | 'video' | 'group_compare';
+      promptText: string;
+      negativePrompt: string;
+      inpaintInstruction: string;
+      inpaintKeepText: string;
+      mvPrompt: string;
+      pkgPrompt: string;
+      useLineartControl: boolean;
+      useArtifactRef: boolean;
+    }> | null = null;
+    try {
+      const raw = sessionStorage.getItem(`boyun_ctx_${task.id}`);
+      if (raw) savedCtx = JSON.parse(raw);
+    } catch {
+      savedCtx = null;
+    }
+
+    setPromptText(savedCtx?.promptText ?? defaultPrompt);
+    if (savedCtx?.negativePrompt !== undefined) setNegativePrompt(savedCtx.negativePrompt);
+    setConceptSubMode(savedCtx?.conceptSubMode ?? 'generate');
+    setDeepenSubTab(savedCtx?.deepenSubTab ?? 'multiview');
+    if (savedCtx?.useLineartControl !== undefined) setUseLineartControl(savedCtx.useLineartControl);
+    if (savedCtx?.useArtifactRef !== undefined) setUseArtifactRef(savedCtx.useArtifactRef);
     setStarredConceptIds(task.concepts[0] ? [task.concepts[0].id] : []);
     setOnlyStarredConcepts(false);
     setKbTitle(`${task.title} · 定稿方案与参数`);
@@ -599,12 +633,9 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       `提取${task.artifactName}核心纹样与比例，线稿阶段导出 SVG 至 Illustrator 微调，深化阶段锁定产品特征档案生成同源四视角并输出分层 PSD 至 Photoshop 精修。`
     );
     setKbScope(task.authScope === 'project_only' ? 'restricted' : 'enterprise');
-    const nextPresets = getProjectInpaintPresets(task);
     setSelectedGlaze(nextPresets[0].id);
-    setInpaintInstruction(nextPresets[0].desc);
-    setInpaintKeepText(
-      task.consistency.immutableElements[0] || `保持「${task.artifactName}」核心纹样与外轮廓锁定不变`
-    );
+    setInpaintInstruction(savedCtx?.inpaintInstruction ?? nextPresets[0].desc);
+    setInpaintKeepText(savedCtx?.inpaintKeepText ?? defaultInpaintKeep);
     setInpaintResultUrl('');
     setInpaintHistory([]);
     setInpaintHistoryIdx(-1);
@@ -622,12 +653,8 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     setMvHistory([]);
     setInpaintMaskMode(true);
     setPkgHistory([]);
-    setPkgPrompt(
-      `沿用「${task.artifactName}」主方案色卡与核心矢量纹样，高端博物馆文创${pkgBoxType}包装，${pkgCraft}，米白丝绸内衬，极简留白与朱砂小印章，棚拍柔和自然光`
-    );
-    setMvPrompt(
-      `基于主方案（Seed ${task.consistency.seedLock}）生成严格等比例同源${mvLayout}，保持全部不可变元素零漂移，纯白底工业棚拍`
-    );
+    setPkgPrompt(savedCtx?.pkgPrompt ?? defaultPkgPrompt);
+    setMvPrompt(savedCtx?.mvPrompt ?? defaultMvPrompt);
     setShowVersionDiff(false);
     setArchivedDone(false);
     setMeetingFileUrl(null);
@@ -636,6 +663,42 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     setEditingPinId(null);
     setEditingImmutableIdx(null);
   }, [task.id]);
+
+  // Continuously persist active project context so switching stages / tabs never drops prompts or sub-tool position
+  useEffect(() => {
+    if (!task.id) return;
+    try {
+      sessionStorage.setItem(
+        `boyun_ctx_${task.id}`,
+        JSON.stringify({
+          conceptSubMode,
+          deepenSubTab,
+          promptText,
+          negativePrompt,
+          inpaintInstruction,
+          inpaintKeepText,
+          mvPrompt,
+          pkgPrompt,
+          useLineartControl,
+          useArtifactRef,
+        })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [
+    task.id,
+    conceptSubMode,
+    deepenSubTab,
+    promptText,
+    negativePrompt,
+    inpaintInstruction,
+    inpaintKeepText,
+    mvPrompt,
+    pkgPrompt,
+    useLineartControl,
+    useArtifactRef,
+  ]);
 
   useEffect(() => {
     if (reusedPromptBanner) {
@@ -1421,10 +1484,31 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   };
 
   const handleSelectMaster = (concept: ConceptVariant) => {
+    const masterSnap = {
+      id: `v-master-${Date.now()}`,
+      version: `v2.${(task.versions?.length || 0) + 1}`,
+      stage: 'concept' as DesignStage,
+      title: `锁定主方案 · ${concept.title}`,
+      image: concept.image,
+      modelId: concept.modelId,
+      author: currentUserName || assignee.name,
+      timestamp: '刚刚',
+      note: `锁定 Seed ${concept.seed}，已自动同步至 03 深化出图（三视图 / 局部重绘 / 包装延伸）上下文`,
+    };
+    if (concept.prompt) setPromptText(concept.prompt);
+    setMvPrompt(
+      `基于主方案「${concept.title}」（Seed ${concept.seed}）生成严格等比例同源${mvLayout}，延续「${(concept.prompt || task.artifactName).slice(0, 64)}」，保持全部不可变元素零漂移，纯白底工业棚拍`
+    );
+    setPkgPrompt(
+      `沿用主方案「${concept.title}」色卡与核心矢量纹样，高端博物馆文创${pkgBoxType}包装，${pkgCraft}，米白丝绸内衬，极简留白与朱砂小印章，棚拍柔和自然光`
+    );
+    setInpaintResultUrl('');
+    setInpaintApplied(false);
     onUpdateTask({
       ...task,
       stage: 'deepen',
       concepts: task.concepts.map((c) => ({ ...c, isMaster: c.id === concept.id })),
+      versions: [masterSnap, ...(task.versions || [])],
       consistency: {
         ...task.consistency,
         locked: true,
@@ -1433,7 +1517,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       },
     });
     onChangeStage('deepen');
-    onNotify(`已锁定主方案：${concept.title}`);
+    onNotify(`已锁定主方案「${concept.title}」，特征种子与提示词已自动带入深化出图`);
   };
 
   const handleQuickArchiveConcept = (c: ConceptVariant) => {
@@ -2468,6 +2552,52 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
           </button>
         </div>
       </header>
+
+      {/* Persistent Project Context & Cross-Stage Lineage Ribbon */}
+      <ProjectContextRibbon
+        task={task}
+        activeStage={activeStage}
+        masterConcept={masterConcept}
+        inpaintPreviewUrl={inpaintResultUrl}
+        activePrompt={promptText}
+        revisionNotes={revisionNotes}
+        onChangeStage={onChangeStage}
+        onOpenProjectBrief={() => setShowProjectBriefDrawer(true)}
+        onApplyRevisionToCurrentStep={(note) => {
+          if (activeStage === 'concept') {
+            setConceptSubMode('generate');
+            setPromptText((prev) =>
+              prev.includes(note.content) ? prev : `${prev}；按${note.source}修改：${note.content}`
+            );
+            onNotify(`已将「${note.source}」带入 02 概念生图提示词`);
+          } else if (activeStage === 'deepen' && deepenSubTab === 'packaging') {
+            setPkgPrompt((prev) =>
+              prev.includes(note.content) ? prev : `${prev}；按${note.source}调整：${note.content}`
+            );
+            onNotify(`已将「${note.source}」带入包装延伸提示词`);
+          } else if (activeStage === 'deepen' && deepenSubTab === 'multiview') {
+            setMvPrompt((prev) =>
+              prev.includes(note.content) ? prev : `${prev}；按${note.source}修正：${note.content}`
+            );
+            onNotify(`已将「${note.source}」带入同源四视角提示词`);
+          } else {
+            onChangeStage('deepen');
+            setDeepenSubTab('inpaint');
+            setInpaintInstruction(`按${note.source}修改：${note.content}`);
+            onNotify(`已直达 03 局部重绘并自动填入「${note.source}」修改指令`);
+          }
+        }}
+        onToggleRevisionResolved={(noteId) => {
+          saveRevisionNotes(
+            revisionNotes.map((n) => (n.id === noteId ? { ...n, resolved: !n.resolved } : n))
+          );
+        }}
+        onRollbackVersion={(versionId) => {
+          const target = task.versions.find((v) => v.id === versionId);
+          if (target) handleRollbackVersion(target);
+        }}
+        onPreviewImage={(src, title) => setLightbox({ src, title })}
+      />
 
       {/* Reused Knowledge Banner */}
       {reusedPromptBanner && (
@@ -3550,7 +3680,8 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
               </span>
             </div>
 
-            {conceptSubMode === 'lighting' ? (
+            {/* Keep Stage 02 sub-tools mounted via CSS hidden so switching tabs never loses conversation or draft state! */}
+            <div className={conceptSubMode === 'lighting' ? 'flex-1 flex overflow-hidden' : 'hidden'}>
               <MultiImageLightingPanel
                 key={task.id}
                 task={task}
@@ -3576,12 +3707,29 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                     aspectRatio: '1:1',
                     createdAt: '刚刚',
                   };
-                  onUpdateTask({ ...task, concepts: [newVariant, ...task.concepts] });
+                  const snap = {
+                    id: `v-lit-${Date.now()}`,
+                    version: `v2.${(task.versions?.length || 0) + 1}`,
+                    stage: 'concept' as DesignStage,
+                    title: `多图融图打光 · ${title}`,
+                    image: imageUrl,
+                    modelId: 'liblib' as ModelId,
+                    author: currentUserName || assignee.name,
+                    timestamp: '刚刚',
+                    note: prompt.slice(0, 90),
+                  };
+                  onUpdateTask({
+                    ...task,
+                    concepts: [newVariant, ...task.concepts],
+                    versions: [snap, ...(task.versions || [])],
+                  });
                   setConceptSubMode('generate');
-                  onNotify(`已持久化保存融图打光成果「${title}」到概念方案`);
+                  onNotify(`已保存融图打光成果「${title}」到概念方案与项目历史版本`);
                 }}
               />
-            ) : conceptSubMode === 'typography' ? (
+            </div>
+
+            <div className={conceptSubMode === 'typography' ? 'flex-1 flex overflow-hidden' : 'hidden'}>
               <ArtTypographyPanel
                 key={task.id}
                 task={task}
@@ -3605,12 +3753,29 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                     aspectRatio: '1:1',
                     createdAt: '刚刚',
                   };
-                  onUpdateTask({ ...task, concepts: [newVariant, ...task.concepts] });
+                  const snap = {
+                    id: `v-type-${Date.now()}`,
+                    version: `v2.${(task.versions?.length || 0) + 1}`,
+                    stage: 'concept' as DesignStage,
+                    title: `国风艺术字 · ${title}`,
+                    image: imageUrl,
+                    modelId: 'jimeng' as ModelId,
+                    author: currentUserName || assignee.name,
+                    timestamp: '刚刚',
+                    note: prompt.slice(0, 90),
+                  };
+                  onUpdateTask({
+                    ...task,
+                    concepts: [newVariant, ...task.concepts],
+                    versions: [snap, ...(task.versions || [])],
+                  });
                   setConceptSubMode('generate');
-                  onNotify(`已持久化保存艺术字「${title}」到当前项目概念方案`);
+                  onNotify(`已保存国风艺术字「${title}」到当前项目方案与历史版本`);
                 }}
               />
-            ) : conceptSubMode === 'inspiration' ? (
+            </div>
+
+            <div className={conceptSubMode === 'inspiration' ? 'flex-1 flex overflow-hidden' : 'hidden'}>
               <InspirationChatPanel
                 key={task.id}
                 task={task}
@@ -3619,10 +3784,12 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                 onApplyPrompt={(suggested) => {
                   setPromptText(suggested);
                   setConceptSubMode('generate');
-                  onNotify('已将 ChatGPT 创意提示词填入生图面板');
+                  onNotify('已将创意提示词同步至生图面板与项目上下文');
                 }}
               />
-            ) : (
+            </div>
+
+            {conceptSubMode === 'generate' && (
             <div className="flex-1 flex overflow-hidden">
             <aside className="w-[364px] shrink-0 bg-white border-r border-black/[0.07] p-5 overflow-y-auto space-y-4">
               <div className="flex items-center justify-between">
@@ -4101,6 +4268,43 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
         {activeStage === 'deepen' && (
           <>
             <aside className="w-[356px] shrink-0 bg-[#FCFBF8] border-r border-[#1C1917]/[0.07] p-5 overflow-y-auto space-y-5">
+              {/* Inherited Master Anchor from Stage 02 (Unifies 02 -> 03 Context!) */}
+              <div className="p-3 rounded-2xl bg-white border border-[#135B56]/20 shadow-[0_2px_10px_rgba(19,91,86,0.05)] flex items-center gap-3">
+                {masterConcept?.image || task.artifactImage ? (
+                  <img
+                    src={masterConcept?.image || task.artifactImage}
+                    alt={masterConcept?.title || task.title}
+                    onClick={() =>
+                      setLightbox({
+                        src: masterConcept?.image || task.artifactImage,
+                        title: `02 步锁定主方案 · ${masterConcept?.title || task.title}`,
+                      })
+                    }
+                    className="w-12 h-12 rounded-xl object-cover border border-black/[0.06] shrink-0 cursor-zoom-in"
+                  />
+                ) : null}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[#E9F3F1] text-[#135B56]">
+                      承接自 02 步主方案
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onChangeStage('concept')}
+                      className="text-[10.5px] text-[#7A756D] hover:text-[#135B56] hover:underline cursor-pointer shrink-0"
+                    >
+                      更换主方案
+                    </button>
+                  </div>
+                  <div className="text-xs font-semibold text-[#1A1816] truncate mt-1">
+                    {masterConcept?.title || task.title}
+                  </div>
+                  <div className="text-[10px] text-[#8C877E] font-mono truncate">
+                    Seed #{task.consistency.seedLock} · 特征档案已锁定
+                  </div>
+                </div>
+              </div>
+
               {/* Packaging Extension Prompt & Regeneration Console (surfaced at TOP when on packaging tab!) */}
               {deepenSubTab === 'packaging' && (
                 <div className="p-4 rounded-2xl bg-white border border-[#135B56]/25 shadow-[0_4px_18px_rgba(19,91,86,0.08)] space-y-3.5">
@@ -4351,6 +4555,33 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                       ))}
                     </div>
                   </div>
+
+                  {/* Unresolved Revision Notes Quick-Apply Strip (Closes Swimlane Step 10 Loop!) */}
+                  {revisionNotes.some((n) => !n.resolved) && (
+                    <div className="p-2.5 rounded-xl bg-[#FFFBEB] border border-[#F59E0B]/35 space-y-1.5">
+                      <div className="text-[10.5px] font-semibold text-[#B45309]">
+                        待处理修改意见（点击一键带入修改要求）
+                      </div>
+                      <div className="space-y-1 max-h-24 overflow-y-auto">
+                        {revisionNotes
+                          .filter((n) => !n.resolved)
+                          .map((note) => (
+                            <button
+                              key={note.id}
+                              type="button"
+                              onClick={() => {
+                                setInpaintInstruction(`按${note.source}修改：${note.content}`);
+                                onNotify(`已将「${note.source}」填入重绘指令`);
+                              }}
+                              className="w-full text-left px-2 py-1.5 rounded-lg bg-white/90 hover:bg-white border border-[#F59E0B]/25 text-[11px] text-[#78350F] line-clamp-2 cursor-pointer transition-colors"
+                            >
+                              <span className="font-semibold mr-1">[{note.source}]</span>
+                              {note.content}
+                            </button>
+                          ))}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Step 2: Explicit "what to change" */}
                   <div className="space-y-1">
@@ -5381,16 +5612,33 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                             </div>
                           </div>
                         </label>
-                        <button
-                          type="button"
-                          title="删除记录"
-                          onClick={() =>
-                            saveRevisionNotes(revisionNotes.filter((n) => n.id !== note.id))
-                          }
-                          className="p-1 text-[#9CA3AF] hover:text-[#B91C1C] cursor-pointer shrink-0"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {!note.resolved && (
+                            <button
+                              type="button"
+                              title="携带此意见跳转至 03 局部重绘直接修改"
+                              onClick={() => {
+                                onChangeStage('deepen');
+                                setDeepenSubTab('inpaint');
+                                setInpaintInstruction(`按${note.source}修改：${note.content}`);
+                                onNotify(`已携带「${note.source}」直达 03 局部重绘`);
+                              }}
+                              className="px-2 py-1 rounded-lg bg-[#E9F3F1] hover:bg-[#DCECE9] text-[#135B56] text-[10px] font-medium cursor-pointer"
+                            >
+                              去修改
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            title="删除记录"
+                            onClick={() =>
+                              saveRevisionNotes(revisionNotes.filter((n) => n.id !== note.id))
+                            }
+                            className="p-1 text-[#9CA3AF] hover:text-[#B91C1C] cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -5403,6 +5651,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                       className="w-[114px] shrink-0"
                       options={[
                         { value: '博物馆意见', label: '博物馆意见' },
+                        { value: '样品反馈', label: '样品反馈' },
                         { value: '设计复盘', label: '设计复盘' },
                         { value: '内部反馈', label: '内部反馈' },
                       ]}
@@ -5452,6 +5701,186 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                     >
                       添加
                     </button>
+                  </div>
+                </div>
+
+                {/* Swimlane Step 12/14: Sample Photo & Feedback Traceability (First / Second Sample -> Back to 03 Deepen Loop) */}
+                <div className="pt-4 border-t border-black/[0.06] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-[#111318] flex items-center gap-1.5">
+                      <Package className="w-3.5 h-3.5 text-[#0F5F5B]" />
+                      打样样品留痕与版本关联（首样 / 二样）
+                    </span>
+                    <span className="text-[11px] text-[#868C98]">
+                      {(task.sampleRecords || []).length} 条样品记录
+                    </span>
+                  </div>
+
+                  {(task.sampleRecords || []).length > 0 && (
+                    <div className="space-y-2 max-h-44 overflow-y-auto">
+                      {(task.sampleRecords || []).map((sr) => (
+                        <div
+                          key={sr.id}
+                          className="p-2.5 rounded-xl bg-[#FAFBFD] border border-black/[0.06] flex items-start gap-2.5 text-xs"
+                        >
+                          {sr.photoUrl ? (
+                            <img
+                              src={sr.photoUrl}
+                              alt={sr.round}
+                              onClick={() => setLightbox({ src: sr.photoUrl!, title: `${sr.round}样品照片 · ${sr.linkedVersion}` })}
+                              className="w-11 h-11 rounded-lg object-cover border border-black/[0.08] shrink-0 cursor-zoom-in"
+                            />
+                          ) : (
+                            <div className="w-11 h-11 rounded-lg bg-[#EFECE5] text-[#8C877E] text-[10px] flex items-center justify-center shrink-0">
+                              无图
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[#EBF5F4] text-[#0F5F5B]">
+                                {sr.round}
+                              </span>
+                              <span className="text-[10px] font-mono text-[#868C98]">
+                                关联 {sr.linkedVersion}
+                              </span>
+                              <span
+                                className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${
+                                  sr.status === '已确认'
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-amber-50 text-amber-700'
+                                }`}
+                              >
+                                {sr.status}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-[#111318] leading-relaxed">{sr.feedback}</p>
+                            <div className="flex items-center gap-1.5 pt-0.5">
+                              {sr.status === '需修改' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const noteContent = `[${sr.round}] ${sr.feedback}`;
+                                    if (!revisionNotes.some((r) => r.content === noteContent)) {
+                                      saveRevisionNotes([
+                                        {
+                                          id: `rev-sample-${Date.now()}`,
+                                          source: '样品反馈',
+                                          content: noteContent,
+                                          versionRef: sr.linkedVersion,
+                                          resolved: false,
+                                        },
+                                        ...revisionNotes,
+                                      ]);
+                                    }
+                                    onChangeStage('deepen');
+                                    setDeepenSubTab('inpaint');
+                                    setInpaintInstruction(`按${sr.round}样品反馈修改：${sr.feedback}`);
+                                    onNotify(`已带入「${sr.round}」反馈跳回 03 深化局部重绘`);
+                                  }}
+                                  className="px-2 py-0.5 rounded-md bg-[#E9F3F1] hover:bg-[#DCECE9] text-[#135B56] text-[10px] font-medium cursor-pointer"
+                                >
+                                  按样品反馈返工 → 03 修改
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = (task.sampleRecords || []).map((x) =>
+                                    x.id === sr.id
+                                      ? { ...x, status: x.status === '已确认' ? ('需修改' as const) : ('已确认' as const) }
+                                      : x
+                                  );
+                                  onUpdateTask({ ...task, sampleRecords: next });
+                                }}
+                                className="px-2 py-0.5 rounded-md border border-black/[0.08] bg-white hover:bg-[#F4F1EA] text-[10px] text-[#5C5954] cursor-pointer"
+                              >
+                                {sr.status === '已确认' ? '改为需修改' : '确认样品通过'}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="space-y-2 p-2.5 rounded-xl bg-[#FAF8F4] border border-[#1C1917]/[0.07]">
+                    <div className="flex items-center gap-1.5">
+                      <StudioSelect
+                        value={sampleRound}
+                        onChange={(v) => setSampleRound(v as '首次打样' | '二次打样' | '终审样品')}
+                        size="sm"
+                        className="w-[104px] shrink-0"
+                        options={[
+                          { value: '首次打样', label: '首次打样' },
+                          { value: '二次打样', label: '二次打样' },
+                          { value: '终审样品', label: '终审样品' },
+                        ]}
+                      />
+                      <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#1C1917]/[0.1] bg-white hover:border-[#135B56] text-[11px] text-[#5C5954] cursor-pointer shrink-0">
+                        <Upload className="w-3 h-3 text-[#135B56]" />
+                        {samplePhotoUrl ? '已传样品照' : '上传样品照'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            try {
+                              const up = await api.uploadFile(f);
+                              setSamplePhotoUrl(up.url);
+                              onNotify('样品照片已上传，录入反馈后点击登记即可关联当前定稿版本');
+                            } catch {
+                              const reader = new FileReader();
+                              reader.onload = () => setSamplePhotoUrl(String(reader.result || ''));
+                              reader.readAsDataURL(f);
+                            }
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                      {samplePhotoUrl && (
+                        <img
+                          src={samplePhotoUrl}
+                          alt="样品预览"
+                          className="w-7 h-7 rounded-lg object-cover border border-black/[0.08] shrink-0"
+                        />
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={sampleFeedback}
+                        onChange={(e) => setSampleFeedback(e.target.value)}
+                        placeholder="记录实样色差、尺寸、工艺反馈（如：釉色偏深、金边略宽0.3mm）..."
+                        className="flex-1 px-2.5 py-1.5 rounded-xl border border-[#1C1917]/[0.1] bg-white text-xs focus:outline-none focus:border-[#135B56]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!sampleFeedback.trim()) return;
+                          const rec = {
+                            id: `smp-${Date.now()}`,
+                            round: sampleRound,
+                            photoUrl: samplePhotoUrl || undefined,
+                            feedback: sampleFeedback.trim(),
+                            status: sampleRound === '终审样品' ? ('已确认' as const) : ('需修改' as const),
+                            linkedVersion: task.versions[0]?.version || 'v1.0',
+                            createdAt: '刚刚',
+                          };
+                          onUpdateTask({
+                            ...task,
+                            sampleRecords: [rec, ...(task.sampleRecords || [])],
+                          });
+                          setSampleFeedback('');
+                          setSamplePhotoUrl('');
+                          onNotify(`已登记「${rec.round}」样品记录并关联定稿 ${rec.linkedVersion}`);
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl bg-[#135B56] hover:bg-[#0D4642] text-white text-xs font-medium cursor-pointer shrink-0"
+                      >
+                        登记
+                      </button>
+                    </div>
                   </div>
                 </div>
 
