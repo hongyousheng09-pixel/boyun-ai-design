@@ -63,7 +63,11 @@ import { ImageLightbox } from './ImageLightbox';
 import { StudioSelect } from './StudioSelect';
 import { ZoomPanImage } from './ZoomPanImage';
 import { WorkbenchModelSwitcher, type ThinkingEffort } from './WorkbenchModelSwitcher';
-import { ProjectContextRibbon } from './ProjectContextRibbon';
+import {
+  ProjectAssetDrawer,
+  type HandoffTarget,
+  type ProjectAssetItem,
+} from './ProjectAssetDrawer';
 import { api } from '../api';
 import { MultiImageLightingPanel } from './studio/MultiImageLightingPanel';
 import { ArtTypographyPanel } from './studio/ArtTypographyPanel';
@@ -562,26 +566,20 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   const [samplePhotoUrl, setSamplePhotoUrl] = useState('');
   const [showVersionDiff, setShowVersionDiff] = useState(false);
 
-  const defaultRevisionNotes: RevisionNote[] = [
-    {
-      id: `rev-def-1-${task.id}`,
-      source: '博物馆意见',
-      content: `围绕「${task.artifactName}」核心纹样比例微调边缘细节，确保贴合${task.museum}原作气韵`,
-      versionRef: task.versions[0]?.version || 'v1.0',
-      resolved: true,
-    },
-    {
-      id: `rev-def-2-${task.id}`,
-      source: '设计复盘',
-      content: `交付规格已按「${task.constraints}」完成核对，材质工艺同步记录至组件拆分清单`,
-      versionRef: task.versions[0]?.version || 'v1.0',
-      resolved: false,
-    },
-  ];
-  const revisionNotes: RevisionNote[] = task.revisionNotes ?? defaultRevisionNotes;
+  // Real revision notes only (zero fake placeholder notes!)
+  const revisionNotes: RevisionNote[] = task.revisionNotes ?? [];
   const saveRevisionNotes = (next: RevisionNote[]) => {
     onUpdateTask({ ...task, revisionNotes: next });
   };
+
+  // Option 1: True cross-step asset handoff & collapsible Project Asset + Real Feedback Drawer
+  const [assetDrawerOpen, setAssetDrawerOpen] = useState(false);
+  const [assetDrawerTab, setAssetDrawerTab] = useState<'assets' | 'notes'>('assets');
+  const [inpaintSourceOverride, setInpaintSourceOverride] = useState<string>('');
+  const [pkgArtTypoOverlay, setPkgArtTypoOverlay] = useState<{ title: string; url: string } | null>(null);
+  const [videoSourceOverride, setVideoSourceOverride] = useState<string>('');
+  const [bomSourceOverride, setBomSourceOverride] = useState<string>('');
+  const [multiviewStaleForMaster, setMultiviewStaleForMaster] = useState<boolean>(false);
 
   // Generation Task Queue (status, error, retry)
   const [jobs, setJobs] = useState<GenJob[]>([]);
@@ -638,6 +636,12 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     setInpaintKeepText(savedCtx?.inpaintKeepText ?? defaultInpaintKeep);
     setInpaintResultUrl('');
     setInpaintHistory([]);
+    setInpaintSourceOverride('');
+    setVideoSourceOverride('');
+    setBomSourceOverride('');
+    setMultiviewStaleForMaster(false);
+    const autoTypo = task.concepts.find((c) => c.styleTag.includes('艺术字'));
+    setPkgArtTypoOverlay(autoTypo ? { title: autoTypo.title, url: autoTypo.image } : null);
     setInpaintHistoryIdx(-1);
     setInpaintApplied(false);
     setHasPaintedMask(false);
@@ -1504,6 +1508,8 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     );
     setInpaintResultUrl('');
     setInpaintApplied(false);
+    const switchedToDifferentMaster = task.consistency.masterConceptId !== concept.id;
+    setMultiviewStaleForMaster(switchedToDifferentMaster);
     onUpdateTask({
       ...task,
       stage: 'deepen',
@@ -1819,6 +1825,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     const baseSrc =
       (inpaintHistoryIdx >= 0 && inpaintHistory[inpaintHistoryIdx]?.url) ||
       inpaintResultUrl ||
+      inpaintSourceOverride ||
       masterConcept?.image ||
       task.inpaintBeforeImage ||
       task.artifactImage;
@@ -2028,6 +2035,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       );
       onNotify(msg);
     } finally {
+      setMultiviewStaleForMaster(false);
       setIsGeneratingMv(false);
     }
   };
@@ -2387,6 +2395,166 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     );
   }
 
+  // Aggregate all real images in this project for unified handoff
+  const projectAssetItems: ProjectAssetItem[] = (() => {
+    const seen = new Set<string>();
+    const list: ProjectAssetItem[] = [];
+    const push = (item: ProjectAssetItem) => {
+      if (!item.url || seen.has(item.url)) return;
+      seen.add(item.url);
+      list.push(item);
+    };
+    const latestInpaint = inpaintResultUrl || task.inpaintAfterImage;
+    if (latestInpaint) {
+      push({ id: 'asset-inpaint', label: '最新局部重绘稿', tag: '03 局部重绘', url: latestInpaint });
+    }
+    if (masterConcept?.image) {
+      push({
+        id: `asset-master-${masterConcept.id}`,
+        label: masterConcept.title,
+        tag: '02 定稿主方案',
+        url: masterConcept.image,
+        isTypography: masterConcept.styleTag.includes('艺术字'),
+      });
+    }
+    for (const c of task.concepts || []) {
+      push({
+        id: `asset-c-${c.id}`,
+        label: c.title,
+        tag: c.styleTag.includes('艺术字') ? '02 国风艺术字' : c.styleTag.includes('融图') ? '02 多图融图' : '02 概念方案',
+        url: c.image,
+        isTypography: c.styleTag.includes('艺术字'),
+      });
+    }
+    if (task.multiviewImage) {
+      push({ id: 'asset-mv', label: '同源四视角工程图', tag: '03 三视图', url: task.multiviewImage });
+    }
+    if (task.packagingImage) {
+      push({ id: 'asset-pkg', label: '礼盒包装延伸图', tag: '03 包装延伸', url: task.packagingImage });
+    }
+    if (task.lineartImage) {
+      push({ id: 'asset-lineart', label: '提取轮廓线稿', tag: '01 线稿', url: task.lineartImage, isLineart: true });
+    }
+    if (task.artifactImage) {
+      push({ id: 'asset-artifact', label: task.artifactName, tag: '文物原型', url: task.artifactImage });
+    }
+    return list;
+  })();
+
+  const handleHandoffAsset = async (target: HandoffTarget, asset: ProjectAssetItem) => {
+    if (target === 'psd') {
+      try {
+        onNotify(`正在为「${asset.label}」生成独立分层 PSD...`);
+        const res = await buildSingleImagePsdBuffer({
+          imageSrc: asset.url,
+          layerTitle: asset.label,
+          projectTitle: task.title,
+          task,
+          sizePx: 2048,
+          dpi: 300,
+          isLineart: asset.isLineart,
+          includeAnnotation: true,
+        });
+        const blob = new Blob([res.buffer], { type: 'image/vnd.adobe.photoshop' });
+        const safe = `${task.code}_${asset.label.slice(0, 14).replace(/[\\/:*?"<>|]/g, '_')}.psd`;
+        triggerBlobDownload(blob, safe);
+        onNotify(`已导出「${asset.label}」独立分层 PSD（共 ${res.layerCount} 个图层，画面无叠加）`);
+      } catch (err) {
+        onNotify(err instanceof Error ? `导出失败：${err.message}` : '导出失败');
+      }
+      return;
+    }
+
+    if (target === 'inpaint') {
+      setInpaintSourceOverride(asset.url);
+      setInpaintResultUrl('');
+      setInpaintApplied(false);
+      setInpaintMaskMode(true);
+      onChangeStage('deepen');
+      setDeepenSubTab('inpaint');
+      onNotify(`已将「${asset.label}」带入 03 局部重绘作为底图`);
+      return;
+    }
+
+    if (target === 'multiview') {
+      setMvPrompt(
+        `基于「${asset.label}」（Seed ${task.consistency.seedLock}）生成严格等比例同源${mvLayout}，保持全部核心纹样与材质结构零漂移，纯白底工业棚拍`
+      );
+      setBomSourceOverride(asset.url);
+      setMultiviewStaleForMaster(true);
+      onChangeStage('deepen');
+      setDeepenSubTab('multiview');
+      onNotify(`已将「${asset.label}」带入 03 同源四视角，点击左侧「重新生成」即可按此图出图`);
+      return;
+    }
+
+    if (target === 'packaging') {
+      if (asset.isTypography || asset.isLineart) {
+        setPkgArtTypoOverlay({ title: asset.label, url: asset.url });
+        setPkgPrompt((prev) =>
+          prev.includes(asset.label)
+            ? prev
+            : `${prev}；封面烫金融入「${asset.label}」视觉主题排版`
+        );
+        onNotify(`已将「${asset.label}」贴入 03 包装延伸参考`);
+      } else {
+        setPkgPrompt(
+          `沿用「${asset.label}」主体色卡与核心纹样，高端博物馆文创${pkgBoxType}包装，${pkgCraft}，米白丝绸内衬，极简留白与朱砂印章，棚拍柔和自然光`
+        );
+        onNotify(`已将「${asset.label}」带入 03 包装延伸`);
+      }
+      onChangeStage('deepen');
+      setDeepenSubTab('packaging');
+      return;
+    }
+
+    if (target === 'video') {
+      setVideoSourceOverride(asset.url);
+      onChangeStage('deepen');
+      setDeepenSubTab('video');
+      onNotify(`已将「${asset.label}」带入 03 动态视频首帧`);
+    }
+  };
+
+  const handleApplyRevisionNote = (note: RevisionNote) => {
+    if (activeStage === 'concept') {
+      setConceptSubMode('generate');
+      setPromptText((prev) =>
+        prev.includes(note.content) ? prev : `${prev}；按${note.source}修改：${note.content}`
+      );
+      onNotify(`已将「${note.source}」带入 02 概念生图提示词`);
+    } else if (activeStage === 'deepen' && deepenSubTab === 'packaging') {
+      setPkgPrompt((prev) =>
+        prev.includes(note.content) ? prev : `${prev}；按${note.source}调整：${note.content}`
+      );
+      onNotify(`已将「${note.source}」带入包装延伸提示词`);
+    } else if (activeStage === 'deepen' && deepenSubTab === 'multiview') {
+      setMvPrompt((prev) =>
+        prev.includes(note.content) ? prev : `${prev}；按${note.source}修正：${note.content}`
+      );
+      onNotify(`已将「${note.source}」带入同源四视角提示词`);
+    } else {
+      onChangeStage('deepen');
+      setDeepenSubTab('inpaint');
+      setInpaintInstruction(`按${note.source}修改：${note.content}`);
+      onNotify(`已直达 03 局部重绘并自动填入「${note.source}」修改指令`);
+    }
+  };
+
+  const handleAddRevisionNote = (source: string, content: string) => {
+    const newNote: RevisionNote = {
+      id: `rev-${Date.now()}`,
+      source,
+      author: currentUserName || assignee.name,
+      createdAt: '刚刚',
+      content,
+      versionRef: task.versions[0]?.version || 'v1.0',
+      resolved: false,
+    };
+    saveRevisionNotes([newNote, ...revisionNotes]);
+    onNotify(`${newNote.author} 已提交「${source}」修改意见`);
+  };
+
   return (
     <div className="h-screen flex flex-col overflow-hidden bg-[#F5F3EE] relative">
       {/* Hidden SVG Smooth Paper-Ink Edge Filter for Clean Lineart Overlay */}
@@ -2521,6 +2689,22 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
           />
           <button
             type="button"
+            onClick={() => {
+              setAssetDrawerTab('assets');
+              setAssetDrawerOpen(true);
+            }}
+            className="relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#1C1917]/[0.09] bg-white hover:bg-[#FAF9F5] text-xs font-medium text-[#5C5954] hover:text-[#1A1816] cursor-pointer transition-all shadow-[0_1px_2px_rgba(28,25,23,0.03)]"
+          >
+            <Layers className="w-3.5 h-3.5 text-[#135B56]" />
+            素材与批注
+            {revisionNotes.filter((n) => !n.resolved).length > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-[#FEF3C7] text-[#B45309] text-[10px] font-semibold">
+                {revisionNotes.filter((n) => !n.resolved).length}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
             onClick={() => setShowProjectBriefDrawer(true)}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#1C1917]/[0.09] bg-white hover:bg-[#FAF9F5] text-xs font-medium text-[#5C5954] hover:text-[#1A1816] cursor-pointer transition-all shadow-[0_1px_2px_rgba(28,25,23,0.03)]"
           >
@@ -2552,52 +2736,6 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
           </button>
         </div>
       </header>
-
-      {/* Persistent Project Context & Cross-Stage Lineage Ribbon */}
-      <ProjectContextRibbon
-        task={task}
-        activeStage={activeStage}
-        masterConcept={masterConcept}
-        inpaintPreviewUrl={inpaintResultUrl}
-        activePrompt={promptText}
-        revisionNotes={revisionNotes}
-        onChangeStage={onChangeStage}
-        onOpenProjectBrief={() => setShowProjectBriefDrawer(true)}
-        onApplyRevisionToCurrentStep={(note) => {
-          if (activeStage === 'concept') {
-            setConceptSubMode('generate');
-            setPromptText((prev) =>
-              prev.includes(note.content) ? prev : `${prev}；按${note.source}修改：${note.content}`
-            );
-            onNotify(`已将「${note.source}」带入 02 概念生图提示词`);
-          } else if (activeStage === 'deepen' && deepenSubTab === 'packaging') {
-            setPkgPrompt((prev) =>
-              prev.includes(note.content) ? prev : `${prev}；按${note.source}调整：${note.content}`
-            );
-            onNotify(`已将「${note.source}」带入包装延伸提示词`);
-          } else if (activeStage === 'deepen' && deepenSubTab === 'multiview') {
-            setMvPrompt((prev) =>
-              prev.includes(note.content) ? prev : `${prev}；按${note.source}修正：${note.content}`
-            );
-            onNotify(`已将「${note.source}」带入同源四视角提示词`);
-          } else {
-            onChangeStage('deepen');
-            setDeepenSubTab('inpaint');
-            setInpaintInstruction(`按${note.source}修改：${note.content}`);
-            onNotify(`已直达 03 局部重绘并自动填入「${note.source}」修改指令`);
-          }
-        }}
-        onToggleRevisionResolved={(noteId) => {
-          saveRevisionNotes(
-            revisionNotes.map((n) => (n.id === noteId ? { ...n, resolved: !n.resolved } : n))
-          );
-        }}
-        onRollbackVersion={(versionId) => {
-          const target = task.versions.find((v) => v.id === versionId);
-          if (target) handleRollbackVersion(target);
-        }}
-        onPreviewImage={(src, title) => setLightbox({ src, title })}
-      />
 
       {/* Reused Knowledge Banner */}
       {reusedPromptBanner && (
@@ -4253,6 +4391,70 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                             </button>
                           </div>
                         </div>
+
+                        {/* Direct Step-to-Step Handoff Bar on Every Stage 02 Card */}
+                        <div className="px-4 py-2 bg-[#FAF8F4] border-t border-[#1C1917]/[0.05] flex items-center justify-between gap-1.5 text-[10.5px]">
+                          <span className="text-[#8C877E] shrink-0">直接送往</span>
+                          <div className="flex items-center gap-1 flex-wrap justify-end">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleHandoffAsset('inpaint', {
+                                  id: c.id,
+                                  label: c.title,
+                                  tag: c.styleTag,
+                                  url: c.image,
+                                })
+                              }
+                              className="px-2 py-0.5 rounded-md bg-white border border-[#1C1917]/[0.08] text-[#4B4843] hover:border-[#135B56] hover:text-[#135B56] cursor-pointer transition-colors"
+                            >
+                              局部重绘
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleHandoffAsset('multiview', {
+                                  id: c.id,
+                                  label: c.title,
+                                  tag: c.styleTag,
+                                  url: c.image,
+                                })
+                              }
+                              className="px-2 py-0.5 rounded-md bg-white border border-[#1C1917]/[0.08] text-[#4B4843] hover:border-[#135B56] hover:text-[#135B56] cursor-pointer transition-colors"
+                            >
+                              出三视图
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleHandoffAsset('packaging', {
+                                  id: c.id,
+                                  label: c.title,
+                                  tag: c.styleTag,
+                                  url: c.image,
+                                  isTypography: c.styleTag.includes('艺术字'),
+                                })
+                              }
+                              className="px-2 py-0.5 rounded-md bg-white border border-[#1C1917]/[0.08] text-[#4B4843] hover:border-[#135B56] hover:text-[#135B56] cursor-pointer transition-colors"
+                            >
+                              {c.styleTag.includes('艺术字') ? '贴到包装' : '延包装'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleHandoffAsset('video', {
+                                  id: c.id,
+                                  label: c.title,
+                                  tag: c.styleTag,
+                                  url: c.image,
+                                })
+                              }
+                              className="px-2 py-0.5 rounded-md bg-white border border-[#1C1917]/[0.08] text-[#4B4843] hover:border-[#135B56] hover:text-[#135B56] cursor-pointer transition-colors"
+                            >
+                              做视频
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     );
                   })}
@@ -4317,6 +4519,28 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                       沿用主色卡
                     </span>
                   </div>
+
+                  {/* Inherited Art Typography from Stage 02 (if created or handed off!) */}
+                  {pkgArtTypoOverlay && (
+                    <div className="p-2 rounded-xl bg-[#FAF8F4] border border-[#135B56]/25 flex items-center gap-2.5">
+                      <img
+                        src={pkgArtTypoOverlay.url}
+                        alt={pkgArtTypoOverlay.title}
+                        className="w-9 h-9 rounded-lg object-cover border border-black/[0.08] shrink-0 bg-white"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[10px] font-semibold text-[#135B56]">已承接 02 步视觉/艺术字</div>
+                        <div className="text-[11px] text-[#1A1816] truncate">{pkgArtTypoOverlay.title}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPkgArtTypoOverlay(null)}
+                        className="text-[10px] text-[#8C877E] hover:text-[#B91C1C] cursor-pointer shrink-0"
+                      >
+                        移除
+                      </button>
+                    </div>
+                  )}
 
                   {/* Box Structure */}
                   <div className="space-y-1.5">
@@ -4897,6 +5121,20 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
 
               {deepenSubTab === 'multiview' && (
                 <div className="w-full space-y-3">
+                  {multiviewStaleForMaster && (
+                    <div className="px-4 py-2.5 rounded-2xl bg-[#FFFBEB] border border-[#F59E0B]/40 flex items-center justify-between gap-3 text-xs text-[#92400E]">
+                      <span>
+                        已切换新主方案「{masterConcept?.title || task.title}」，下方三视图仍为上一方案的历史图，请点击左侧「按提示词重新生成三视图」同步为当前主方案同源图。
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setMultiviewStaleForMaster(false)}
+                        className="text-[11px] font-medium text-[#B45309] hover:underline shrink-0 cursor-pointer"
+                      >
+                        知道了
+                      </button>
+                    </div>
+                  )}
                   <div className="w-full studio-card rounded-[22px] p-5">
                     <ZoomPanImage
                       src={task.multiviewImage}
@@ -5075,7 +5313,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                       src={
                         inpaintResultUrl || (inpaintApplied && task.inpaintAfterImage)
                           ? inpaintResultUrl || task.inpaintAfterImage
-                          : masterConcept?.image || task.inpaintBeforeImage
+                          : inpaintSourceOverride || masterConcept?.image || task.inpaintBeforeImage
                       }
                       alt="局部重绘结果"
                       className="w-full h-full object-cover transition-all duration-300"
@@ -5087,7 +5325,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                           style={{ clipPath: `inset(0 ${100 - inpaintSplit}% 0 0)` }}
                         >
                           <img
-                            src={masterConcept?.image || task.inpaintBeforeImage}
+                            src={inpaintSourceOverride || masterConcept?.image || task.inpaintBeforeImage}
                             alt="主方案原稿"
                             className="w-full h-full object-cover"
                           />
@@ -5331,6 +5569,39 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                       </div>
                     </div>
                   )}
+
+                  {/* Direct Next-Step Handoff Bar for Inpainted Output */}
+                  {(inpaintResultUrl || task.inpaintAfterImage) && (
+                    <div className="bg-white/95 rounded-2xl border border-[#135B56]/20 p-3 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+                      <span className="text-[11px] font-medium text-[#135B56]">
+                        基于当前重绘结果直接接力下一步：
+                      </span>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {[
+                          { target: 'multiview' as HandoffTarget, text: '→ 出三视图' },
+                          { target: 'packaging' as HandoffTarget, text: '→ 延包装' },
+                          { target: 'video' as HandoffTarget, text: '→ 做视频' },
+                          { target: 'psd' as HandoffTarget, text: '→ 单下 PSD' },
+                        ].map((act) => (
+                          <button
+                            key={act.target}
+                            type="button"
+                            onClick={() =>
+                              handleHandoffAsset(act.target, {
+                                id: 'inpaint-latest',
+                                label: `局部重绘_${activeGlazeObj.name}`,
+                                tag: '03 局部重绘',
+                                url: inpaintResultUrl || task.inpaintAfterImage,
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-[#E9F3F1] hover:bg-[#135B56] hover:text-white text-[#135B56] text-[11px] font-medium cursor-pointer transition-colors"
+                          >
+                            {act.text}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -5390,7 +5661,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                 <ExplodedBomPanel
                   key={task.id}
                   task={task}
-                  masterImage={masterConcept?.image || task.artifactImage}
+                  masterImage={bomSourceOverride || inpaintResultUrl || masterConcept?.image || task.artifactImage}
                   onNotify={onNotify}
                 />
               )}
@@ -5403,7 +5674,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                 <ProductVideoPanel
                   key={task.id}
                   task={task}
-                  masterImage={masterConcept?.image || task.artifactImage}
+                  masterImage={videoSourceOverride || inpaintResultUrl || masterConcept?.image || task.artifactImage}
                   onNotify={onNotify}
                 />
               )}
@@ -5433,7 +5704,11 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                     {[
                       { label: '01 定稿主方案', img: masterConcept?.image || task.artifactImage, filter: 'none' },
                       { label: '02 同源三视图与结构', img: task.multiviewImage, filter: 'none' },
-                      { label: `03 局部重绘 (${activeGlazeObj.name})`, img: masterConcept?.image || task.inpaintBeforeImage, filter: activeGlazeObj.cssFilter },
+                      {
+                        label: `03 局部重绘 (${activeGlazeObj.name})`,
+                        img: inpaintResultUrl || task.inpaintAfterImage || masterConcept?.image || task.inpaintBeforeImage,
+                        filter: inpaintResultUrl || task.inpaintAfterImage ? 'none' : activeGlazeObj.cssFilter,
+                      },
                       { label: '04 礼盒包装视觉', img: task.packagingImage, filter: 'none' },
                     ].map((card) => (
                       <div
@@ -5663,18 +5938,8 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && newRevisionText.trim()) {
                           e.preventDefault();
-                          saveRevisionNotes([
-                            {
-                              id: `rev-${Date.now()}`,
-                              source: newRevisionSource,
-                              content: newRevisionText.trim(),
-                              versionRef: task.versions[0]?.version || 'v1.0',
-                              resolved: false,
-                            },
-                            ...revisionNotes,
-                          ]);
+                          handleAddRevisionNote(newRevisionSource, newRevisionText.trim());
                           setNewRevisionText('');
-                          onNotify('已登记修改意见记录');
                         }
                       }}
                       placeholder="录入修改意见，回车添加..."
@@ -6577,6 +6842,28 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
           onClose={() => setLightbox(null)}
         />
       )}
+
+      <ProjectAssetDrawer
+        open={assetDrawerOpen}
+        initialTab={assetDrawerTab}
+        task={task}
+        assets={projectAssetItems}
+        revisionNotes={revisionNotes}
+        currentUserName={currentUserName || assignee.name}
+        onClose={() => setAssetDrawerOpen(false)}
+        onHandoff={handleHandoffAsset}
+        onPreviewImage={(src, title) => setLightbox({ src, title })}
+        onAddRevisionNote={handleAddRevisionNote}
+        onToggleRevisionResolved={(noteId) => {
+          saveRevisionNotes(
+            revisionNotes.map((n) => (n.id === noteId ? { ...n, resolved: !n.resolved } : n))
+          );
+        }}
+        onDeleteRevisionNote={(noteId) => {
+          saveRevisionNotes(revisionNotes.filter((n) => n.id !== noteId));
+        }}
+        onApplyRevisionToCurrentStep={handleApplyRevisionNote}
+      />
     </div>
   );
 };

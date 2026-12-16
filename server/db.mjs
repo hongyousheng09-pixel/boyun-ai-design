@@ -228,6 +228,28 @@ function migrateLegacySeedVersions() {
 
 migrateLegacySeedVersions();
 
+// Fix legacy task-03 default master mismatch so master concept matches multiview_landscape_tea.jpg (egg-shaped quick tea set)
+function migrateTask03ConsistentMaster() {
+  try {
+    const row = db.prepare("SELECT payload_json FROM tasks WHERE id = 'task-03'").get();
+    if (!row?.payload_json) return;
+    const obj = JSON.parse(row.payload_json);
+    if (obj?.consistency?.masterConceptId === 'c-301') {
+      const seedTask03 = SEED_TASKS.find((t) => t.id === 'task-03');
+      if (seedTask03) {
+        obj.concepts = seedTask03.concepts;
+        obj.consistency = seedTask03.consistency;
+        obj.inpaintBeforeImage = seedTask03.inpaintBeforeImage;
+        db.prepare("UPDATE tasks SET payload_json = ? WHERE id = 'task-03'").run(JSON.stringify(obj));
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+migrateTask03ConsistentMaster();
+
 export function rowToUser(row) {
   if (!row) return null;
   return {

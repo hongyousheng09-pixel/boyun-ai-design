@@ -138,6 +138,8 @@ export interface ElementPin {
 export interface RevisionNote {
   id: string;
   source: string;
+  author?: string;
+  createdAt?: string;
   content: string;
   versionRef: string;
   resolved: boolean;
