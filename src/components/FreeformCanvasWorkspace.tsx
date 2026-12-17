@@ -24,12 +24,14 @@ import {
   Package,
   Palette,
   Plus,
+  Redo2,
   RefreshCw,
   ShieldCheck,
   Sparkles,
   Star,
   Target,
   Trash2,
+  Undo2,
   Upload,
   Wand2,
   X,
@@ -174,11 +176,89 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const [edges, setEdges] = useState<CanvasEdge[]>(initialGraph.edges);
   const nodesRef = useRef<CanvasNode[]>(nodes);
   nodesRef.current = nodes;
+  const edgesRef = useRef<CanvasEdge[]>(edges);
+  edgesRef.current = edges;
   const taskRef = useRef<DesignTask>(task);
   taskRef.current = task;
   const isMountedRef = useRef<boolean>(true);
   const deletedNodeIdsRef = useRef<Set<string>>(new Set());
   const dragDepthRef = useRef<number>(0);
+
+  // Supervisor read-only review protection
+  const isReviewingOthers =
+    currentUserRole === 'lead' && !isQuickMode && Boolean(currentUserId) && task.assigneeId !== currentUserId;
+  const [reviewOnlyMode, setReviewOnlyMode] = useState<boolean>(isReviewingOthers);
+  useEffect(() => {
+    setReviewOnlyMode(isReviewingOthers);
+  }, [task.id, isReviewingOthers]);
+
+  // 40-Step Canvas Undo / Redo History Stack (Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y)
+  type CanvasHistoryEntry = { label: string; nodes: CanvasNode[]; edges: CanvasEdge[] };
+  const undoStackRef = useRef<CanvasHistoryEntry[]>([]);
+  const redoStackRef = useRef<CanvasHistoryEntry[]>([]);
+  const [historyMeta, setHistoryMeta] = useState<{ canUndo: boolean; canRedo: boolean }>({
+    canUndo: false,
+    canRedo: false,
+  });
+
+  const cloneGraphForHistory = (ns: CanvasNode[], es: CanvasEdge[]) => ({
+    nodes: JSON.parse(
+      JSON.stringify(ns.map((n) => ({ ...n, loading: false, loadingText: undefined })))
+    ) as CanvasNode[],
+    edges: JSON.parse(JSON.stringify(es)) as CanvasEdge[],
+  });
+
+  const syncHistoryMeta = useCallback(() => {
+    setHistoryMeta({
+      canUndo: undoStackRef.current.length > 0,
+      canRedo: redoStackRef.current.length > 0,
+    });
+  }, []);
+
+  const pushUndoSnapshot = useCallback(
+    (label: string, overrideNodes?: CanvasNode[], overrideEdges?: CanvasEdge[]) => {
+      const snap = cloneGraphForHistory(
+        overrideNodes || nodesRef.current,
+        overrideEdges || edgesRef.current
+      );
+      undoStackRef.current = [...undoStackRef.current.slice(-39), { label, ...snap }];
+      redoStackRef.current = [];
+      syncHistoryMeta();
+    },
+    [syncHistoryMeta]
+  );
+
+  const handleUndo = useCallback(() => {
+    if (reviewOnlyMode) {
+      onNotify('当前为只读审阅模式，无法撤销画布改动');
+      return;
+    }
+    const prevEntry = undoStackRef.current.pop();
+    if (!prevEntry) return;
+    const currentSnap = cloneGraphForHistory(nodesRef.current, edgesRef.current);
+    redoStackRef.current = [...redoStackRef.current.slice(-39), { label: prevEntry.label, ...currentSnap }];
+    nodesRef.current = prevEntry.nodes;
+    edgesRef.current = prevEntry.edges;
+    setNodes(prevEntry.nodes);
+    setEdges(prevEntry.edges);
+    syncHistoryMeta();
+    onNotify(`已回退上一步（撤销：${prevEntry.label}）`);
+  }, [reviewOnlyMode, syncHistoryMeta, onNotify]);
+
+  const handleRedo = useCallback(() => {
+    if (reviewOnlyMode) return;
+    const nextEntry = redoStackRef.current.pop();
+    if (!nextEntry) return;
+    const currentSnap = cloneGraphForHistory(nodesRef.current, edgesRef.current);
+    undoStackRef.current = [...undoStackRef.current.slice(-39), { label: nextEntry.label, ...currentSnap }];
+    nodesRef.current = nextEntry.nodes;
+    edgesRef.current = nextEntry.edges;
+    setNodes(nextEntry.nodes);
+    setEdges(nextEntry.edges);
+    syncHistoryMeta();
+    onNotify(`已重做（${nextEntry.label}）`);
+  }, [reviewOnlyMode, syncHistoryMeta, onNotify]);
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -207,16 +287,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     origX: number;
     origY: number;
     moved: boolean;
+    beforeNodes: CanvasNode[];
+    beforeEdges: CanvasEdge[];
   } | null>(null);
   const suppressNextCardClickRef = useRef<boolean>(false);
-
-  // Supervisor read-only review protection
-  const isReviewingOthers =
-    currentUserRole === 'lead' && !isQuickMode && Boolean(currentUserId) && task.assigneeId !== currentUserId;
-  const [reviewOnlyMode, setReviewOnlyMode] = useState<boolean>(isReviewingOthers);
-  useEffect(() => {
-    setReviewOnlyMode(isReviewingOthers);
-  }, [task.id, isReviewingOthers]);
 
   // Model selector state (persisted manual lock)
   const savedManualPref = (() => {
@@ -343,35 +417,86 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     [nodes, artifactNode]
   );
 
-  // ==================== HELPER: PLACE NEW CHILD NODE SMARTLY WITHOUT 2D OVERLAP ====================
-  const estimateNodeHeight = (n: CanvasNode) =>
-    n.type === 'dna' ? 660 : n.type === 'narrative' || n.type === 'proofing' ? 430 : 380;
+  // ==================== HELPER: TIGHT NEAREST-SLOT CHILD PLACEMENT (NO HUGE GAPS!) ====================
+  const getLiveNodeRect = useCallback((n: CanvasNode) => {
+    const curZ = zoomRef.current || 1;
+    const el = viewportRef.current?.querySelector(`[data-node-id="${n.id}"]`) as HTMLElement | null;
+    if (el) {
+      const r = el.getBoundingClientRect();
+      return {
+        x: n.x,
+        y: n.y,
+        w: Math.max(n.width, Math.ceil(r.width / curZ)),
+        h: Math.max(260, Math.ceil(r.height / curZ)),
+      };
+    }
+    return {
+      x: n.x,
+      y: n.y,
+      w: n.width,
+      h: n.type === 'dna' ? 760 : n.type === 'narrative' || n.type === 'proofing' ? 460 : 380,
+    };
+  }, []);
 
   const computeChildPosition = useCallback(
-    (parent: CanvasNode | null, offsetIndex = 0): { x: number; y: number } => {
+    (parent: CanvasNode | null, _offsetIndex = 0): { x: number; y: number } => {
       const liveNodes = nodesRef.current;
-      const candidateW = 300;
-      const candidateH = 380;
-      const baseX = parent ? parent.x + parent.width + 76 : 420;
-      const baseY = parent ? parent.y + offsetIndex * 400 : 80 + offsetIndex * 400;
+      const rects = liveNodes.map((n) => getLiveNodeRect(n));
+      const gapX = 44;
+      const gapY = 38;
+      const cardW = 300;
+      const cardH = 382;
+
+      const parentRect = parent ? getLiveNodeRect(parent) : { x: 60, y: 80, w: 300, h: 382 };
+      const anchorX = parentRect.x + parentRect.w + gapX;
+      const anchorY = parentRect.y;
 
       const overlapsAny = (tx: number, ty: number) =>
-        liveNodes.some((n) => {
-          const nw = n.width + 24;
-          const nh = estimateNodeHeight(n) + 24;
-          return !(tx + candidateW < n.x || tx > n.x + nw || ty + candidateH < n.y || ty > n.y + nh);
-        });
+        rects.some(
+          (r) =>
+            !(
+              tx + cardW + 20 <= r.x ||
+              tx >= r.x + r.w + 20 ||
+              ty + cardH + 20 <= r.y ||
+              ty >= r.y + r.h + 20
+            )
+        );
 
-      for (let col = 0; col < 6; col++) {
-        for (let row = 0; row < 12; row++) {
-          const tx = baseX + col * 360;
-          const ty = baseY + row * 400;
-          if (!overlapsAny(tx, ty)) return { x: tx, y: ty };
+      // Build compact, real-grid-aligned candidate positions right beside & below parent (preferring closest Euclidean distance!)
+      const candidateCols: number[] = [];
+      for (let c = 0; c < 4; c++) candidateCols.push(anchorX + c * (cardW + gapX));
+      // Also consider aligned X columns of existing cards to the right of parent
+      rects.forEach((r) => {
+        if (r.x >= parentRect.x + parentRect.w - 20 && !candidateCols.some((cx) => Math.abs(cx - r.x) < 40)) {
+          candidateCols.push(r.x);
+        }
+      });
+
+      const candidateRows = new Set<number>([anchorY]);
+      rects.forEach((r) => {
+        candidateRows.add(r.y);
+        candidateRows.add(r.y + r.h + gapY);
+      });
+      // Add regular compact row bands from anchorY downward
+      for (let k = 1; k <= 5; k++) candidateRows.add(anchorY + k * (cardH + gapY));
+
+      let best: { x: number; y: number; score: number } | null = null;
+      for (const tx of candidateCols) {
+        for (const ty of candidateRows) {
+          if (ty < 40) continue;
+          if (overlapsAny(tx, ty)) continue;
+          // Prefer slots tightly close to parent (slightly favoring same horizontal band & immediate right columns)
+          const dx = tx - anchorX;
+          const dy = ty - anchorY;
+          const score = Math.hypot(dx * 0.9, dy * 1.15);
+          if (!best || score < best.score) {
+            best = { x: Math.round(tx), y: Math.round(ty), score };
+          }
         }
       }
-      return { x: baseX + 360, y: baseY };
+      return best ? { x: best.x, y: best.y } : { x: anchorX, y: anchorY + cardH + gapY };
     },
-    []
+    [getLiveNodeRect]
   );
 
   // Sync generated image into SQLite task using live taskRef so multi-card loops NEVER overwrite previous results!
@@ -459,6 +584,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const handleTidySelectedOrAll = () => {
     const targets = selectedIds.length >= 2 ? selectedIds : nodes.map((n) => n.id);
     if (targets.length === 0) return;
+    pushUndoSnapshot('整理排布');
     const targetNodes = nodes.filter((n) => targets.includes(n.id));
     const startX = Math.min(...targetNodes.map((n) => n.x));
     const startY = Math.min(...targetNodes.map((n) => n.y));
@@ -645,6 +771,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         label: i === 0 ? opts.edgeLabel : '混搭参考',
       }));
 
+    pushUndoSnapshot(`生成「${opts.title}」`);
     setNodes((prev) => {
       const next = [...prev, placeholder];
       nodesRef.current = next;
@@ -1177,7 +1304,11 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         setIsDraggingCanvas(false);
       }
       if (nodeDragRef.current) {
+        const finished = nodeDragRef.current;
         nodeDragRef.current = null;
+        if (finished.moved) {
+          pushUndoSnapshot('移动卡片', finished.beforeNodes, finished.beforeEdges);
+        }
         setTimeout(() => {
           suppressNextCardClickRef.current = false;
         }, 40);
@@ -1190,9 +1321,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
     };
-  }, []);
+  }, [pushUndoSnapshot]);
 
-  // Delete / Backspace to remove selected non-artifact cards + Escape to cleanly close ANY open modal/drawer/popover
+  // Ctrl+Z Undo / Ctrl+Shift+Z or Ctrl+Y Redo / Delete / Backspace / Escape
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -1210,9 +1341,28 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         else if (pinMode) setPinMode(false);
         return;
       }
-      if (reviewOnlyMode) return;
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      const inEditable =
+        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+      if (inEditable) return;
+
+      // Skip canvas-level Undo/Redo when a modal canvas (like Fabric layout) is open
+      const modalOpen = Boolean(layoutModalNode || patternModalNode || pointEditModal);
+      if (!modalOpen && (e.ctrlKey || e.metaKey)) {
+        const k = e.key.toLowerCase();
+        if (k === 'z' && !e.shiftKey) {
+          e.preventDefault();
+          handleUndo();
+          return;
+        }
+        if ((k === 'z' && e.shiftKey) || k === 'y') {
+          e.preventDefault();
+          handleRedo();
+          return;
+        }
+      }
+
+      if (reviewOnlyMode) return;
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selectedIds.length === 0) return;
         const removable = new Set(
@@ -1220,6 +1370,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         );
         if (removable.size === 0) return;
         e.preventDefault();
+        pushUndoSnapshot('删除卡片');
         removable.forEach((id) => deletedNodeIdsRef.current.add(id));
         setNodes((prev) => prev.filter((n) => !removable.has(n.id)));
         setEdges((prev) => prev.filter((ed) => !removable.has(ed.from) && !removable.has(ed.to)));
@@ -1244,6 +1395,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     showSnapshotsDrawer,
     openMenu,
     pinMode,
+    handleUndo,
+    handleRedo,
+    pushUndoSnapshot,
   ]);
 
   // Direct Mouse-Wheel Zoom centered right on the cursor (no Ctrl key required!)
@@ -1527,11 +1681,31 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           </div>
         </div>
 
-        {/* Always-Visible Top-Right Zoom & Fit Controls */}
+        {/* Always-Visible Top-Right Undo/Redo, Zoom & Fit Controls */}
         <div
           data-canvas-ui="true"
           className="absolute top-3 right-3.5 z-20 flex items-center gap-1 bg-white/95 backdrop-blur-md rounded-xl border border-black/[0.08] shadow-sm p-1 text-[11px] text-[#545956]"
         >
+          <button
+            type="button"
+            disabled={!historyMeta.canUndo || reviewOnlyMode}
+            title="撤销上一步画布操作 (Ctrl+Z)"
+            onClick={handleUndo}
+            className="px-2 h-7 rounded-lg hover:bg-black/5 flex items-center gap-1 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed font-medium"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">回退</span>
+          </button>
+          <button
+            type="button"
+            disabled={!historyMeta.canRedo || reviewOnlyMode}
+            title="重做 (Ctrl+Shift+Z)"
+            onClick={handleRedo}
+            className="w-7 h-7 rounded-lg hover:bg-black/5 flex items-center justify-center cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+          >
+            <Redo2 className="w-3.5 h-3.5" />
+          </button>
+          <span className="w-px h-4 bg-black/10 mx-0.5" />
           <button
             type="button"
             title="缩小"
@@ -1691,6 +1865,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 origX: node.x,
                 origY: node.y,
                 moved: false,
+                beforeNodes: nodesRef.current,
+                beforeEdges: edgesRef.current,
               };
             };
 
@@ -1805,6 +1981,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         title="删除此卡片 (Delete)"
                         onClick={(e) => {
                           e.stopPropagation();
+                          pushUndoSnapshot(`删除「${node.title}」`);
                           deletedNodeIdsRef.current.add(node.id);
                           setNodes((prev) => prev.filter((x) => x.id !== node.id));
                           setEdges((prev) => prev.filter((ed) => ed.from !== node.id && ed.to !== node.id));
@@ -2089,6 +2266,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
+                                  pushUndoSnapshot(`删除「${node.title}」`);
+                                  deletedNodeIdsRef.current.add(node.id);
                                   setNodes((prev) => prev.filter((x) => x.id !== node.id));
                                   setEdges((prev) => prev.filter((ed) => ed.from !== node.id && ed.to !== node.id));
                                   setSelectedIds((prev) => prev.filter((id) => id !== node.id));
@@ -2451,6 +2630,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       onNotify('只读审阅模式下不可变更主基准');
                       return;
                     }
+                    pushUndoSnapshot('切换主基准');
                     setNodes((prev) =>
                       prev.map((n) => ({
                         ...n,
@@ -2933,12 +3113,13 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         if (!window.confirm('确认回滚至该历史快照？当前状态会自动备份。')) return;
                         try {
                           const res = await api.rollbackTaskSnapshot(task.id, s.id);
+                          pushUndoSnapshot(`历史回滚至 v${s.rev}`);
                           onUpdateTask(res.task);
                           const rebuilt = buildInitialCanvasFromTask(res.task);
                           setNodes(rebuilt.nodes);
                           setEdges(rebuilt.edges);
                           setShowSnapshotsDrawer(false);
-                          onNotify('已回滚至所选历史快照并刷新画布');
+                          onNotify('已回滚至所选历史快照并刷新画布（可按 Ctrl+Z 撤销）');
                         } catch (err) {
                           onNotify(err instanceof Error ? err.message : '回滚失败');
                         }

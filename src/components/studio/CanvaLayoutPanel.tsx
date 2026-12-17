@@ -24,6 +24,7 @@ import {
   LayoutTemplate,
   Loader2,
   Palette,
+  Redo2,
   RotateCcw,
   Save,
   SlidersHorizontal,
@@ -31,6 +32,7 @@ import {
   Stamp,
   Trash2,
   Type,
+  Undo2,
   Upload,
 } from 'lucide-react';
 import { api } from '../../api';
@@ -319,6 +321,69 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
   const localUploadRef = useRef<HTMLInputElement | null>(null);
   const templateRunIdRef = useRef<number>(0);
 
+  // 25-step Undo/Redo stack for Fabric.js Layout Canvas (Ctrl+Z / Ctrl+Shift+Z)
+  const historyRef = useRef<string[]>([]);
+  const historyIdxRef = useRef<number>(-1);
+  const restoringHistoryRef = useRef<boolean>(false);
+  const [histFlags, setHistFlags] = useState({ canUndo: false, canRedo: false });
+
+  const syncHistFlags = useCallback(() => {
+    setHistFlags({
+      canUndo: historyIdxRef.current > 0,
+      canRedo: historyIdxRef.current >= 0 && historyIdxRef.current < historyRef.current.length - 1,
+    });
+  }, []);
+
+  const recordCanvasHistory = useCallback(() => {
+    const c = fabricRef.current;
+    if (!c || restoringHistoryRef.current) return;
+    try {
+      const snap = JSON.stringify(c.toJSON());
+      if (historyIdxRef.current >= 0 && historyRef.current[historyIdxRef.current] === snap) return;
+      const next = historyRef.current.slice(0, historyIdxRef.current + 1);
+      next.push(snap);
+      if (next.length > 26) next.shift();
+      historyRef.current = next;
+      historyIdxRef.current = next.length - 1;
+      syncHistFlags();
+    } catch {
+      // ignore serialization edge cases
+    }
+  }, [syncHistFlags]);
+
+  const restoreCanvasHistoryAt = useCallback(
+    async (targetIdx: number) => {
+      const c = fabricRef.current;
+      if (!c || targetIdx < 0 || targetIdx >= historyRef.current.length) return;
+      restoringHistoryRef.current = true;
+      try {
+        await c.loadFromJSON(JSON.parse(historyRef.current[targetIdx]));
+        c.requestRenderAll();
+        historyIdxRef.current = targetIdx;
+        syncHistFlags();
+        setSelectedKind('none');
+        setShowRetouchPopover(false);
+      } finally {
+        restoringHistoryRef.current = false;
+      }
+    },
+    [syncHistFlags]
+  );
+
+  const handleLayoutUndo = useCallback(() => {
+    if (historyIdxRef.current > 0) {
+      void restoreCanvasHistoryAt(historyIdxRef.current - 1);
+      onNotify('已撤销精修画布上一步操作');
+    }
+  }, [restoreCanvasHistoryAt, onNotify]);
+
+  const handleLayoutRedo = useCallback(() => {
+    if (historyIdxRef.current < historyRef.current.length - 1) {
+      void restoreCanvasHistoryAt(historyIdxRef.current + 1);
+      onNotify('已重做精修画布操作');
+    }
+  }, [restoreCanvasHistoryAt, onNotify]);
+
   const currentSpec = useMemo(
     () => TEMPLATES.find((t) => t.id === activeTemplate) || TEMPLATES[0],
     [activeTemplate]
@@ -445,6 +510,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
       const runId = ++templateRunIdRef.current;
       const isStale = () => runId !== templateRunIdRef.current || !fabricRef.current;
       const spec = TEMPLATES.find((t) => t.id === tplId) || TEMPLATES[0];
+      restoringHistoryRef.current = true;
       setBuildingTemplate(true);
       setActiveTemplate(tplId);
       setCanvasBg(spec.bg);
@@ -831,6 +897,9 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
       if (isStale()) return;
       c.requestRenderAll();
       setBuildingTemplate(false);
+      restoringHistoryRef.current = false;
+      // Capture clean single baseline snapshot after template finishes building
+      setTimeout(() => recordCanvasHistory(), 60);
     },
     [
       task.title,
@@ -869,6 +938,13 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
       setSelectedKind('none');
       setShowRetouchPopover(false);
     });
+    c.on('object:modified', recordCanvasHistory);
+    c.on('object:added', () => {
+      if (!restoringHistoryRef.current) recordCanvasHistory();
+    });
+    c.on('object:removed', () => {
+      if (!restoringHistoryRef.current) recordCanvasHistory();
+    });
 
     void applyTemplate('ecommerce_square');
 
@@ -878,8 +954,22 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
         return;
       }
       const active = c.getActiveObject();
-      if (!active) return;
       if ((active instanceof IText || active instanceof Textbox) && active.isEditing) return;
+
+      if (e.ctrlKey || e.metaKey) {
+        const k = e.key.toLowerCase();
+        if (k === 'z' && !e.shiftKey) {
+          e.preventDefault();
+          handleLayoutUndo();
+          return;
+        }
+        if ((k === 'z' && e.shiftKey) || k === 'y') {
+          e.preventDefault();
+          handleLayoutRedo();
+          return;
+        }
+      }
+      if (!active) return;
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         c.remove(active);
@@ -1284,6 +1374,26 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
             <LayoutTemplate className="w-3.5 h-3.5" />
             精修与排版画布
           </span>
+          <div className="flex items-center gap-0.5 border border-[#1A1D1C]/10 rounded-lg p-0.5 bg-[#FAF8F4] shrink-0">
+            <button
+              type="button"
+              disabled={!histFlags.canUndo}
+              title="撤销 (Ctrl+Z)"
+              onClick={handleLayoutUndo}
+              className="p-1 rounded hover:bg-black/5 text-[#4C514E] cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={!histFlags.canRedo}
+              title="重做 (Ctrl+Shift+Z)"
+              onClick={handleLayoutRedo}
+              className="p-1 rounded hover:bg-black/5 text-[#4C514E] cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
           <span className="text-[11px] text-[#868B87] hidden xl:inline shrink-0">
             {currentSpec.width} × {currentSpec.height} · 私有化开源引擎
           </span>
