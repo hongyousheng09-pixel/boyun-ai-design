@@ -1192,9 +1192,24 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     };
   }, []);
 
-  // Delete / Backspace shortcut to remove selected non-artifact cards cleanly
+  // Delete / Backspace to remove selected non-artifact cards + Escape to cleanly close ANY open modal/drawer/popover
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (lightboxImage) setLightboxImage(null);
+        else if (pendingPinDraft) setPendingPinDraft(null);
+        else if (activePinPopover) setActivePinPopover(null);
+        else if (pointEditModal) setPointEditModal(null);
+        else if (patternModalNode) setPatternModalNode(null);
+        else if (layoutModalNode) setLayoutModalNode(null);
+        else if (compareModalPair) setCompareModalPair(null);
+        else if (showQuickArchiveModal) setShowQuickArchiveModal(false);
+        else if (showKnowledgeDrawer) setShowKnowledgeDrawer(false);
+        else if (showSnapshotsDrawer) setShowSnapshotsDrawer(false);
+        else if (openMenu !== 'none') setOpenMenu('none');
+        else if (pinMode) setPinMode(false);
+        return;
+      }
       if (reviewOnlyMode) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
@@ -1205,6 +1220,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         );
         if (removable.size === 0) return;
         e.preventDefault();
+        removable.forEach((id) => deletedNodeIdsRef.current.add(id));
         setNodes((prev) => prev.filter((n) => !removable.has(n.id)));
         setEdges((prev) => prev.filter((ed) => !removable.has(ed.from) && !removable.has(ed.to)));
         setSelectedIds((prev) => prev.filter((id) => !removable.has(id)));
@@ -1212,7 +1228,23 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [reviewOnlyMode, selectedIds, nodes]);
+  }, [
+    reviewOnlyMode,
+    selectedIds,
+    nodes,
+    lightboxImage,
+    pendingPinDraft,
+    activePinPopover,
+    pointEditModal,
+    patternModalNode,
+    layoutModalNode,
+    compareModalPair,
+    showQuickArchiveModal,
+    showKnowledgeDrawer,
+    showSnapshotsDrawer,
+    openMenu,
+    pinMode,
+  ]);
 
   // Direct Mouse-Wheel Zoom centered right on the cursor (no Ctrl key required!)
   useEffect(() => {
