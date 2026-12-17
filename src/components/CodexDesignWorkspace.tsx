@@ -698,6 +698,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   const [isThinking, setIsThinking] = useState(false);
   const [showPlusMenu, setShowPlusMenu] = useState(false);
   const [showTabPicker, setShowTabPicker] = useState(false);
+  const [showNextGenMenu, setShowNextGenMenu] = useState(false);
 
   // Model & routing state (persists user's manual model lock so auto-route NEVER overrides a manual pick!)
   const savedManualPref = (() => {
@@ -728,7 +729,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
   // Right canvas inspector state (clean wide canvas by default; AI part selection replaces cluttered fake layers!)
   const [zoom, setZoom] = useState(100);
-  const [showLayersPanel, setShowLayersPanel] = useState(false);
+  const [showLayersPanel] = useState(false);
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
   const [selectMode, setSelectMode] = useState(false);
   const [selectionRect, setSelectionRect] = useState<SelectionRect | null>(null);
@@ -878,6 +879,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (lightboxImage) setLightboxImage(null);
+      else if (showNextGenMenu) setShowNextGenMenu(false);
       else if (showSnapshotsDrawer) setShowSnapshotsDrawer(false);
       else if (showKnowledgeDrawer) setShowKnowledgeDrawer(false);
       else if (showFeatureDrawer) setShowFeatureDrawer(false);
@@ -4065,23 +4067,9 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
             {activeTab.kind === 'image' ? (
               <>
-                {/* CANVAS SUB-TOOLBAR (Direct Click-to-Select + Master Lock + One-Click Archive) */}
-                <div className="min-h-11 shrink-0 px-3.5 py-1.5 bg-white border-b border-black/[0.06] flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                    <span
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium whitespace-nowrap ${
-                        detectingParts
-                          ? 'bg-[#135B56] text-white'
-                          : 'bg-[#E9F3F1] text-[#135B56]'
-                      }`}
-                    >
-                      {detectingParts ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Sparkles className="w-3.5 h-3.5" />
-                      )}
-                      {detectingParts ? 'AI 正在识别你点击的物体...' : '直接点画布器物自动选中'}
-                    </span>
+                {/* ULTRA-CLEAN SINGLE-ROW CANVAS TOOLBAR (Minimalist Codex Studio feel!) */}
+                <div className="h-11 shrink-0 px-4 bg-white border-b border-black/[0.06] flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -4095,43 +4083,164 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                           setCompareBefore(false);
                         }
                       }}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      title="直接点击画布任意器物即可 AI 自动识别选中，或点此自由框选区域"
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                         reviewOnlyMode
                           ? selectMode
                             ? 'bg-[#D97706] text-white'
                             : 'bg-[#FEF3C7] text-[#B45309] hover:bg-[#FDE68A]'
                           : selectMode
                             ? 'bg-[#2563EB] text-white'
-                            : 'bg-[#EFF6FF] text-[#2563EB] hover:bg-[#DBEAFE]'
+                            : 'bg-[#F4F4F5] text-[#171717] hover:bg-[#E5E7EB]'
                       }`}
                     >
                       <SquareDashedMousePointer className="w-3.5 h-3.5" />
-                      {reviewOnlyMode ? '定点批注提意见' : '自由框选'}
+                      {reviewOnlyMode ? '定点批注' : '框选'}
                     </button>
+
+                    {!reviewOnlyMode && (
+                      <div className="relative">
+                        <button
+                          type="button"
+                          disabled={isThinking}
+                          onClick={() => setShowNextGenMenu((v) => !v)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] font-medium bg-[#135B56] hover:bg-[#0B4A47] text-white transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          深化出图
+                          <ChevronDown className="w-3 h-3 opacity-80" />
+                        </button>
+                        {showNextGenMenu && (
+                          <div className="absolute left-0 top-9 z-50 w-[238px] rounded-2xl bg-white border border-black/[0.1] shadow-[0_14px_38px_rgba(0,0,0,0.14)] p-1.5 space-y-0.5">
+                            <div className="px-2.5 py-1.5 flex items-center gap-2 border-b border-black/[0.06] mb-1">
+                              {(lockedMasterUrl || masterConcept?.image || task.artifactImage) && (
+                                <img
+                                  src={lockedMasterUrl || masterConcept?.image || task.artifactImage}
+                                  alt="锚定基准"
+                                  className="w-6 h-6 rounded object-cover border border-black/[0.1] shrink-0"
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <div className="text-[10.5px] font-semibold text-[#171717] truncate">
+                                  已锚定当前基准像素
+                                </div>
+                                <div className="text-[10px] text-[#6B7280] truncate">
+                                  三视图/拆分/包装均保持一致
+                                </div>
+                              </div>
+                            </div>
+                            {[
+                              {
+                                label: '提取白描线稿',
+                                sub: '基于文物原图',
+                                run: () =>
+                                  void executeDesignPrompt({
+                                    prompt: `严格基于文物原图「${task.artifactName}」提取干净闭合黑白白描轮廓线稿`,
+                                    explicitIntent: 'lineart',
+                                  }),
+                              },
+                              {
+                                label: '生成正式产品图',
+                                sub: '基于文物原图',
+                                run: () =>
+                                  void executeDesignPrompt({
+                                    prompt:
+                                      masterConcept?.prompt ||
+                                      `基于文物原图「${task.artifactName}」设计高端「${task.title}」正式文创产品棚拍主方案`,
+                                    explicitIntent: 'concept',
+                                  }),
+                              },
+                              {
+                                label: 'A/B/C 多方案同屏比稿',
+                                sub: '3 方向并排选稿',
+                                run: () => {
+                                  openSpecialTab('ab');
+                                  setAbAutoRunNonce((n) => n + 1);
+                                },
+                              },
+                              {
+                                label: '同源多视角三视图',
+                                sub: '锚定主基准',
+                                run: () =>
+                                  void executeDesignPrompt({
+                                    prompt: `锚定当前主基准图输出「${task.title}」正/侧/背/俯同源多视角三视图`,
+                                    explicitIntent: 'multiview',
+                                  }),
+                              },
+                              {
+                                label: '产品拆分组合图',
+                                sub: '爆炸结构拆解',
+                                run: () =>
+                                  void executeDesignPrompt({
+                                    prompt: `锚定当前主基准图输出「${task.title}」工业设计拆分组合爆炸结构图`,
+                                    explicitIntent: 'exploded',
+                                  }),
+                              },
+                              {
+                                label: '配套礼盒包装图',
+                                sub: '同源器物装盒',
+                                run: () =>
+                                  void executeDesignPrompt({
+                                    prompt: `锚定当前主基准图延展「${task.title}」特种纸烫金礼盒与内托包装方案`,
+                                    explicitIntent: 'packaging',
+                                  }),
+                              },
+                            ].map((item) => (
+                              <button
+                                key={item.label}
+                                type="button"
+                                onClick={() => {
+                                  setShowNextGenMenu(false);
+                                  item.run();
+                                }}
+                                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-[12px] text-[#171717] hover:bg-[#F4F4F5] transition-colors cursor-pointer text-left"
+                              >
+                                <span className="font-medium">{item.label}</span>
+                                <span className="text-[10px] text-[#9CA3AF]">{item.sub}</span>
+                              </button>
+                            ))}
+                            <div className="my-1 border-t border-black/[0.06]" />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowNextGenMenu(false);
+                                void executeDesignPrompt({
+                                  prompt: '基于当前锁定主基准图一键生成同源三视图、拆分组合图与配套包装礼盒三件套',
+                                  explicitIntent: 'batch_suite',
+                                });
+                              }}
+                              className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#171717] hover:bg-[#333333] text-white text-[12px] font-medium cursor-pointer"
+                            >
+                              <Sparkles className="w-3 h-3 text-[#FBBF24]" />
+                              一键出套图（三视图+拆分+包装）
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {!reviewOnlyMode && (
                       <button
                         type="button"
                         onClick={handleLockCurrentAsMaster}
-                        title="锁定此图为主基准，后续生成三视图/拆分组合图/包装时严格锚定此图像素不漂移"
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                        title="锁定此图为主基准，后续三视图/拆分图/包装均锚定此图像素"
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                           lockedMasterUrl === activeTab.imageUrl
-                            ? 'bg-[#E9F3F1] text-[#135B56] border-[#135B56]/35'
-                            : 'bg-white text-[#4B5563] border-black/[0.1] hover:border-[#135B56]/40 hover:text-[#135B56]'
+                            ? 'bg-[#E9F3F1] text-[#135B56]'
+                            : 'text-[#6B7280] hover:text-[#171717] hover:bg-black/[0.04]'
                         }`}
                       >
                         <ShieldCheck className="w-3.5 h-3.5" />
-                        {lockedMasterUrl === activeTab.imageUrl ? '已锁为主基准' : '锁为主基准'}
+                        {lockedMasterUrl === activeTab.imageUrl ? '主基准' : '设为基准'}
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setShowArchiveKnowledgeModal(true)}
-                      title="将当前优秀图稿、提示词与设计理念一键沉淀到团队知识库供复用"
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] text-[#4B5563] hover:text-[#135B56] hover:bg-[#E9F3F1]/70 transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      <BookmarkPlus className="w-3.5 h-3.5" />
-                      存知识库
-                    </button>
+
+                    {detectingParts && (
+                      <span className="inline-flex items-center gap-1 text-[11px] text-[#135B56] ml-1">
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        识别物体中...
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -4175,19 +4284,6 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => setShowLayersPanel((v) => !v)}
-                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] transition-colors cursor-pointer whitespace-nowrap ${
-                        showLayersPanel
-                          ? 'bg-[#F4F4F5] text-[#171717] font-medium'
-                          : 'text-[#4B5563] hover:bg-black/[0.05]'
-                      }`}
-                    >
-                      <Layers className="w-3.5 h-3.5" />
-                      图层
-                    </button>
-
-                    <button
-                      type="button"
                       disabled={exportingPsd}
                       onClick={handleDownloadRealLayeredPsd}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[#171717] bg-[#F4F4F5] hover:bg-[#E5E7EB] transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
@@ -4199,102 +4295,17 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                       )}
                       导出 PSD
                     </button>
-                  </div>
-                </div>
 
-                {/* ONE-STOP DELIVERABLE PIPELINE STRIP (Shows exact anchored thumbnail so 3-view/exploded/packaging NEVER drift!) */}
-                {!reviewOnlyMode && (
-                  <div className="shrink-0 px-3.5 py-1.5 bg-[#FAFAFB] border-b border-black/[0.06] flex items-center gap-1.5 overflow-x-auto text-[11.5px]">
-                    <span
-                      className="inline-flex items-center gap-1.5 text-[10.5px] text-[#525252] shrink-0 mr-1 bg-white border border-black/[0.08] rounded-md px-1.5 py-0.5"
-                      title="三视图、拆分组合图与包装图将严格锚定此基准图生成"
-                    >
-                      {(lockedMasterUrl || masterConcept?.image || task.artifactImage) && (
-                        <img
-                          src={lockedMasterUrl || masterConcept?.image || task.artifactImage}
-                          alt="锚定基准"
-                          className="w-4 h-4 rounded object-cover"
-                        />
-                      )}
-                      <span>锚定基准深化：</span>
-                    </span>
-                    {[
-                      {
-                        label: '提线稿',
-                        run: () =>
-                          void executeDesignPrompt({
-                            prompt: `严格基于文物原图「${task.artifactName}」提取干净闭合黑白白描轮廓线稿`,
-                            explicitIntent: 'lineart',
-                          }),
-                      },
-                      {
-                        label: '出正式成品',
-                        run: () =>
-                          void executeDesignPrompt({
-                            prompt:
-                              masterConcept?.prompt ||
-                              `基于文物原图「${task.artifactName}」设计高端「${task.title}」正式文创产品棚拍主方案`,
-                            explicitIntent: 'concept',
-                          }),
-                      },
-                      {
-                        label: 'A/B/C 多方案',
-                        run: () => {
-                          openSpecialTab('ab');
-                          setAbAutoRunNonce((n) => n + 1);
-                        },
-                      },
-                      {
-                        label: '同源三视图',
-                        run: () =>
-                          void executeDesignPrompt({
-                            prompt: `锚定当前主基准图输出「${task.title}」正/侧/背/俯同源多视角三视图`,
-                            explicitIntent: 'multiview',
-                          }),
-                      },
-                      {
-                        label: '拆分组合图',
-                        run: () =>
-                          void executeDesignPrompt({
-                            prompt: `锚定当前主基准图输出「${task.title}」工业设计拆分组合爆炸结构图`,
-                            explicitIntent: 'exploded',
-                          }),
-                      },
-                      {
-                        label: '配套包装图',
-                        run: () =>
-                          void executeDesignPrompt({
-                            prompt: `锚定当前主基准图延展「${task.title}」特种纸烫金礼盒与内托包装方案`,
-                            explicitIntent: 'packaging',
-                          }),
-                      },
-                    ].map((btn) => (
-                      <button
-                        key={btn.label}
-                        type="button"
-                        disabled={isThinking}
-                        onClick={btn.run}
-                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#E9F3F1] hover:text-[#135B56] hover:border-[#135B56]/30 text-[#374151] border border-black/[0.08] font-medium transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
-                      >
-                        {btn.label}
-                      </button>
-                    ))}
                     <button
                       type="button"
-                      disabled={isThinking}
-                      onClick={() =>
-                        void executeDesignPrompt({
-                          prompt: '基于当前锁定主基准图一键生成同源三视图、拆分组合图与配套包装礼盒三件套',
-                          explicitIntent: 'batch_suite',
-                        })
-                      }
-                      className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#171717] hover:bg-[#333333] text-white font-medium transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                      title="将当前图稿与提示词一键沉淀到知识库"
+                      onClick={() => setShowArchiveKnowledgeModal(true)}
+                      className="w-7 h-7 rounded-lg flex items-center justify-center text-[#6B7280] hover:text-[#135B56] hover:bg-[#E9F3F1]/70 transition-colors cursor-pointer"
                     >
-                      <Sparkles className="w-3 h-3 text-[#FBBF24]" />
-                      一键套图(3合1)
+                      <BookmarkPlus className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                )}
+                </div>
 
                 {/* AI-DETECTED CLICKABLE PARTS STRIP (Cached per imageUrl — click any pill or click image directly!) */}
                 {(detectedPartsByUrl[activeTab.imageUrl]?.length || 0) > 0 && (
