@@ -8,7 +8,8 @@ interface LoginViewProps {
 }
 
 export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
-  const [accountInput, setAccountInput] = useState<string>('');
+  const adminEntry = window.location.pathname === '/admin/login';
+  const [accountInput, setAccountInput] = useState(adminEntry ? 'zhang.zj@boyun.cn' : '');
   const [password, setPassword] = useState<string>('');
   const [captchaId, setCaptchaId] = useState<string>('');
   const [captchaSvg, setCaptchaSvg] = useState<string>('');
@@ -123,10 +124,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
           <div className="w-full max-w-[400px] rounded-[24px] bg-white/92 backdrop-blur-2xl border border-white/85 shadow-[0_24px_70px_rgba(16,24,40,0.16)] p-8 sm:p-9">
             <div className="mb-7">
               <h1 className="text-[22px] font-semibold tracking-tight text-[#111318]">
-                登录工作空间
+                {adminEntry ? '管理员登录' : '登录工作空间'}
               </h1>
               <p className="text-xs text-[#666D7A] mt-1">
-                请使用账号密码登录
+                {adminEntry ? '请使用设计主管账号登录' : '请使用账号密码登录'}
               </p>
             </div>
 

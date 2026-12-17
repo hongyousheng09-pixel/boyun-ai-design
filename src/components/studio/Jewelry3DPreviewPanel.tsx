@@ -324,7 +324,7 @@ function buildSculpturalModel(
   });
 
   const goldMat = new THREE.MeshPhysicalMaterial({
-    color: matPreset.accentColor,
+    color: shape === 'tang_sachet' ? matPreset.color : matPreset.accentColor,
     metalness: 0.92,
     roughness: 0.26,
     clearcoat: 0.3,
@@ -559,6 +559,7 @@ function buildSculpturalModel(
 
     root.add(buildSingleEarring(-0.95, 0.2));
     root.add(buildSingleEarring(0.95, -0.25));
+    root.scale.setScalar(0.78);
   } else if (shape === 'landscape_tea') {
     // 1. Egg-shaped portable teapot (LatheGeometry with smooth ceramic profile)
     const potPts = [
@@ -823,10 +824,6 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
     vertices: 0,
     triangles: 0,
   });
-  const [modelPrompt, setModelPrompt] = useState(
-    `基于「${task.artifactName}」生成高精度可打样 3D 模型，材质：${task.materials.join('、')}，保留核心浮雕比例与 PBR 物理光影细节`
-  );
-  const [rebuilding, setRebuilding] = useState(false);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -849,9 +846,6 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
     const nextShape = detectInitialShape(task);
     setShape(nextShape);
     setMaterialId(detectInitialMaterial(nextShape));
-    setModelPrompt(
-      `基于「${task.artifactName}」生成高精度可打样 3D 模型，材质：${task.materials.join('、')}，保留核心浮雕比例与 PBR 物理光影细节`
-    );
   }, [task.id]);
 
   const activeMat = PBR_MATERIALS.find((m) => m.id === materialId) ?? PBR_MATERIALS[0];
@@ -883,7 +877,7 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.18;
+    renderer.toneMappingExposure = 1.0;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     container.innerHTML = '';
@@ -904,7 +898,7 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
     keyLight.shadow.bias = -0.0008;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xa8e6df, 1.15);
+    const rimLight = new THREE.DirectionalLight(0xf2f3f5, 0.85);
     rimLight.position.set(-4.2, 3.0, -3.5);
     scene.add(rimLight);
 
@@ -1055,14 +1049,9 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
     onNotify('已导出当前角度 3D PBR 高清渲染图 (.PNG)');
   };
 
-  const handleRegenerate3D = () => {
-    setRebuilding(true);
-    setTimeout(() => {
-      rotRef.current = { rx: 0.36, ry: 0.58 };
-      setZoom(1.06);
-      setRebuilding(false);
-      onNotify(`已按当前提示词重新生成并刷新 3D PBR 网格（${meshStats.triangles.toLocaleString()} 三角面）`);
-    }, 550);
+  const resetView = () => {
+    rotRef.current = { rx: 0.36, ry: 0.58 };
+    setZoom(1.06);
   };
 
   return (
@@ -1181,22 +1170,13 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
           <div>
             <h3 className="text-sm font-semibold text-[#1A1816]">3D 器型与 PBR 材质预演</h3>
             <p className="text-[11px] text-[#7A756D] mt-0.5">
-              已按当前项目自动匹配真实三维器型，支持导出标准 `.GLB` / `.OBJ`
+              预制几何样机 · 同一模型可旋转检查和导出 GLB / OBJ。形状与尺寸需另行校对。
             </p>
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-[11px] font-medium text-[#5C5954]">3D 建模提示词 / 工艺参数</label>
-            <textarea
-              rows={2}
-              value={modelPrompt}
-              onChange={(e) => setModelPrompt(e.target.value)}
-              className="w-full p-2.5 rounded-xl border border-[#1C1917]/[0.1] bg-[#FCFBF8] text-xs leading-relaxed focus:outline-none focus:border-[#135B56] resize-none"
-            />
-          </div>
 
           <div className="space-y-1.5">
-            <div className="text-xs font-medium text-[#5C5954]">文创 3D 器型（5 套真实项目模型）</div>
+            <div className="text-xs font-medium text-[#5C5954]">文创 3D 器型（预制样机）</div>
             <div className="space-y-1.5">
               {SHAPE_OPTIONS.map((opt) => (
                 <button
@@ -1244,12 +1224,11 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
         <div className="space-y-2 pt-3 border-t border-[#1C1917]/[0.06]">
           <button
             type="button"
-            disabled={rebuilding}
-            onClick={handleRegenerate3D}
+            onClick={resetView}
             className="w-full py-2 rounded-xl bg-[#A97C36] hover:bg-[#8E672B] text-white text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${rebuilding ? 'animate-spin' : ''}`} />
-            {rebuilding ? '正在重构 PBR 网格...' : 'Roco-AI 刷新 3D 网格与贴图'}
+            <RefreshCw className="w-3.5 h-3.5" />
+            重置预览角度与缩放
           </button>
           <button
             type="button"

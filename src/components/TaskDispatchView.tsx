@@ -19,6 +19,7 @@ import { ImageLightbox } from './ImageLightbox';
 import { StudioSelect } from './StudioSelect';
 import { getCategoryWorkflowPreset } from '../utils/workflowPresets';
 import { api } from '../api';
+import { studyFor } from '../utils/designStudies';
 
 interface TaskDispatchViewProps {
   tasks: DesignTask[];
@@ -480,6 +481,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
         {filteredTasks.map((task) => {
           const assignee = getDesigner(task.assigneeId);
           const stageInfo = STAGE_META[task.stage];
+          const study = studyFor(task);
 
           return (
             <div
@@ -493,7 +495,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                   className="relative w-40 h-40 rounded-2xl overflow-hidden bg-[#F2EFE9] shrink-0 cursor-pointer ring-1 ring-black/[0.06]"
                 >
                   <img
-                    src={task.concepts[0]?.image || task.artifactImage}
+                    src={study?.master || task.concepts[0]?.image || task.artifactImage}
                     alt={task.title}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
                   />
@@ -565,7 +567,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                   {/* Progress Bar (only shown once started; pending tasks show clean not-started state) */}
                   {task.status === 'pending' ? (
                     <div className="pt-4 text-[11px] text-[#8E9390]">
-                      尚未开始 · 点击「开始设计」进入工作台启动
+                      {study ? '跟做案例 · 从原图开始逐步设计' : '尚未开始 · 点击「开始设计」进入工作台启动'}
                     </div>
                   ) : (
                     <div className="pt-4 space-y-2">
@@ -682,7 +684,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                   onClick={() => onOpenInWorkbench(task.id)}
                   className="inline-flex items-center gap-1 text-xs font-medium text-[#135B56] hover:bg-[#E9F3F1] px-3.5 py-1.5 rounded-xl transition-colors cursor-pointer"
                 >
-                  {task.status === 'pending' ? '开始设计' : '进入工作台'}
+                  {study ? '从零设计' : task.status === 'pending' ? '开始设计' : '进入工作台'}
                   <ArrowUpRight className="w-3.5 h-3.5" />
                 </button>
               </div>

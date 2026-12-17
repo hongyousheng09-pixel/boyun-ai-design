@@ -69,7 +69,7 @@ async function renderImageToLayerCanvas(
           d[i] = 24;
           d[i + 1] = 28;
           d[i + 2] = 27;
-          d[i + 3] = alpha;
+          d[i + 3] = Math.round(alpha * d[i + 3] / 255);
         }
       }
       ctx.putImageData(imgData, 0, 0);
@@ -77,7 +77,7 @@ async function renderImageToLayerCanvas(
 
     return canvas;
   } catch {
-    return null;
+    throw new Error('图层素材读取失败，请检查图片后重试');
   }
 }
 
@@ -166,24 +166,9 @@ function renderAnnotationOverlayCanvas(
  * Generates a 100% genuine multi-layer Adobe Photoshop .PSD binary buffer using ag-psd.
  * Opens directly in Adobe Photoshop with individually toggleable & editable named layers.
  */
-export async function buildMultiLayerPsdBuffer(options: PsdBuildOptions): Promise<{
-  buffer: ArrayBuffer;
-  layerCount: number;
-  width: number;
-  height: number;
-}> {
+export async function preparePsdLayers(options: PsdBuildOptions) {
   const size = options.sizePx || 2048;
-  const dpi = options.dpi || 300;
   const task = options.task;
-  const sel: PsdLayerSelection = options.layers ?? {
-    artifact: true,
-    master: true,
-    multiview: true,
-    inpaint: true,
-    lineart: true,
-    annotation: true,
-  };
-
   const masterSrc =
     options.previewImage ||
     task?.concepts?.find((c) => c.isMaster)?.image ||
@@ -191,6 +176,7 @@ export async function buildMultiLayerPsdBuffer(options: PsdBuildOptions): Promis
     task?.artifactImage ||
     '';
 
+  const demo = task?.concepts.find((concept) => concept.image === masterSrc)?.demoLayers;
   const artifactSrc = task?.artifactImage || '';
   const multiviewSrc = task?.multiviewImage || '';
   const inpaintSrc = task?.inpaintAfterImage || '';
@@ -198,36 +184,21 @@ export async function buildMultiLayerPsdBuffer(options: PsdBuildOptions): Promis
 
   // Render all enabled layers in parallel
   const [artifactCvs, masterCvs, multiviewCvs, inpaintCvs, lineartCvs] = await Promise.all([
-    sel.artifact && artifactSrc ? renderImageToLayerCanvas(artifactSrc, size, 'contain', false) : Promise.resolve(null),
-    sel.master && masterSrc ? renderImageToLayerCanvas(masterSrc, size, 'contain', false) : Promise.resolve(null),
-    sel.multiview && multiviewSrc ? renderImageToLayerCanvas(multiviewSrc, size, 'contain', false) : Promise.resolve(null),
-    sel.inpaint && inpaintSrc ? renderImageToLayerCanvas(inpaintSrc, size, 'contain', false) : Promise.resolve(null),
-    sel.lineart && lineartSrc ? renderImageToLayerCanvas(lineartSrc, size, 'contain', true) : Promise.resolve(null),
+    artifactSrc ? renderImageToLayerCanvas(artifactSrc, size, 'contain', false) : Promise.resolve(null),
+    masterSrc ? renderImageToLayerCanvas(demo?.base || masterSrc, size, 'contain', false) : Promise.resolve(null),
+    multiviewSrc ? renderImageToLayerCanvas(multiviewSrc, size, 'contain', false) : Promise.resolve(null),
+    inpaintSrc ? renderImageToLayerCanvas(inpaintSrc, size, 'contain', false) : Promise.resolve(null),
+    (demo || lineartSrc) ? renderImageToLayerCanvas(demo?.motif || lineartSrc, size, 'contain', !demo) : Promise.resolve(null),
   ]);
 
-  const annotationCvs = sel.annotation
-    ? renderAnnotationOverlayCanvas(size, options.projectTitle, task)
-    : null;
+  if (masterCvs && inpaintCvs && masterSrc.startsWith('/assets/studies/') &&
+      masterSrc.endsWith('-main.webp') && inpaintSrc === masterSrc.replace('-main.webp', '-accent.webp')) {
+    keepChangedPixels(masterCvs, inpaintCvs);
+  }
+  const annotationCvs = renderAnnotationOverlayCanvas(size, options.projectTitle, task);
 
   // Build bottom-to-top Photoshop Layer stack
   const children: Layer[] = [];
-
-  // Background solid warm-white paper canvas
-  const bgCanvas = document.createElement('canvas');
-  bgCanvas.width = size;
-  bgCanvas.height = size;
-  const bgCtx = bgCanvas.getContext('2d')!;
-  bgCtx.fillStyle = '#FFFFFF';
-  bgCtx.fillRect(0, 0, size, size);
-  children.push({
-    name: '00_纯白画布背景',
-    canvas: bgCanvas,
-    left: 0,
-    top: 0,
-    opacity: 1,
-    blendMode: 'normal',
-    hidden: false,
-  });
 
   if (artifactCvs) {
     children.push({
@@ -243,7 +214,7 @@ export async function buildMultiLayerPsdBuffer(options: PsdBuildOptions): Promis
 
   if (multiviewCvs) {
     children.push({
-      name: '02_同源四视角与结构工程参考',
+      name: multiviewSrc.endsWith('-sketch.webp') ? '02_主方案构图草图' : '02_同源四视角与结构工程参考',
       canvas: multiviewCvs,
       left: 0,
       top: 0,
@@ -255,7 +226,7 @@ export async function buildMultiLayerPsdBuffer(options: PsdBuildOptions): Promis
 
   if (masterCvs) {
     children.push({
-      name: '03_定稿主方案（精修主图层）',
+      name: demo ? '03_色卡底板' : '03_定稿主方案（精修主图层）',
       canvas: masterCvs,
       left: 0,
       top: 0,
@@ -279,13 +250,13 @@ export async function buildMultiLayerPsdBuffer(options: PsdBuildOptions): Promis
 
   if (lineartCvs) {
     children.push({
-      name: '05_透明提取线稿（正片叠底）',
+      name: demo ? '05_独立纹样' : '05_透明提取线稿（正片叠底）',
       canvas: lineartCvs,
       left: 0,
       top: 0,
-      opacity: 0.45,
-      blendMode: 'multiply',
-      hidden: false,
+      opacity: demo ? 1 : 0.45,
+      blendMode: demo ? 'normal' : 'multiply',
+      hidden: !demo,
     });
   }
 
@@ -301,15 +272,60 @@ export async function buildMultiLayerPsdBuffer(options: PsdBuildOptions): Promis
     });
   }
 
-  // Render composite preview thumbnail for OS Explorer / Photoshop Bridge
+  return children;
+}
+
+// Both images come from the same lossless source. Only changed pixels belong
+// on the color layer, so hiding it reveals the original finish underneath.
+function keepChangedPixels(base: HTMLCanvasElement, overlay: HTMLCanvasElement) {
+  const { width, height } = base;
+  const context = overlay.getContext('2d')!;
+  const layer = context.getImageData(0, 0, width, height);
+  const before = base.getContext('2d')!.getImageData(0, 0, width, height);
+  const source = new Uint32Array(before.data.buffer);
+  const result = new Uint32Array(layer.data.buffer);
+  for (let i = 0; i < result.length; i++) {
+    if (result[i] === source[i]) result[i] = 0;
+  }
+  context.putImageData(layer, 0, 0);
+}
+
+export async function colorStudyPsd(main: string, accent: string, layerName: string, useAccent: boolean) {
+  const [source, adjusted] = await Promise.all([loadImg(main), loadImg(accent)]);
+  const { naturalWidth: width, naturalHeight: height } = source;
+  if (adjusted.naturalWidth !== width || adjusted.naturalHeight !== height) throw new Error('配色图尺寸不一致');
+  function draw(image: HTMLImageElement) {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext('2d')!.drawImage(image, 0, 0);
+    return canvas;
+  }
+  const base = draw(source);
+  const overlay = draw(adjusted);
+  keepChangedPixels(base, overlay);
+  const buffer = writePsd({
+    width, height, canvas: useAccent ? draw(adjusted) : base,
+    children: [
+      { name: '产品原稿', canvas: base },
+      { name: layerName, canvas: overlay, hidden: !useAccent },
+    ],
+  });
+  return new Uint8Array(buffer);
+}
+
+const layerKeys: (keyof PsdLayerSelection)[] = ['artifact', 'multiview', 'master', 'inpaint', 'lineart', 'annotation'];
+
+export function layerKey(layer: Layer) {
+  return layerKeys[Number(layer.name?.slice(0, 2)) - 1];
+}
+
+export function composeLayers(children: Layer[], size: number, visibility?: PsdLayerSelection) {
   const composite = document.createElement('canvas');
-  composite.width = size;
-  composite.height = size;
+  composite.width = composite.height = size;
   const cctx = composite.getContext('2d')!;
-  cctx.fillStyle = '#FFFFFF';
-  cctx.fillRect(0, 0, size, size);
   for (const layer of children) {
-    if (!layer.hidden && layer.canvas) {
+    if ((visibility ? visibility[layerKey(layer)] : !layer.hidden) && layer.canvas) {
       cctx.save();
       cctx.globalAlpha = layer.opacity ?? 1;
       if (layer.blendMode === 'multiply') cctx.globalCompositeOperation = 'multiply';
@@ -318,6 +334,17 @@ export async function buildMultiLayerPsdBuffer(options: PsdBuildOptions): Promis
     }
   }
 
+  return composite;
+}
+
+export async function buildMultiLayerPsdBuffer(options: PsdBuildOptions) {
+  const size = options.sizePx || 2048;
+  const dpi = options.dpi || 300;
+  const children = await preparePsdLayers(options);
+  for (const layer of children) {
+    if (options.layers) layer.hidden = !options.layers[layerKey(layer)];
+  }
+  const composite = composeLayers(children, size);
   const psd: Psd = {
     width: size,
     height: size,

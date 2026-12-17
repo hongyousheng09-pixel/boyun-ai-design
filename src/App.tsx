@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { studyFor, studyUrl } from './utils/designStudies';
 import {
   FolderKanban,
   Wand2,
@@ -124,7 +125,7 @@ export function App() {
 
   useEffect(() => {
     const token = getAuthToken();
-    if (!token) {
+    if (!token || window.location.pathname === '/admin/login') {
       setAuthChecked(true);
       return;
     }
@@ -160,6 +161,11 @@ export function App() {
 
   const handleOpenInWorkbench = (taskId: string, stage?: DesignStage) => {
     const target = tasks.find((t) => t.id === taskId);
+    const study = target && studyFor(target);
+    if (study) {
+      window.location.assign(studyUrl(study, stage));
+      return;
+    }
     if (target && target.status === 'pending') {
       const started: DesignTask = { ...target, status: 'in_progress' };
       setTasks((prev) => prev.map((t) => (t.id === taskId ? started : t)));
@@ -330,6 +336,7 @@ export function App() {
   const handleLogin = async (employee: PilotDesigner) => {
     try {
       await loadWorkspaceFromServer();
+      if (window.location.pathname === '/admin/login') window.history.replaceState(null, '', '/');
       setActiveTab('tasks');
       setWorkbenchViewMode('hub');
       notify(`欢迎回来，${employee.name}（${employee.role === 'lead' ? '设计主管' : employee.group}）`);
@@ -454,7 +461,7 @@ export function App() {
                     >
                       <div className="relative shrink-0">
                         <img
-                          src={t.concepts[0]?.image || t.artifactImage}
+                          src={studyFor(t)?.master || t.concepts[0]?.image || t.artifactImage}
                           alt={t.title}
                           className="w-7 h-7 rounded-lg object-cover ring-1 ring-black/[0.08]"
                         />
@@ -570,6 +577,11 @@ export function App() {
             existingKnowledge={visibleKnowledge}
             reusedPromptBanner={reusedBanner}
             onClearReusedBanner={() => setReusedBanner(null)}
+            onPreviewStage={(taskId, stage) => {
+              setActiveTaskId(taskId);
+              setActiveStage(stage);
+              setWorkbenchViewMode('editor');
+            }}
             onEnterProject={(taskId, stage) => {
               const t = tasks.find((x) => x.id === taskId);
               if (t && t.status === 'pending') {

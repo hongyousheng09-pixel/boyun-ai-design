@@ -1,8 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Download, Layers, PenTool, CheckCircle2, Eye, EyeOff, Loader2 } from 'lucide-react';
-import { StudioSelect } from './StudioSelect';
 import type { DesignTask } from '../types';
-import { buildMultiLayerPsdBuffer, type PsdLayerSelection } from '../utils/psdExporter';
+import { buildMultiLayerPsdBuffer, preparePsdLayers, composeLayers, layerKey, type PsdLayerSelection } from '../utils/psdExporter';
 
 interface PsAiExportModalProps {
   mode: 'illustrator' | 'photoshop' | 'bundle';
@@ -23,7 +22,7 @@ const PSD_LAYER_ITEMS: {
   { id: 'lineart', name: '05_透明提取线稿（正片叠底）', tag: 'Multiply · 45%', defaultNote: '已自动去白底转透明黑线' },
   { id: 'inpaint', name: '04_局部重绘配色版（切换对比）', tag: '独立图层 · 默认隐藏', defaultNote: 'PS 图层栏点眼睛即可切配色' },
   { id: 'master', name: '03_定稿主方案（精修主图层）', tag: '正常 · 100%', defaultNote: '当前项目定稿高清主图' },
-  { id: 'multiview', name: '02_同源四视角与结构工程参考', tag: '独立图层 · 默认隐藏', defaultNote: '正/侧/背/拆解工程比例参考' },
+  { id: 'multiview', name: '02_多视角参考图', tag: '独立图层 · 默认隐藏', defaultNote: '正/侧/背/拆解工程比例参考' },
   { id: 'artifact', name: '01_文物原型考据底图（参考）', tag: '独立图层 · 默认隐藏', defaultNote: '原始馆藏文物对照底图' },
 ];
 
@@ -43,15 +42,34 @@ export const PsAiExportModal: React.FC<PsAiExportModalProps> = ({
 }) => {
   const [selectedLayers, setSelectedLayers] = useState<PsdLayerSelection>({
     annotation: true,
-    lineart: true,
-    inpaint: true,
+    lineart: Boolean(task?.concepts.find((concept) => concept.image === previewImage)?.demoLayers),
+    inpaint: false,
     master: true,
-    multiview: true,
-    artifact: true,
+    multiview: false,
+    artifact: false,
   });
   const [resId, setResId] = useState<'1.5k' | '2k' | '3k'>('2k');
-  const [colorMode, setColorMode] = useState<'RGB' | 'CMYK'>(mode === 'illustrator' ? 'CMYK' : 'RGB');
   const [exporting, setExporting] = useState(false);
+
+  const previewRef = useRef<HTMLCanvasElement>(null);
+  const [stack, setStack] = useState<Awaited<ReturnType<typeof preparePsdLayers>>>([]);
+  const [previewError, setPreviewError] = useState('');
+  useEffect(() => {
+    if (mode === 'illustrator') return;
+    let active = true;
+    setStack([]);
+    setPreviewError('');
+    preparePsdLayers({ task, projectTitle, previewImage, sizePx: 512 })
+      .then((layers) => { if (active) setStack(layers); })
+      .catch((error: Error) => { if (active) setPreviewError(error.message); });
+    return () => { active = false; };
+  }, [task, projectTitle, previewImage, mode]);
+  useEffect(() => {
+    const context = previewRef.current?.getContext('2d');
+    if (!context) return;
+    context.clearRect(0, 0, 512, 512);
+    context.drawImage(composeLayers(stack, 512, selectedLayers), 0, 0);
+  }, [stack, selectedLayers]);
 
   const selectedRes = RESOLUTION_PRESETS.find((r) => r.id === resId) ?? RESOLUTION_PRESETS[1];
 
@@ -105,10 +123,10 @@ export const PsAiExportModal: React.FC<PsAiExportModalProps> = ({
 
         const svgContent = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
-  <title>${projectTitle} (${size}x${size} · ${selectedRes.dpi}DPI · ${colorMode})</title>
+  <title>${projectTitle} (${size}x${size} · ${selectedRes.dpi}DPI · RGB)</title>
   ${artifactUrl ? `<g id="01_文物原型考据层" opacity="0.25"><image width="${size}" height="${size}" href="${artifactUrl}" /></g>` : ''}
   ${masterUrl ? `<g id="02_定稿主方案参考层"><image width="${size}" height="${size}" href="${masterUrl}" /></g>` : ''}
-  ${lineartUrl ? `<g id="03_AI提取线稿矢量描摹层" style="mix-blend-mode:multiply"><image width="${size}" height="${size}" href="${lineartUrl}" /></g>` : ''}
+  ${lineartUrl ? `<g id="03_位图线稿参考层" style="mix-blend-mode:multiply"><image width="${size}" height="${size}" href="${lineartUrl}" /></g>` : ''}
   <g id="04_锁定色卡与印刷规范层">${swatchesSvg}
   </g>
   <g id="05_画板裁切与定位基准线" fill="none" stroke="#135B56" stroke-width="3" stroke-opacity="0.45">
@@ -122,7 +140,7 @@ export const PsAiExportModal: React.FC<PsAiExportModalProps> = ({
         a.download = `${safeName}_${size}px_Ai多图层矢量画板.svg`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 1500);
-        onConfirmExport(`已导出真实多图层 Illustrator 矢量画板 .SVG（含 5 组独立图层，${size}×${size}px）`);
+        onConfirmExport(`已导出真实多图层 Illustrator 矢量画板 .SVG（含位图参考及矢量标记，${size}×${size}px）`);
       } else {
         // REAL multi-layer Adobe Photoshop .PSD binary!
         const { buffer, layerCount, width, height } = await buildMultiLayerPsdBuffer({
@@ -158,7 +176,7 @@ export const PsAiExportModal: React.FC<PsAiExportModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-2xl border border-black/[0.08] w-full max-w-2xl overflow-hidden shadow-2xl"
+        className="bg-white rounded-2xl border border-black/[0.08] w-full max-w-3xl max-h-[92vh] overflow-y-auto shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between">
@@ -193,7 +211,9 @@ export const PsAiExportModal: React.FC<PsAiExportModalProps> = ({
           {/* Preview + Resolution Selector */}
           <div className="space-y-3.5">
             <div className="rounded-xl border border-black/[0.07] overflow-hidden bg-checkerboard aspect-square flex items-center justify-center relative">
-              <img src={previewImage} alt="导出预览" className="w-full h-full object-contain p-3" />
+              {mode === 'illustrator' ? <img src={previewImage} alt="画板参考图" className="w-full h-full object-contain" /> :
+                <canvas ref={previewRef} width={512} height={512} aria-label="可见图层合成预览" className="w-full h-full" />}
+              {previewError && <span role="alert" className="absolute bg-white p-2 text-xs">{previewError}</span>}
               <span className="absolute bottom-2.5 right-2.5 text-[10px] font-mono font-medium px-2 py-0.5 rounded-md bg-black/75 text-white">
                 {mode === 'illustrator' ? '.SVG 多图层' : '.PSD 真分层'} · {selectedRes.px}px
               </span>
@@ -224,16 +244,7 @@ export const PsAiExportModal: React.FC<PsAiExportModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-[11px] font-medium text-[#5C5954] mb-1.5">色彩规范标签</label>
-                <StudioSelect
-                  value={colorMode}
-                  onChange={(v) => setColorMode(v as 'RGB' | 'CMYK')}
-                  size="sm"
-                  options={[
-                    { value: 'RGB', label: 'sRGB', sublabel: 'Photoshop 屏幕精修与光影调整' },
-                    { value: 'CMYK', label: 'CMYK', sublabel: '礼盒印刷 / 专色打样参考' },
-                  ]}
-                />
+                <p className="text-[11px] text-[#5C5954]">RGB 屏幕稿 · 印刷色彩请在专业软件中校样</p>
               </div>
             </div>
           </div>
@@ -255,13 +266,13 @@ export const PsAiExportModal: React.FC<PsAiExportModalProps> = ({
                   <div className="flex items-center justify-between">
                     <span className="text-[#525866]">包含独立图层组</span>
                     <span className="text-[#0F5F5B] inline-flex items-center gap-1 font-medium">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> 5 组可独立开关
+                      <CheckCircle2 className="w-3.5 h-3.5" /> 按已有素材分组
                     </span>
                   </div>
                   <ul className="pt-2 border-t border-black/[0.06] space-y-1 text-[11px] text-[#525866]">
                     <li>· 01_文物原型考据层（25% 透明底图）</li>
                     <li>· 02_定稿主方案参考层</li>
-                    <li>· 03_AI提取线稿矢量描摹层（正片叠底）</li>
+                    <li>· 03_位图线稿参考层（正片叠底）</li>
                     <li>· 04_锁定色卡与印刷规范层（原生矢量色块）</li>
                     <li>· 05_画板裁切与定位基准线（矢量虚线）</li>
                   </ul>
@@ -278,15 +289,16 @@ export const PsAiExportModal: React.FC<PsAiExportModalProps> = ({
                   </span>
                 </div>
                 <p className="text-[11px] text-[#7A756D]">
-                  勾选的图层会真实写入 `.psd` 二进制结构，拖入 Adobe Photoshop 后可逐层开关、调透明度与二次精修：
+                  眼睛切换预览和 PSD 的初始可见性。隐藏层随文件保留。照片按整图保存；本地制样的底板与纹样可分别编辑。
                 </p>
                 <div className="space-y-1.5">
-                  {PSD_LAYER_ITEMS.map((layer) => {
+                  {PSD_LAYER_ITEMS.filter((item) => stack.some((layer) => layerKey(layer) === item.id)).map((layer) => {
                     const active = selectedLayers[layer.id];
                     return (
                       <button
                         type="button"
                         key={layer.id}
+                        aria-pressed={active}
                         onClick={() => toggleLayer(layer.id)}
                         className={`w-full text-left px-3 py-2 rounded-xl border text-xs flex items-center justify-between transition-all cursor-pointer ${
                           active
@@ -300,9 +312,9 @@ export const PsAiExportModal: React.FC<PsAiExportModalProps> = ({
                           ) : (
                             <EyeOff className="w-3.5 h-3.5 text-[#868C98] shrink-0" />
                           )}
-                          <span className="truncate font-medium">{layer.name}</span>
+                          <span className="truncate font-medium">{stack.find((entry) => layerKey(entry) === layer.id)?.name}</span>
                         </span>
-                        <span className="text-[10px] text-[#868C98] shrink-0 ml-2">{layer.tag}</span>
+                        <span className="text-[10px] text-[#868C98] shrink-0 ml-2">{active ? '可见' : '已隐藏'}</span>
                       </button>
                     );
                   })}
@@ -320,7 +332,7 @@ export const PsAiExportModal: React.FC<PsAiExportModalProps> = ({
               </button>
               <button
                 type="button"
-                disabled={exporting}
+                disabled={exporting || (mode !== 'illustrator' && !stack.length)}
                 onClick={handleDownload}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F5F5B] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer disabled:opacity-60"
               >

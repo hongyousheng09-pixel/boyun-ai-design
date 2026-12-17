@@ -72,6 +72,9 @@ import { ProductVideoPanel } from './studio/ProductVideoPanel';
 import { InspirationChatPanel } from './studio/InspirationChatPanel';
 import { buildZipBlob, fetchImageAsBytes, triggerBlobDownload } from '../utils/zipBuilder';
 import { buildMultiLayerPsdBuffer } from '../utils/psdExporter';
+import { LineartDemo } from './LineartDemo';
+import { ProjectReplay } from './ProjectReplay';
+import { previewForCanvas, studyFor, studyImages, studyUrl } from '../utils/designStudies';
 import {
   createQuickStudioTask,
   getCategoryWorkflowPreset,
@@ -92,6 +95,7 @@ interface WorkbenchViewProps {
   reusedPromptBanner: { title: string; prompt: string; modelId?: ModelId } | null;
   onClearReusedBanner: () => void;
   onEnterProject: (taskId: string, stage?: DesignStage) => void;
+  onPreviewStage: (taskId: string, stage: DesignStage) => void;
   onBackToHub: () => void;
   onChangeStage: (stage: DesignStage) => void;
   onUpdateTask: (updated: DesignTask) => void;
@@ -100,6 +104,20 @@ interface WorkbenchViewProps {
   onJumpToModels?: () => void;
   onAiCallCompleted?: () => void;
   onNotify: (msg: string) => void;
+}
+
+function hasStageOutput(task: DesignTask, stage: DesignStage) {
+  const hasRecord = task.versions.some(version => version.stage === stage);
+  const hasDesign = task.concepts.some(item => item.image && item.image !== task.artifactImage);
+  const hasProgress = task.versions.length > 0 || task.status === 'completed';
+  if (!hasProgress && task.status === 'pending') return false;
+  switch (stage) {
+    case 'lineart': return !!task.lineartImage;
+    case 'concept': return hasDesign && (hasProgress || task.concepts.length > 1 || task.consistency.locked);
+    case 'deepen': return (hasRecord || task.status === 'completed' || task.stage === 'archive') &&
+      [task.multiviewImage, task.inpaintAfterImage, task.packagingImage].some(image => image && image !== task.artifactImage);
+    case 'archive': return hasRecord || task.status === 'completed' || !!(task.versions.length && task.packagingImage);
+  }
 }
 
 interface GenJob {
@@ -156,6 +174,19 @@ interface InpaintPreset {
 }
 
 function getProjectInpaintPresets(task: DesignTask): InpaintPreset[] {
+  const presets = materialPresets(task);
+  const study = studyFor(task);
+  if (study) {
+    presets[0] = {
+      id: study.slug + '-accent', name: study.colors[1], swatch: study.swatch,
+      cssFilter: 'none', useGeneratedTarget: true,
+      desc: '只将' + study.target + '调成' + study.colors[1] + '，保留' + study.protect,
+    };
+  }
+  return presets;
+}
+
+function materialPresets(task: DesignTask): InpaintPreset[] {
   const txt = `${task.title} ${task.category} ${task.artifactName}`;
   if (/茶具|山水/.test(txt)) {
     return [
@@ -394,6 +425,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   reusedPromptBanner,
   onClearReusedBanner,
   onEnterProject,
+  onPreviewStage,
   onBackToHub,
   onChangeStage,
   onUpdateTask: onUpdateTaskProp,
@@ -406,6 +438,22 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   const [quickTask, setQuickTask] = useState<DesignTask | null>(null);
   const [isPackagingZip, setIsPackagingZip] = useState(false);
   const isQuickMode = Boolean(quickTask);
+  const [replaying, setReplaying] = useState(false);
+  const closeReplay = React.useCallback(() => setReplaying(false), []);
+
+  function openStage(project: DesignTask, stage: DesignStage) {
+    const study = !isQuickMode && studyFor(project);
+    if (study) {
+      window.location.assign(studyUrl(study, stage));
+    } else if (!isQuickMode && hasStageOutput(project, stage)) {
+      onPreviewStage(project.id, stage);
+      setReplaying(true);
+    } else if (viewMode === 'hub' && !isQuickMode) {
+      onEnterProject(project.id, stage);
+    } else {
+      onChangeStage(stage);
+    }
+  }
 
   const task =
     quickTask ??
@@ -415,6 +463,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       currentUserId || designers[0]?.id || 'd-00',
       currentUserName || designers[0]?.name || '设计师'
     );
+  const activeStudy = !isQuickMode && studyFor(task);
   const assignee =
     designers.find((d) => d.id === task.assigneeId) ??
     designers[0] ?? {
@@ -832,6 +881,13 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     task.concepts.find((c) => c.isMaster) ||
     task.concepts[0];
 
+  const preview = React.useMemo(() => previewForCanvas(task, masterConcept?.image), [task, masterConcept?.image]);
+  const canvasMaster = activeStudy && masterConcept?.image === activeStudy.master
+    ? studyImages(activeStudy, 'main').main
+    : masterConcept?.image || task.artifactImage;
+  const showSketch = preview.multiviewImage !== task.multiviewImage;
+  const showDetail = preview.packagingImage !== task.packagingImage;
+  const showMotif = preview.lineartImage !== task.lineartImage;
   const activeGlazeObj =
     projectInpaintPresets.find((g) => g.id === selectedGlaze) ?? projectInpaintPresets[0];
 
@@ -909,14 +965,15 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     try {
       // Real Canvas Sobel edge extraction on the project's actual uploaded artifact image
       let localLineartDataUrl: string | undefined;
-      if (task.artifactImage) {
+      const sourceImage = task.sketchImage?.url || task.artifactImage;
+      if (sourceImage) {
         try {
           const img = await new Promise<HTMLImageElement>((resolve, reject) => {
             const el = new Image();
             el.crossOrigin = 'anonymous';
             el.onload = () => resolve(el);
             el.onerror = () => reject(new Error('load failed'));
-            el.src = task.artifactImage;
+            el.src = sourceImage;
           });
           const size = 960;
           const srcCanvas = document.createElement('canvas');
@@ -937,6 +994,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
             gray[i] = 0.299 * srcData.data[p] + 0.587 * srcData.data[p + 1] + 0.114 * srcData.data[p + 2];
           }
           const outData = sctx.createImageData(size, size);
+          if (!removeBg) outData.data.fill(255);
           const threshold =
             lineStyle === 'minimal'
               ? 42 + simplifyLevel * 0.45
@@ -965,20 +1023,19 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
               const mag = Math.sqrt(gx * gx + gy * gy) * 0.35;
               const ink = mag > threshold ? Math.max(24, Math.min(255, 255 - (mag - threshold) * gain)) : 255;
               const p = idx * 4;
-              outData.data[p] = ink;
-              outData.data[p + 1] = ink;
-              outData.data[p + 2] = ink;
-              outData.data[p + 3] = 255;
+              outData.data[p] = outData.data[p + 1] = outData.data[p + 2] = removeBg ? 0 : ink;
+              outData.data[p + 3] = removeBg ? 255 - ink : 255;
             }
           }
           sctx.putImageData(outData, 0, 0);
           localLineartDataUrl = srcCanvas.toDataURL('image/png');
         } catch {
-          // fallback to server handling
+          throw new Error('无法读取原图像素，请重新选择可访问的照片或手绘稿');
         }
       }
 
-      if (isQuickMode && localLineartDataUrl) {
+      if (!localLineartDataUrl) throw new Error('请先选择原图或手绘稿');
+      if (isQuickMode) {
         if (task.lineartImage) {
           setLineartHistory((prev) => [
             { id: `la-${Date.now()}`, url: task.lineartImage, label: `提取前版本 #${prev.length + 1}` },
@@ -986,7 +1043,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
           ]);
         }
         onUpdateTask({ ...task, lineartImage: localLineartDataUrl });
-        onNotify(`已完成实时矢量轮廓线稿提取（简化 ${simplifyLevel}%）`);
+        onNotify(`本地轮廓提取完成 · PNG 位图 · 简化 ${simplifyLevel}%`);
         return;
       }
 
@@ -1034,7 +1091,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   };
 
   const handleSyncInpaintAsMaster = () => {
-    const latestUrl = inpaintResultUrl || task.inpaintAfterImage;
+    const latestUrl = inpaintResultUrl || preview.inpaintAfterImage;
     if (!latestUrl) return;
     const newMasterId = `c-inp-${Date.now()}`;
     const newVariant: ConceptVariant = {
@@ -1198,28 +1255,29 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       });
 
       const imageTasks: { name: string; url?: string }[] = [
-        { name: '01_提取线稿.png', url: task.lineartImage },
-        { name: '02_定稿主方案.png', url: masterConcept?.image || task.concepts[0]?.image },
-        { name: '03_局部重绘定稿.png', url: inpaintResultUrl || task.inpaintAfterImage },
-        { name: '04_同源三视图.png', url: task.multiviewImage },
-        { name: '05_包装延伸图.png', url: task.packagingImage },
-        { name: '06_文物原型参考图.png', url: task.artifactImage },
+        { name: '01_提取线稿', url: preview.lineartImage },
+        { name: '02_定稿主方案', url: masterConcept && canvasMaster },
+        { name: '03_局部重绘配色', url: inpaintResultUrl || preview.inpaintAfterImage },
+        { name: showSketch ? '04_构图草图' : '04_同源三视图', url: preview.multiviewImage },
+        { name: showDetail ? '05_主方案局部' : '05_包装延伸图', url: preview.packagingImage },
+        { name: '06_文物原型参考图', url: task.artifactImage },
       ];
 
       for (const item of imageTasks) {
         if (!item.url) continue;
         const bytes = await fetchImageAsBytes(item.url);
         if (bytes && bytes.length > 0) {
-          entries.push({ name: item.name, data: bytes });
+          const extension = item.url.match(/\.(jpg|jpeg|webp|png)(?:[?#]|$)/i)?.[1] ?? 'png';
+          entries.push({ name: item.name + '.' + extension, data: bytes });
         }
       }
 
       // Also embed a genuine multi-layer Photoshop .PSD directly inside the deliverable ZIP!
       try {
         const psdRes = await buildMultiLayerPsdBuffer({
-          task,
+          task: preview,
           projectTitle: task.title,
-          previewImage: masterConcept?.image || task.artifactImage,
+          previewImage: canvasMaster,
           sizePx: 1536,
           dpi: 300,
         });
@@ -1371,7 +1429,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
         '/assets/concept_celadon_inpaint.jpg',
         '/assets/packaging_celadon.jpg',
       ];
-      const fallbackImg = task.category.includes('饰品')
+      const fallbackImg = activeStudy ? activeStudy.master : task.category.includes('饰品')
         ? '/assets/jewelry_tang_sachet.jpg'
         : pool[task.concepts.length % pool.length];
 
@@ -1503,8 +1561,9 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     let usedRealTarget = false;
     if (
       activeGlazeObj.useGeneratedTarget &&
-      task.inpaintAfterImage &&
-      task.inpaintAfterImage !== baseSrc
+      preview.inpaintAfterImage &&
+      preview.inpaintAfterImage !== baseSrc &&
+      (!activeStudy || baseSrc === activeStudy.master)
     ) {
       try {
         const targetImg = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -1512,7 +1571,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
           el.crossOrigin = 'anonymous';
           el.onload = () => resolve(el);
           el.onerror = () => reject(new Error('target load failed'));
-          el.src = task.inpaintAfterImage;
+          el.src = preview.inpaintAfterImage;
         });
         const tMin = Math.min(targetImg.naturalWidth, targetImg.naturalHeight);
         const tsx = (targetImg.naturalWidth - tMin) / 2;
@@ -1811,7 +1870,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       ...prev.slice(0, 5),
     ]);
     try {
-      const nextFallback = task.packagingImage || masterConcept?.image || task.artifactImage;
+      const nextFallback = preview.packagingImage || canvasMaster;
       const res = await api.aiGenerate({
         taskId: task.id,
         modelId: pkgModel,
@@ -1888,7 +1947,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
         prompt: mvPrompt,
         aspectRatio: '4:3',
         styleTag: `同源三视图 · ${mvLayout}`,
-        fallbackImage: task.multiviewImage,
+        fallbackImage: preview.multiviewImage,
       });
       const newUrl = res.variant.image;
       const baseTask = res.task || task;
@@ -1974,7 +2033,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
 
   const handleSaveTouchupLineart = async () => {
     const overlay = touchupCanvasRef.current;
-    const baseSrc = task.lineartImage || task.artifactImage;
+    const baseSrc = preview.lineartImage || task.artifactImage;
     if (!overlay || !baseSrc) return;
     try {
       const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -2149,11 +2208,15 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
           </div>
           <div className="inline-flex items-center gap-2 text-xs text-[#5C5954] bg-white/90 border border-[#1C1917]/[0.08] px-4 py-2 rounded-xl shadow-[0_2px_8px_rgba(28,25,23,0.03)] self-start sm:self-auto">
             <span className="w-1.5 h-1.5 rounded-full bg-[#135B56]" />
-            已集成 Liblib · 即梦 · 豆包 · ChatGPT · Roco-AI
+            案例使用预制素材，逐步模拟模型与设计工具调用
           </div>
         </div>
 
         {/* Quick Single-Point Studio Tools (No Project Creation Needed) */}
+        <a href="/demo/bookmark" className="block rounded-2xl bg-[#155c53] px-6 py-5 text-white">
+          <strong>跟做第一个案例 · 从《莲花和鸟》到一枚书签</strong>
+          <p className="mt-1 text-sm">观看 AI 调用演示，点选珠子或流苏，用对话或图层面板局部精修 →</p>
+        </a>
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#1A1816]">
@@ -2191,7 +2254,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <div className="text-xs font-semibold text-[#1A1816]">我的项目工作空间（{tasks.length}）</div>
-            <span className="text-[11px] text-[#8C877E]">点击卡片进入完整流程，或点右下角 01–04 阶段数字直达对应画布</span>
+            <span className="text-[11px] text-[#6E6A63]">点击示例从零设计，点 01–04 从取样、构图、调色或交付开始回放</span>
           </div>
           {tasks.length === 0 ? (
             <div className="studio-card rounded-2xl p-10 text-center space-y-2">
@@ -2204,11 +2267,12 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-6">
           {tasks.map((t) => {
             const owner = designers.find((d) => d.id === t.assigneeId) ?? designers[0];
-            const cover = t.concepts[0]?.image || t.artifactImage;
+            const study = studyFor(t);
+            const cover = study?.master || t.concepts[0]?.image || t.artifactImage;
             return (
               <div
                 key={t.id}
-                onClick={() => onEnterProject(t.id)}
+                onClick={() => study ? window.location.assign(studyUrl(study)) : onEnterProject(t.id)}
                 className="group studio-card studio-card-hover rounded-[22px] overflow-hidden flex flex-col cursor-pointer"
               >
                 <div className="relative aspect-[16/11] bg-[#EFECE5] overflow-hidden">
@@ -2224,7 +2288,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                     </div>
                   )}
                   <span className="absolute top-3.5 left-3.5 text-[11px] font-medium px-2.5 py-1 rounded-lg bg-[#1A1816]/70 backdrop-blur-md text-[#FAF9F6] tracking-wide">
-                    {t.status === 'pending'
+                    {study ? '从零设计' : t.status === 'pending'
                       ? '待开始'
                       : t.status === 'completed'
                         ? '已完成'
@@ -2232,7 +2296,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                   </span>
                   <div className="absolute inset-x-0 bottom-0 p-3.5 bg-gradient-to-t from-[#1A1816]/65 via-[#1A1816]/15 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex justify-end">
                     <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white/95 text-[#1A1816] text-xs font-semibold shadow-lg">
-                      进入画布 <ArrowRight className="w-3.5 h-3.5 text-[#135B56]" />
+                      {study ? '从原图开始' : '进入画布'} <ArrowRight className="w-3.5 h-3.5 text-[#135B56]" />
                     </span>
                   </div>
                 </div>
@@ -2252,21 +2316,25 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                     className="flex items-center justify-between pt-3 border-t border-[#1C1917]/[0.06] text-[11px]"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <span className="flex items-center gap-2 text-[#5C5954] font-medium">
+                    {study ? <div className="flex items-center flex-wrap gap-3">
+                      <a href={studyUrl(study)} className="font-semibold text-[#135B56] hover:underline">从零设计 →</a>
+                      <button type="button" className="text-[#6E6A63] cursor-pointer hover:underline"
+                        onClick={() => onPreviewStage(t.id, t.stage)}>原项目画布</button>
+                    </div> : <span className="flex items-center gap-2 text-[#5C5954] font-medium">
                       <span className="w-6 h-6 rounded-full bg-gradient-to-br from-[#2B3533] to-[#1A201F] text-[#FAF8F4] text-[10px] font-semibold flex items-center justify-center ring-1 ring-[#D4B475]/30">
                         {owner.avatarInitials}
                       </span>
                       {owner.name}
-                    </span>
+                    </span>}
                     <div className="flex items-center gap-1 bg-[#F5F3EE] p-0.5 rounded-lg">
                       {STAGES.map((st) => (
                         <button
                           key={st.id}
                           type="button"
-                          title={`直接进入：${st.title}`}
-                          onClick={() => onEnterProject(t.id, st.id)}
+                          title={(study || hasStageOutput(t, st.id) ? '回放' : '进入') + st.title}
+                          onClick={() => openStage(t, st.id)}
                           className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono cursor-pointer transition-all ${
-                            t.stage === st.id
+                            !study && t.stage === st.id
                               ? 'bg-white text-[#135B56] font-semibold shadow-[0_1px_2px_rgba(28,25,23,0.08)]'
                               : 'text-[#8C877E] hover:text-[#1A1816]'
                           }`}
@@ -2312,8 +2380,8 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       </svg>
 
       {/* Compact 56px Top Studio Toolbar (Clean Breadcrumb, No Clunky Dropdown) */}
-      <header className="h-14 shrink-0 bg-[#FAF9F5]/95 backdrop-blur-md border-b border-[#1C1917]/[0.07] px-5 flex items-center justify-between gap-4 z-20">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <header className="min-h-14 py-2 shrink-0 bg-[#FAF9F5]/95 backdrop-blur-md border-b border-[#1C1917]/[0.07] px-4 flex flex-wrap items-center justify-between gap-2 z-20">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1 basis-32">
           <button
             type="button"
             onClick={() => {
@@ -2375,8 +2443,9 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
             return (
               <button
                 key={st.id}
-                onClick={() => onChangeStage(st.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
+                title={activeStudy || (!isQuickMode && hasStageOutput(task, st.id)) ? '回放' + st.title : st.title}
+                onClick={() => openStage(task, st.id)}
+                className={`px-2 2xl:px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
                   active
                     ? 'bg-white text-[#1A1816] shadow-[0_1px_3px_rgba(28,25,23,0.08)]'
                     : 'text-[#6E6A63] hover:text-[#1A1816]'
@@ -2391,6 +2460,12 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
           })}
         </div>
 
+        {!isQuickMode && (activeStudy || hasStageOutput(task, activeStage)) && (
+          <button type="button" onClick={() => openStage(task, activeStage)} title="重播过程" aria-label="重播过程"
+            className="flex items-center shrink-0 gap-1 text-xs font-medium text-[#135B56] cursor-pointer hover:underline">
+            <RotateCcw size={15} />重播过程
+          </button>
+        )}
         {/* Right Actions: Live Global Model Switcher + Project Brief + Queue + Export */}
         <div className="flex items-center gap-2 shrink-0">
           <WorkbenchModelSwitcher
@@ -2452,6 +2527,11 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
           </button>
         </div>
       </header>
+
+      {replaying && !isQuickMode && (
+        <ProjectReplay task={task} stage={activeStage} models={models} master={masterConcept}
+          title={STAGES.find(stage => stage.id === activeStage)!.title} onClose={closeReplay} />
+      )}
 
       {/* Reused Knowledge Banner */}
       {reusedPromptBanner && (
@@ -2804,7 +2884,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                   </div>
 
                   <label className="flex items-center justify-between pt-1 text-xs text-[#525866] cursor-pointer">
-                    <span>自动去背景（透明通道）</span>
+                    <span>白底转透明（保留检测到的边缘）</span>
                     <input
                       type="checkbox"
                       checked={removeBg}
@@ -2817,7 +2897,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                 {/* Simplification Slider */}
                 <div className="space-y-2">
                   <div className="flex justify-between text-xs">
-                    <span className="text-[#525866]">去噪与锚点简化</span>
+                    <span className="text-[#525866]">边缘过滤强度</span>
                     <span className="font-mono font-semibold text-[#0F5F5B]">{simplifyLevel}%</span>
                   </div>
                   <input
@@ -3213,9 +3293,9 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                     </span>
                   </div>
                   <div className="rounded-2xl overflow-hidden bg-white shadow-[0_16px_40px_rgba(17,19,24,0.1)] border border-black/[0.06] aspect-square relative">
-                    <img src={task.lineartImage} alt="AI 矢量线稿" className="w-full h-full object-contain p-4" />
+                    <img src={preview.lineartImage} alt="项目轮廓线稿" className="w-full h-full object-contain p-4" />
                     <span className="absolute bottom-3 left-3 text-[11px] font-medium px-2.5 py-1 rounded-lg bg-[#0F5F5B] text-white">
-                      AI 重绘矢量线稿
+                      项目轮廓线稿 · 位图
                     </span>
                   </div>
                 </div>
@@ -3224,7 +3304,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
               {lineartViewMode === 'transparent' && (
                 <div className="w-full max-w-[min(78vh,860px)] aspect-square rounded-2xl overflow-hidden bg-checkerboard shadow-[0_20px_50px_rgba(28,25,23,0.12)] border border-[#1C1917]/[0.07] flex items-center justify-center relative">
                   <img
-                    src={task.lineartImage}
+                    src={preview.lineartImage}
                     alt="透明通道线稿"
                     className="w-full h-full object-contain mix-blend-multiply p-6"
                   />
@@ -3328,10 +3408,10 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                   </div>
                   <div className="relative aspect-square w-full rounded-2xl overflow-hidden bg-white shadow-[0_20px_50px_rgba(28,25,23,0.12)] border border-[#1C1917]/[0.07] select-none">
                     <img
-                      src={lineartHistory.length > 0 ? task.lineartImage : task.artifactImage}
+                      src={showMotif || lineartHistory.length > 0 ? preview.lineartImage : task.artifactImage}
                       alt="线稿局部修线底图"
                       className="w-full h-full object-contain bg-white pointer-events-none select-none"
-                      style={lineartHistory.length > 0 ? undefined : { filter: 'url(#studio-ink-edge)' }}
+                      style={showMotif || lineartHistory.length > 0 ? undefined : { filter: 'url(#studio-ink-edge)' }}
                     />
                     <canvas
                       ref={touchupCanvasRef}
@@ -3739,14 +3819,14 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                         onChange={(e) => setUseLineartControl(e.target.checked)}
                         className="accent-[#0F5F5B]"
                       />
-                      <img src={task.lineartImage} alt="线稿" className="w-7 h-7 rounded-md object-contain bg-white shrink-0" />
+                      <img src={preview.lineartImage} alt="线稿" className="w-7 h-7 rounded-md object-contain bg-white shrink-0" />
                       <span className="text-xs font-medium text-[#111318] truncate">轮廓线稿</span>
                     </label>
                     <button
                       type="button"
                       title="查看线稿原图"
                       onClick={() =>
-                        setLightbox({ src: task.lineartImage, title: `${task.artifactName} · 轮廓线稿`, subtitle: '阶段 01 线稿约束图' })
+                        setLightbox({ src: preview.lineartImage, title: `${task.artifactName} · 轮廓线稿`, subtitle: '阶段 01 线稿约束图' })
                       }
                       className="p-1 text-[#868C98] hover:text-[#0F5F5B] cursor-pointer shrink-0"
                     >
@@ -3880,6 +3960,21 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                 </div>
               )}
 
+              {activeStudy ? (
+                <a href={studyUrl(activeStudy)} className="block text-xs font-semibold text-[#125d55]">
+                  从原图提炼{activeStudy.focus}，逐步设计{activeStudy.name} →
+                </a>
+              ) : <LineartDemo key={task.id} source={task.lineartImage} color={task.consistency.colorPalette[0]?.hex || '#d4c29c'}
+                onAdopt={(image, base, motif, scale) => {
+                  const variant: ConceptVariant = {
+                    id: crypto.randomUUID(), title: '本地制样 · 纹样底板', styleTag: '本地像素合成', image,
+                    prompt: '提取透明纹样并叠加项目色卡底板', modelId: selectedModel, seed: 0, aspectRatio: '1:1',
+                    createdAt: new Date().toISOString(), notes: `本地 Canvas 合成 · 纹样 ${scale}% · 无模型调用`,
+                    demoLayers: { base, motif, scale },
+                  };
+                  onUpdateTask({ ...task, concepts: [variant, ...task.concepts] });
+                  onNotify('已加入候选，可选为主方案后导出底板和纹样图层');
+                }} />}
               <button
                 onClick={handleGenerateConcept}
                 disabled={isGeneratingConcept}
@@ -4652,13 +4747,13 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                 <div className="w-full space-y-3">
                   <div className="w-full studio-card rounded-[22px] p-5">
                     <ZoomPanImage
-                      src={task.multiviewImage}
-                      alt="同源四视角与拆解组件图"
+                      src={preview.multiviewImage}
+                      alt={showSketch ? '构图草图' : '同源四视角与拆解组件图'}
                       maxHeightClass="h-[calc(100vh-230px)] min-h-[500px]"
                       objectFit="contain"
                     />
                     <div className="mt-4 pt-3 border-t border-[#1C1917]/[0.06] flex items-center justify-between text-xs text-[#6E6A63]">
-                      <span>正视 · 侧视 · 磁吸背视 · 三层组件拆解（Seed {task.consistency.seedLock}）</span>
+                      <span>{showSketch ? '当前参考 · 主方案构图草图' : '多视角与组件参考 · Seed ' + task.consistency.seedLock}</span>
                       <button
                         onClick={() => setExportModal('photoshop')}
                         className="text-[#135B56] font-medium hover:underline cursor-pointer"
@@ -4826,8 +4921,8 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                   <div className="relative w-full aspect-square rounded-2xl overflow-hidden bg-white shadow-[0_20px_50px_rgba(28,25,23,0.12)] border border-[#1C1917]/[0.07] select-none">
                     <img
                       src={
-                        inpaintResultUrl || (inpaintApplied && task.inpaintAfterImage)
-                          ? inpaintResultUrl || task.inpaintAfterImage
+                        inpaintResultUrl || (inpaintApplied && preview.inpaintAfterImage)
+                          ? inpaintResultUrl || preview.inpaintAfterImage
                           : masterConcept?.image || task.inpaintBeforeImage
                       }
                       alt="局部重绘结果"
@@ -5091,14 +5186,14 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                 <div className="w-full space-y-3">
                   <div className="studio-card rounded-[22px] p-5">
                     <ZoomPanImage
-                      src={task.packagingImage}
-                      alt="礼盒包装参考"
+                      src={preview.packagingImage}
+                      alt={showDetail ? '主方案局部' : '礼盒包装参考'}
                       maxHeightClass="h-[calc(100vh-230px)] min-h-[500px]"
                       objectFit="cover"
                     />
                     <div className="mt-4 pt-3 border-t border-[#1C1917]/[0.06] flex items-center justify-between text-xs text-[#6E6A63]">
                       <span>
-                        当前方案：{pkgBoxType} · {pkgCraft}（可在左侧修改提示词重做）
+                        {showDetail ? '当前参考 · 主方案局部，供包装设计取色' : '当前方案 · ' + pkgBoxType + ' · ' + pkgCraft}
                       </span>
                       <button
                         onClick={() => setExportModal('illustrator')}
@@ -5184,10 +5279,13 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {[
-                      { label: '01 定稿主方案', img: masterConcept?.image || task.artifactImage, filter: 'none' },
-                      { label: '02 同源三视图与结构', img: task.multiviewImage, filter: 'none' },
-                      { label: `03 局部重绘 (${activeGlazeObj.name})`, img: masterConcept?.image || task.inpaintBeforeImage, filter: activeGlazeObj.cssFilter },
-                      { label: '04 礼盒包装视觉', img: task.packagingImage, filter: 'none' },
+                      { label: '01 定稿主方案', img: canvasMaster, filter: 'none' },
+                      { label: showSketch ? '02 构图草图' : '02 同源三视图与结构', img: preview.multiviewImage, filter: 'none' },
+                      { label: `03 局部重绘 (${activeGlazeObj.name})`,
+                        img: activeStudy && activeGlazeObj.useGeneratedTarget
+                          ? preview.inpaintAfterImage : masterConcept?.image || task.inpaintBeforeImage,
+                        filter: activeGlazeObj.cssFilter },
+                      { label: showDetail ? '04 主方案局部' : '04 礼盒包装视觉', img: preview.packagingImage, filter: 'none' },
                     ].map((card) => (
                       <div
                         key={card.label}
@@ -5209,7 +5307,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                             alt={card.label}
                             style={{ filter: card.filter }}
                             onClick={() => setLightbox({ src: card.img, title: `${task.title} · ${card.label}` })}
-                            className="w-full h-full object-cover cursor-zoom-in"
+                            className="w-full h-full object-contain cursor-zoom-in"
                           />
                         </div>
                       </div>
@@ -6112,12 +6210,12 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       {exportModal && (
         <PsAiExportModal
           mode={exportModal}
-          task={task}
+          task={preview}
           projectTitle={task.title}
           previewImage={
             exportModal === 'illustrator'
-              ? task.lineartImage || task.artifactImage
-              : masterConcept?.image || task.artifactImage
+              ? preview.lineartImage || task.artifactImage
+              : canvasMaster
           }
           onClose={() => setExportModal(null)}
           onConfirmExport={onNotify}
