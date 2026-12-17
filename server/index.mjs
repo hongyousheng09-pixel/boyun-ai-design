@@ -235,7 +235,7 @@ const VALID_TASK_STATUSES = new Set(['pending', 'in_progress', 'completed']);
 const VALID_TASK_STAGES = new Set(['lineart', 'concept', 'deepen', 'archive']);
 
 function getMyMuseums(userId) {
-  const rows = db.prepare('SELECT payload_json FROM tasks WHERE assignee_id = ?').all(userId);
+  const rows = db.prepare('SELECT payload_json FROM tasks WHERE assignee_id = ? AND deleted_at IS NULL').all(userId);
   const set = new Set();
   for (const r of rows) {
     try {
@@ -495,10 +495,10 @@ app.get('/api/bootstrap', requireAuth, (req, res) => {
   const groupRows = db.prepare('SELECT name FROM groups ORDER BY rowid ASC').all();
   const userRows = db.prepare('SELECT * FROM users ORDER BY rowid ASC').all();
   const taskRows = isLead
-    ? db.prepare('SELECT payload_json FROM tasks ORDER BY updated_at DESC, rowid ASC').all()
+    ? db.prepare('SELECT payload_json FROM tasks WHERE deleted_at IS NULL ORDER BY updated_at DESC, rowid ASC').all()
     : db
         .prepare(
-          'SELECT payload_json FROM tasks WHERE assignee_id = ? ORDER BY updated_at DESC, rowid ASC'
+          'SELECT payload_json FROM tasks WHERE assignee_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC, rowid ASC'
         )
         .all(req.user.id);
   const parsedTasks = taskRows.map((r) => JSON.parse(r.payload_json));
@@ -515,7 +515,7 @@ app.get('/api/bootstrap', requireAuth, (req, res) => {
         .all(req.user.id);
 
   // Compute real live stats per employee directly from SQLite tasks & knowledge_assets
-  const allTaskRows = db.prepare('SELECT assignee_id, status FROM tasks').all();
+  const allTaskRows = db.prepare('SELECT assignee_id, status FROM tasks WHERE deleted_at IS NULL').all();
   const activeCountByUser = new Map();
   const completedCountByUser = new Map();
   for (const tr of allTaskRows) {
@@ -598,15 +598,167 @@ app.delete('/api/uploads/:filename', requireAuth, requireLead, (req, res) => {
   res.json({ ok: true });
 });
 
-// ==================== TASKS CRUD (WITH RBAC) ====================
+// Ensure soft-delete columns exist on existing DBs (safe idempotent migration)
+try {
+  const taskCols = db.prepare('PRAGMA table_info(tasks)').all().map((c) => c.name);
+  if (!taskCols.includes('deleted_at')) {
+    db.exec('ALTER TABLE tasks ADD COLUMN deleted_at TEXT DEFAULT NULL');
+  }
+  if (!taskCols.includes('deleted_by')) {
+    db.exec('ALTER TABLE tasks ADD COLUMN deleted_by TEXT DEFAULT NULL');
+  }
+} catch {
+  // ignore
+}
+
+function saveTaskSnapshot(taskId, operator, actionLabel, payloadObj) {
+  try {
+    db.prepare(
+      `INSERT INTO task_snapshots (task_id, operator_id, operator_name, action_label, rev, payload_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))`
+    ).run(
+      taskId,
+      operator?.id || 'system',
+      operator?.name || '系统',
+      actionLabel || '项目更新',
+      Number(payloadObj?._rev || 1),
+      JSON.stringify(payloadObj)
+    );
+    // Keep latest 20 snapshots per project
+    db.prepare(
+      `DELETE FROM task_snapshots
+       WHERE task_id = ? AND id NOT IN (
+         SELECT id FROM task_snapshots WHERE task_id = ? ORDER BY id DESC LIMIT 20
+       )`
+    ).run(taskId, taskId);
+  } catch {
+    // non-fatal
+  }
+}
+
+function inferSnapshotAction(prevPayload, nextBody) {
+  const prevRevCount = (prevPayload?.revisionNotes || []).length;
+  const nextRevCount = (nextBody?.revisionNotes || []).length;
+  if (nextRevCount > prevRevCount) return '新增审核批注/修改意见';
+  const prevVerCount = (prevPayload?.versions || []).length;
+  const nextVerCount = (nextBody?.versions || []).length;
+  if (nextVerCount > prevVerCount) {
+    const newest = nextBody.versions?.[0]?.title;
+    return newest ? `画布出图/改稿：${String(newest).slice(0, 18)}` : '画布新增设计版本';
+  }
+  if (nextBody?.proofingSpec && JSON.stringify(nextBody.proofingSpec) !== JSON.stringify(prevPayload?.proofingSpec)) {
+    return '更新打样工艺单 / 样品反馈';
+  }
+  if (nextBody?.title && nextBody.title !== prevPayload?.title) {
+    return `修改项目信息（${String(nextBody.title).slice(0, 16)}）`;
+  }
+  if (nextBody?.stage && nextBody.stage !== prevPayload?.stage) {
+    return `切换项目阶段（${nextBody.stage}）`;
+  }
+  return '更新项目成果与配置';
+}
+
+// ==================== TASKS CRUD (WITH RBAC, RECYCLE BIN & SNAPSHOTS) ====================
 app.get('/api/tasks', requireAuth, (req, res) => {
   const rows =
     req.user.role === 'lead'
-      ? db.prepare('SELECT payload_json FROM tasks ORDER BY updated_at DESC, rowid ASC').all()
+      ? db.prepare('SELECT payload_json FROM tasks WHERE deleted_at IS NULL ORDER BY updated_at DESC, rowid ASC').all()
       : db
-          .prepare('SELECT payload_json FROM tasks WHERE assignee_id = ? ORDER BY updated_at DESC, rowid ASC')
+          .prepare('SELECT payload_json FROM tasks WHERE assignee_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC, rowid ASC')
           .all(req.user.id);
   res.json({ tasks: rows.map((r) => JSON.parse(r.payload_json)) });
+});
+
+// Recycle Bin: list soft-deleted projects (Lead only)
+app.get('/api/tasks/trash', requireAuth, requireLead, (_req, res) => {
+  const rows = db
+    .prepare('SELECT id, payload_json, deleted_at, deleted_by FROM tasks WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC')
+    .all();
+  res.json({
+    trashed: rows.map((r) => {
+      const task = JSON.parse(r.payload_json);
+      return {
+        id: r.id,
+        title: task.title,
+        code: task.code,
+        museum: task.museum,
+        category: task.category,
+        deletedAt: r.deleted_at,
+        deletedBy: r.deleted_by || '设计主管',
+        task,
+      };
+    }),
+  });
+});
+
+// Restore a soft-deleted project from Recycle Bin (Lead only)
+app.post('/api/tasks/:id/restore', requireAuth, requireLead, (req, res) => {
+  const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NOT NULL').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '回收站中未找到该项目' });
+  db.prepare(`UPDATE tasks SET deleted_at = NULL, deleted_by = NULL, updated_at = datetime('now', 'localtime') WHERE id = ?`).run(
+    req.params.id
+  );
+  res.json({ task: JSON.parse(existing.payload_json) });
+});
+
+// Permanently delete a project that is already in Recycle Bin (Lead only)
+app.delete('/api/tasks/:id/permanent', requireAuth, requireLead, (req, res) => {
+  db.prepare('DELETE FROM task_snapshots WHERE task_id = ?').run(req.params.id);
+  db.prepare('DELETE FROM tasks WHERE id = ? AND deleted_at IS NOT NULL').run(req.params.id);
+  res.json({ ok: true });
+});
+
+// List automatic version snapshots for a task
+app.get('/api/tasks/:id/snapshots', requireAuth, (req, res) => {
+  const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '项目不存在' });
+  if (req.user.role !== 'lead' && existing.assignee_id !== req.user.id) {
+    return res.status(403).json({ error: '无权限查看他人项目快照' });
+  }
+  const rows = db
+    .prepare(
+      'SELECT id, operator_name, action_label, rev, created_at FROM task_snapshots WHERE task_id = ? ORDER BY id DESC LIMIT 20'
+    )
+    .all(req.params.id);
+  res.json({
+    snapshots: rows.map((r) => ({
+      id: r.id,
+      operatorName: r.operator_name,
+      actionLabel: r.action_label,
+      rev: r.rev,
+      createdAt: r.created_at,
+    })),
+  });
+});
+
+// Rollback project to a chosen snapshot (backs up current state first so rollback itself is undoable!)
+app.post('/api/tasks/:id/snapshots/:snapId/rollback', requireAuth, (req, res) => {
+  const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '项目不存在' });
+  if (req.user.role !== 'lead' && existing.assignee_id !== req.user.id) {
+    return res.status(403).json({ error: '无权限回滚他人项目' });
+  }
+  const snap = db
+    .prepare('SELECT * FROM task_snapshots WHERE id = ? AND task_id = ?')
+    .get(Number(req.params.snapId), req.params.id);
+  if (!snap) return res.status(404).json({ error: '目标历史快照不存在' });
+
+  const currentPayload = JSON.parse(existing.payload_json);
+  saveTaskSnapshot(req.params.id, req.user, '回滚前自动安全备份', currentPayload);
+
+  const restoredPayload = JSON.parse(snap.payload_json);
+  const nextTask = {
+    ...restoredPayload,
+    id: req.params.id,
+    _rev: Number(currentPayload._rev || 0) + 1,
+    _lastUpdatedBy: req.user.id,
+  };
+  const nextStatus = VALID_TASK_STATUSES.has(nextTask.status) ? nextTask.status : existing.status;
+  const nextStage = VALID_TASK_STAGES.has(nextTask.stage) ? nextTask.stage : existing.stage;
+  db.prepare(
+    `UPDATE tasks SET assignee_id = ?, status = ?, stage = ?, payload_json = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`
+  ).run(nextTask.assigneeId || existing.assignee_id, nextStatus, nextStage, JSON.stringify(nextTask), req.params.id);
+  res.json({ task: nextTask });
 });
 
 app.post('/api/tasks', requireAuth, (req, res) => {
@@ -671,6 +823,8 @@ app.put('/api/tasks/:id', requireAuth, (req, res) => {
     _rev: currentRev + 1,
     _lastUpdatedBy: req.user.id,
   };
+  // Automatically snapshot previous project state before saving so ANY accidental change can be rolled back in 1 click!
+  saveTaskSnapshot(req.params.id, req.user, inferSnapshotAction(prevPayload, req.body), prevPayload);
   db.prepare(
     `UPDATE tasks
      SET assignee_id = ?, status = ?, stage = ?, payload_json = ?, updated_at = datetime('now', 'localtime')
@@ -696,8 +850,11 @@ app.post('/api/tasks/:id/reassign', requireAuth, requireLead, (req, res) => {
 });
 
 app.delete('/api/tasks/:id', requireAuth, requireLead, (req, res) => {
-  db.prepare('DELETE FROM tasks WHERE id = ?').run(req.params.id);
-  res.json({ ok: true });
+  // Soft delete into Recycle Bin — NEVER lose a project by accident!
+  db.prepare(
+    `UPDATE tasks SET deleted_at = datetime('now', 'localtime'), deleted_by = ? WHERE id = ? AND deleted_at IS NULL`
+  ).run(req.user.name || '设计主管', req.params.id);
+  res.json({ ok: true, softDeleted: true });
 });
 
 // ==================== KNOWLEDGE BASE CRUD ====================
@@ -891,7 +1048,7 @@ app.post('/api/employees/:id/toggle-status', requireAuth, requireLead, (req, res
 app.delete('/api/employees/:id', requireAuth, requireLead, (req, res) => {
   if (req.params.id === req.user.id) return res.status(400).json({ error: '不能删除当前登录账号' });
   const ownedTasks = db
-    .prepare('SELECT COUNT(*) AS cnt FROM tasks WHERE assignee_id = ?')
+    .prepare('SELECT COUNT(*) AS cnt FROM tasks WHERE assignee_id = ? AND deleted_at IS NULL')
     .get(req.params.id).cnt;
   if (ownedTasks > 0) {
     return res.status(409).json({ error: `该员工名下仍有 ${ownedTasks} 个设计项目，请先转派后再删除` });

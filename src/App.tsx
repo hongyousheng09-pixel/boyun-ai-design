@@ -216,8 +216,8 @@ export function App() {
       }
       return next;
     });
-    api.deleteTask(taskId).catch((err) => notify(`删除失败：${err.message}`));
-    notify('已从数据库删除该项目任务');
+    api.deleteTask(taskId).catch((err) => notify(`移入回收站失败：${err.message}`));
+    notify('已将项目移入回收站，误删可随时在右上角「回收站」一键恢复');
   };
 
   const handleUpdateTask = (updated: DesignTask) => {
@@ -588,6 +588,10 @@ export function App() {
             onUpdateTaskStatus={handleUpdateTaskStatus}
             onUpdateTask={handleUpdateTask}
             onDeleteTask={handleDeleteTask}
+            onRestoreTask={(restored) => {
+              setTasks((prev) => [restored, ...prev.filter((t) => t.id !== restored.id)]);
+              notify(`已从回收站恢复项目「${restored.title}」`);
+            }}
             onClearSampleData={async () => {
               try {
                 await api.clearSampleData();
@@ -611,6 +615,7 @@ export function App() {
             designers={designers}
             currentUserId={currentUser.id}
             currentUserName={currentUser.name}
+            currentUserRole={role}
             existingKnowledge={visibleKnowledge}
             reusedPromptBanner={reusedBanner}
             onClearReusedBanner={() => setReusedBanner(null)}

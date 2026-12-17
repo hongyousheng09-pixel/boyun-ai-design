@@ -19,6 +19,7 @@ import type {
   ModelId,
   PilotDesigner,
   StageRoutingRule,
+  UserRole,
 } from '../types';
 import {
   createQuickStudioTask,
@@ -37,6 +38,7 @@ interface WorkbenchViewProps {
   designers: PilotDesigner[];
   currentUserId?: string;
   currentUserName?: string;
+  currentUserRole?: UserRole;
   existingKnowledge: KnowledgeAsset[];
   reusedPromptBanner: {
     title: string;
@@ -76,6 +78,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   designers,
   currentUserId,
   currentUserName,
+  currentUserRole,
   existingKnowledge,
   reusedPromptBanner,
   onClearReusedBanner,
@@ -433,7 +436,9 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       models={models}
       routingRules={routingRules}
       assignee={assignee}
+      currentUserId={currentUserId}
       currentUserName={currentUserName || assignee.name}
+      currentUserRole={currentUserRole}
       existingKnowledge={existingKnowledge}
       reusedPromptBanner={reusedPromptBanner}
       onClearReusedBanner={onClearReusedBanner}

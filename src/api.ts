@@ -187,9 +187,50 @@ export const api = {
     }),
 
   deleteTask: (taskId: string) =>
-    apiFetch<{ ok: boolean }>(`/api/tasks/${encodeURIComponent(taskId)}`, {
+    apiFetch<{ ok: boolean; softDeleted?: boolean }>(`/api/tasks/${encodeURIComponent(taskId)}`, {
       method: 'DELETE',
     }),
+
+  getTrashedTasks: () =>
+    apiFetch<{
+      trashed: {
+        id: string;
+        title: string;
+        code: string;
+        museum: string;
+        category: string;
+        deletedAt: string;
+        deletedBy: string;
+        task: DesignTask;
+      }[];
+    }>('/api/tasks/trash'),
+
+  restoreTask: (taskId: string) =>
+    apiFetch<{ task: DesignTask }>(`/api/tasks/${encodeURIComponent(taskId)}/restore`, {
+      method: 'POST',
+    }),
+
+  permanentDeleteTask: (taskId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/tasks/${encodeURIComponent(taskId)}/permanent`, {
+      method: 'DELETE',
+    }),
+
+  getTaskSnapshots: (taskId: string) =>
+    apiFetch<{
+      snapshots: {
+        id: number;
+        operatorName: string;
+        actionLabel: string;
+        rev: number;
+        createdAt: string;
+      }[];
+    }>(`/api/tasks/${encodeURIComponent(taskId)}/snapshots`),
+
+  rollbackTaskSnapshot: (taskId: string, snapId: number) =>
+    apiFetch<{ task: DesignTask }>(
+      `/api/tasks/${encodeURIComponent(taskId)}/snapshots/${snapId}/rollback`,
+      { method: 'POST' }
+    ),
 
   clearSampleData: () =>
     apiFetch<{ ok: boolean }>('/api/admin/clear-samples', {

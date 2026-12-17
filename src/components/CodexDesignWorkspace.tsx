@@ -49,6 +49,7 @@ import type {
   PilotDesigner,
   RevisionNote,
   StageRoutingRule,
+  UserRole,
 } from '../types';
 import { api } from '../api';
 import { WorkbenchModelSwitcher, type ThinkingEffort } from './WorkbenchModelSwitcher';
@@ -86,7 +87,9 @@ interface CodexDesignWorkspaceProps {
   models: AIModelConfig[];
   routingRules: StageRoutingRule[];
   assignee: PilotDesigner;
+  currentUserId?: string;
   currentUserName: string;
+  currentUserRole?: UserRole;
   existingKnowledge?: KnowledgeAsset[];
   reusedPromptBanner: {
     title: string;
@@ -362,7 +365,9 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   models,
   routingRules,
   assignee: _assignee,
+  currentUserId,
   currentUserName,
+  currentUserRole,
   existingKnowledge = [],
   reusedPromptBanner,
   onClearReusedBanner,
@@ -708,9 +713,75 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   const [compareSlider, setCompareSlider] = useState(50);
 
   // Secondary drawers & modals
+  const isReviewingOthersProject =
+    currentUserRole === 'lead' && !isQuickMode && Boolean(currentUserId) && task.assigneeId !== currentUserId;
+  const [reviewOnlyMode, setReviewOnlyMode] = useState<boolean>(isReviewingOthersProject);
   const [showRevisionsDrawer, setShowRevisionsDrawer] = useState(false);
   const [showContextDrawer, setShowContextDrawer] = useState(false);
   const [showKnowledgeDrawer, setShowKnowledgeDrawer] = useState(false);
+  const [showSnapshotsDrawer, setShowSnapshotsDrawer] = useState(false);
+  const [snapshots, setSnapshots] = useState<
+    { id: number; operatorName: string; actionLabel: string; rev: number; createdAt: string }[]
+  >([]);
+  const [loadingSnapshots, setLoadingSnapshots] = useState(false);
+  const [rollingBackId, setRollingBackId] = useState<number | null>(null);
+
+  const loadTaskSnapshots = useCallback(async () => {
+    if (isQuickMode) return;
+    setLoadingSnapshots(true);
+    try {
+      const res = await api.getTaskSnapshots(task.id);
+      setSnapshots(res.snapshots || []);
+    } catch {
+      setSnapshots([]);
+    } finally {
+      setLoadingSnapshots(false);
+    }
+  }, [isQuickMode, task.id]);
+
+  const handleRollbackToSnapshot = async (snapId: number) => {
+    if (!window.confirm('确认将项目回滚到此历史版本？系统会自动备份当前状态，回滚本身也可随时撤销。')) return;
+    setRollingBackId(snapId);
+    try {
+      const res = await api.rollbackTaskSnapshot(task.id, snapId);
+      onUpdateTask(res.task);
+      setShowSnapshotsDrawer(false);
+      onNotify('已一键回滚至所选历史版本（当前版本已自动安全备份）');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '回滚失败，请稍后重试');
+    } finally {
+      setRollingBackId(null);
+    }
+  };
+
+  const addSupervisorReviewNote = (content: string, boundRegion?: string) => {
+    const clean = content.trim();
+    if (!clean) return;
+    const note: RevisionNote = {
+      id: `rev-${Date.now()}`,
+      source: '公司初审',
+      reviewStage: '公司初审',
+      author: currentUserName,
+      versionRef: `v${(task.versions?.length || 0) + 1}.0`,
+      boundAssetTitle: activeTab?.kind === 'image' ? activeTab.title : task.title,
+      boundRegion: boundRegion || undefined,
+      content: clean,
+      resolved: false,
+      createdAt: '刚刚',
+    };
+    onUpdateTask({ ...task, revisionNotes: [note, ...(task.revisionNotes || [])] });
+    setTurns((prev) => [
+      ...prev,
+      {
+        id: `rev-turn-${Date.now()}`,
+        role: 'assistant',
+        timestamp: '刚刚',
+        text: `已登记审阅修改意见（未改动设计师原图）：${boundRegion ? `【${boundRegion}】` : ''}${clean}\n设计师进入项目后将立即看到待改提醒并可一键按此意见改稿。`,
+        quickActions: [{ label: '查看全部批注', action: 'open_revisions' }],
+      },
+    ]);
+    onNotify(`已向设计师发出修改意见${boundRegion ? `（${boundRegion}）` : ''}，原图保持未动`);
+  };
   const [importedKnowledgeRef, setImportedKnowledgeRef] = useState<{
     title: string;
     prompt: string;
@@ -736,7 +807,10 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (showContextDrawer) setShowContextDrawer(false);
+      if (lightboxImage) setLightboxImage(null);
+      else if (showSnapshotsDrawer) setShowSnapshotsDrawer(false);
+      else if (showKnowledgeDrawer) setShowKnowledgeDrawer(false);
+      else if (showContextDrawer) setShowContextDrawer(false);
       else if (showRevisionsDrawer) setShowRevisionsDrawer(false);
       else if (showExportModal) setShowExportModal(false);
       else if (showQuickArchiveModal) setShowQuickArchiveModal(false);
@@ -750,6 +824,9 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    lightboxImage,
+    showSnapshotsDrawer,
+    showKnowledgeDrawer,
     showContextDrawer,
     showRevisionsDrawer,
     showExportModal,
@@ -1254,6 +1331,10 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
   // Colleague-grade luminance-preserving swatch recoloring directly on the selected real layer + Undo history!
   const handleApplySwatchToSelectedLayer = async (hex: string, label: string) => {
+    if (reviewOnlyMode) {
+      onNotify('当前为审阅防误改模式，不会改动设计师图层；如需亲自调色请先点顶部「切换编辑」');
+      return;
+    }
     if (!activeTab || activeTab.kind !== 'image' || !selectedLayerId || recoloringLayer) return;
     const target = activeTab.layers.find((l) => l.id === selectedLayerId);
     if (!target) return;
@@ -2368,6 +2449,11 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     const text = composerText.trim();
     if (!text) return;
     setComposerText('');
+    if (reviewOnlyMode) {
+      const targetLayer = activeTab?.kind === 'image' ? activeTab.layers.find((l) => l.id === selectedLayerId) : null;
+      addSupervisorReviewNote(text, targetLayer?.name);
+      return;
+    }
     const attached = attachedImage;
     setAttachedImage(null);
     void executeDesignPrompt({ prompt: text, attached });
@@ -2376,8 +2462,19 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   const handleSubmitInlineLayerEdit = () => {
     const text = inlineComment.trim();
     if (!text || !activeTab) return;
-    const keepSuffix = inlineKeepText.trim() ? `（保持不变：${inlineKeepText.trim()}）` : '';
     const targetLayer = activeTab.layers.find((l) => l.id === selectedLayerId) || null;
+    if (reviewOnlyMode) {
+      const regionLabel =
+        targetLayer?.name ||
+        (selectionRect ? `框选区(${Math.round(selectionRect.x)}%,${Math.round(selectionRect.y)}%)` : undefined);
+      addSupervisorReviewNote(text, regionLabel);
+      setInlineComment('');
+      setInlineKeepText('');
+      setSelectionRect(null);
+      setSelectMode(false);
+      return;
+    }
+    const keepSuffix = inlineKeepText.trim() ? `（保持不变：${inlineKeepText.trim()}）` : '';
     setInlineKeepText('');
     void executeDesignPrompt({
       prompt: `${text}${keepSuffix}`,
@@ -2647,6 +2744,47 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
               </span>
             )}
           </button>
+          {isReviewingOthersProject && (
+            <button
+              type="button"
+              onClick={() => {
+                const next = !reviewOnlyMode;
+                setReviewOnlyMode(next);
+                onNotify(
+                  next
+                    ? '已切回「审阅批注模式」：点击画布/输入建议均只记批注，不会误改设计师原图'
+                    : '已切至「接管编辑模式」：修改前系统会自动留存历史快照，随时可一键回滚'
+                );
+              }}
+              title={
+                reviewOnlyMode
+                  ? '当前为只读审阅防误改模式，点击可切换为直接编辑'
+                  : '当前可直接编辑设计师项目，点击切回防误改审阅模式'
+              }
+              className={`inline-flex items-center gap-1.5 text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg border transition-colors cursor-pointer ${
+                reviewOnlyMode
+                  ? 'bg-[#FEF3C7] text-[#B45309] border-[#F59E0B]/35 hover:bg-[#FDE68A]'
+                  : 'bg-[#E9F3F1] text-[#135B56] border-[#135B56]/30 hover:bg-[#DCECE9]'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              {reviewOnlyMode ? '审阅防误改 · 切换编辑' : '接管编辑中 · 回审阅'}
+            </button>
+          )}
+          {!isQuickMode && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowSnapshotsDrawer(true);
+                void loadTaskSnapshots();
+              }}
+              title="查看每次保存的自动快照，误改可 1 秒回滚"
+              className="inline-flex items-center gap-1.5 text-[12px] text-[#4B5563] hover:text-[#171717] hover:bg-black/[0.04] px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              历史回滚
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowRevisionsDrawer(true)}
@@ -2698,6 +2836,25 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
               : 'flex-1 min-w-0'
           }`}
         >
+          {/* Unresolved Supervisor / Museum Review Feedback Banner */}
+          {openRevisions.length > 0 && (
+            <div className="px-4 py-2 bg-[#FFFBEB] border-b border-[#F59E0B]/25 flex items-center justify-between gap-2 text-[11.5px]">
+              <div className="flex items-center gap-1.5 text-[#B45309] font-medium truncate">
+                <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  有 {openRevisions.length} 条审阅修改意见待处理（最新：{openRevisions[0].author || '主管'}）
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRevisionsDrawer(true)}
+                className="px-2 py-0.5 rounded-md bg-[#F59E0B] hover:bg-[#D97706] text-white text-[11px] font-medium shrink-0 cursor-pointer"
+              >
+                查看并改稿
+              </button>
+            </div>
+          )}
+
           {/* Full-width scroll container so scrollbar ALWAYS sits neatly on the right edge, NEVER dangling mid-page! */}
           <div
             ref={chatScrollRef}
@@ -3078,9 +3235,11 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                     }
                   }}
                   placeholder={
-                    workflowStepIndex !== null && workflowStepIndex + 1 < GUIDED_WORKFLOW_STEPS.length
-                      ? `满意请直接说「可以 / 没问题 / 下一步」进入「${GUIDED_WORKFLOW_STEPS[workflowStepIndex + 1].shortTitle}」，或输入修改意见...`
-                      : '输入「走全流程」按 6 步逐步确认，或直接描述你的设计修改要求...'
+                    reviewOnlyMode
+                      ? '当前为审阅防误改模式：输入修改意见发给设计师（不会改动原图），或直接点击画布图层定点批注...'
+                      : workflowStepIndex !== null && workflowStepIndex + 1 < GUIDED_WORKFLOW_STEPS.length
+                        ? `满意请直接说「可以 / 没问题 / 下一步」进入「${GUIDED_WORKFLOW_STEPS[workflowStepIndex + 1].shortTitle}」，或输入修改意见...`
+                        : '输入「走全流程」按 6 步逐步确认，或直接描述你的设计修改要求...'
                   }
                   className="w-full px-4 pt-3 pb-1.5 text-[13.5px] text-[#171717] placeholder:text-[#9CA3AF] bg-transparent outline-none resize-none leading-relaxed"
                 />
@@ -3711,12 +3870,18 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                           className="pointer-events-auto absolute z-30 w-[316px] rounded-2xl bg-white/98 backdrop-blur-md border border-black/[0.1] shadow-[0_12px_36px_rgba(0,0,0,0.14)] p-2.5 space-y-2"
                         >
                           <div className="flex items-center justify-between gap-2 px-1">
-                            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#2563EB] truncate">
+                            <span
+                              className={`inline-flex items-center gap-1.5 text-[11px] font-medium truncate ${
+                                reviewOnlyMode ? 'text-[#B45309]' : 'text-[#2563EB]'
+                              }`}
+                            >
                               <span
                                 className="w-2.5 h-2.5 rounded-full border border-black/[0.15] shrink-0"
                                 style={{ backgroundColor: selectedLayerObj.swatchHex }}
                               />
-                              已选中图层：{selectedLayerObj.name}
+                              {reviewOnlyMode
+                                ? `审阅批注（不改原图）：${selectedLayerObj.name}`
+                                : `已选中图层：${selectedLayerObj.name}`}
                             </span>
                             <button
                               type="button"
@@ -3741,31 +3906,44 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                                   setSelectedLayerId(null);
                                 }
                               }}
-                              placeholder={`针对「${selectedLayerObj.name}」提出修改要求`}
+                              placeholder={
+                                reviewOnlyMode
+                                  ? `给设计师提「${selectedLayerObj.name}」修改建议...`
+                                  : `针对「${selectedLayerObj.name}」提出修改要求`
+                              }
                               className="flex-1 text-[12.5px] text-[#171717] placeholder:text-[#9CA3AF] bg-[#F7F7F8] px-3 py-1.5 rounded-xl outline-none focus:bg-white focus:ring-1 focus:ring-[#2563EB]/40"
                             />
                             <button
                               type="button"
                               disabled={!inlineComment.trim() || isThinking}
                               onClick={handleSubmitInlineLayerEdit}
-                              className="w-7 h-7 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-[#D1D5DB] text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                              title={reviewOnlyMode ? '发给设计师修改（记入批注）' : '立即执行图层修改'}
+                              className={`w-7 h-7 rounded-full disabled:bg-[#D1D5DB] text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                                reviewOnlyMode
+                                  ? 'bg-[#D97706] hover:bg-[#B45309]'
+                                  : 'bg-[#2563EB] hover:bg-[#1D4ED8]'
+                              }`}
                             >
                               <Check className="w-3.5 h-3.5" />
                             </button>
                           </div>
 
-                          <input
-                            type="text"
-                            value={inlineKeepText}
-                            onChange={(e) => setInlineKeepText(e.target.value)}
-                            placeholder="保持不变（选填，默认锁定其余图层与主轮廓）"
-                            className="w-full text-[11px] text-[#4B5563] placeholder:text-[#9CA3AF] bg-[#FAFAFB] px-2.5 py-1 rounded-lg border border-black/[0.06] outline-none focus:bg-white"
-                          />
+                          {!reviewOnlyMode && (
+                            <input
+                              type="text"
+                              value={inlineKeepText}
+                              onChange={(e) => setInlineKeepText(e.target.value)}
+                              placeholder="保持不变（选填，默认锁定其余图层与主轮廓）"
+                              className="w-full text-[11px] text-[#4B5563] placeholder:text-[#9CA3AF] bg-[#FAFAFB] px-2.5 py-1 rounded-lg border border-black/[0.06] outline-none focus:bg-white"
+                            />
+                          )}
 
                           <div className="flex flex-wrap gap-1 px-0.5">
-                            {(activeTab.isLineart
-                              ? ['擦除该处杂线', '简化局部细节', '加粗轮廓线条', '变细柔和过渡']
-                              : ['改成汝窑天青釉', '边缘加鎏金勾线', '提亮该层质感', '色调加深沉稳']
+                            {(reviewOnlyMode
+                              ? ['此处釉色再通透些', '纹样比例需微调', '边缘金线需强化', '整体色调偏暗请提亮']
+                              : activeTab.isLineart
+                                ? ['擦除该处杂线', '简化局部细节', '加粗轮廓线条', '变细柔和过渡']
+                                : ['改成汝窑天青釉', '边缘加鎏金勾线', '提亮该层质感', '色调加深沉稳']
                             ).map((preset) => (
                               <button
                                 key={preset}
@@ -4575,17 +4753,41 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                     <p className="text-[12.5px] text-[#262626] leading-relaxed">{rev.content}</p>
                     <div className="flex items-center justify-end gap-2">
                       {!rev.resolved && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setComposerText(rev.content);
-                            setShowRevisionsDrawer(false);
-                            onNotify('已带入对话框，可直接发送修改');
-                          }}
-                          className="text-[11.5px] font-medium text-[#2563EB] bg-[#EFF6FF] hover:bg-[#DBEAFE] px-2.5 py-1 rounded-lg cursor-pointer"
-                        >
-                          带入对话修改
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (reviewOnlyMode) setReviewOnlyMode(false);
+                              setShowRevisionsDrawer(false);
+                              const matchedLayer =
+                                activeTab?.kind === 'image' && rev.boundRegion
+                                  ? activeTab.layers.find((l) => l.name === rev.boundRegion) || null
+                                  : null;
+                              void executeDesignPrompt({
+                                prompt: rev.boundRegion
+                                  ? `按审阅意见修改「${rev.boundRegion}」：${rev.content}`
+                                  : `按审阅意见修改：${rev.content}`,
+                                explicitIntent: 'inpaint',
+                                targetImageUrl: activeTab?.kind === 'image' ? activeTab.imageUrl : undefined,
+                                targetLayer: matchedLayer,
+                              });
+                            }}
+                            className="text-[11.5px] font-medium text-white bg-[#135B56] hover:bg-[#0B4A47] px-2.5 py-1 rounded-lg cursor-pointer"
+                          >
+                            一键让 AI 改稿
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setComposerText(rev.content);
+                              setShowRevisionsDrawer(false);
+                              onNotify('已带入对话框，可直接发送修改');
+                            }}
+                            className="text-[11.5px] font-medium text-[#2563EB] bg-[#EFF6FF] hover:bg-[#DBEAFE] px-2.5 py-1 rounded-lg cursor-pointer"
+                          >
+                            带入对话
+                          </button>
+                        </>
                       )}
                       <button
                         type="button"
@@ -4602,6 +4804,77 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                         {rev.resolved ? '重新打开' : '标为已改'}
                       </button>
                     </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== TASK SNAPSHOT HISTORY & ONE-CLICK ROLLBACK DRAWER ==================== */}
+      {showSnapshotsDrawer && (
+        <div
+          className="fixed inset-0 z-50 bg-black/25 backdrop-blur-[2px] flex justify-end"
+          onClick={() => setShowSnapshotsDrawer(false)}
+        >
+          <div
+            className="w-full max-w-[440px] bg-white h-full shadow-2xl flex flex-col border-l border-black/[0.08]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-black/[0.07] flex items-center justify-between">
+              <div>
+                <h3 className="text-[14px] font-semibold text-[#171717] flex items-center gap-2">
+                  <RotateCcw className="w-4 h-4 text-[#135B56]" />
+                  项目历史快照与一键回滚
+                </h3>
+                <p className="text-[11px] text-[#6B7280] mt-0.5">
+                  每次修改都会自动留存完整快照（最近 20 版），误改可 1 秒恢复
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSnapshotsDrawer(false)}
+                className="p-1.5 rounded-lg text-[#6B7280] hover:text-[#171717] hover:bg-[#F4F4F5] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+              {loadingSnapshots ? (
+                <div className="py-12 text-center text-xs text-[#8C877E] flex items-center justify-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  正在读取历史快照...
+                </div>
+              ) : snapshots.length === 0 ? (
+                <div className="py-12 text-center space-y-1">
+                  <div className="text-xs font-medium text-[#525252]">暂无历史修改快照</div>
+                  <div className="text-[11px] text-[#9CA3AF]">
+                    后续每次改稿、批注或保存都会自动生成可回滚快照
+                  </div>
+                </div>
+              ) : (
+                snapshots.map((snap) => (
+                  <div
+                    key={snap.id}
+                    className="rounded-2xl border border-black/[0.08] bg-[#FAFAFA] p-3 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-medium text-[#171717] truncate">
+                        {snap.actionLabel}
+                      </div>
+                      <div className="text-[11px] text-[#6B7280] mt-0.5">
+                        操作人：{snap.operatorName} · 版本 r{snap.rev} · {snap.createdAt}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={rollingBackId === snap.id}
+                      onClick={() => void handleRollbackToSnapshot(snap.id)}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0B4A47] text-white text-[11px] font-medium shrink-0 cursor-pointer disabled:opacity-50"
+                    >
+                      {rollingBackId === snap.id ? '恢复中...' : '恢复到此版'}
+                    </button>
                   </div>
                 ))
               )}

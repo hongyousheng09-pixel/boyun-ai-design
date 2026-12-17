@@ -60,9 +60,23 @@ db.exec(`
     status TEXT NOT NULL DEFAULT 'pending',
     stage TEXT NOT NULL DEFAULT 'lineart',
     payload_json TEXT NOT NULL,
+    deleted_at TEXT DEFAULT NULL,
+    deleted_by TEXT DEFAULT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
+
+  CREATE TABLE IF NOT EXISTS task_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id TEXT NOT NULL,
+    operator_id TEXT NOT NULL,
+    operator_name TEXT NOT NULL,
+    action_label TEXT NOT NULL,
+    rev INTEGER NOT NULL DEFAULT 1,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_task_snapshots_task_id ON task_snapshots(task_id, id DESC);
 
   CREATE TABLE IF NOT EXISTS knowledge_assets (
     id TEXT PRIMARY KEY,
