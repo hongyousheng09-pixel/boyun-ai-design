@@ -823,8 +823,12 @@ app.put('/api/tasks/:id', requireAuth, (req, res) => {
     _rev: currentRev + 1,
     _lastUpdatedBy: req.user.id,
   };
-  // Automatically snapshot previous project state before saving so ANY accidental change can be rolled back in 1 click!
-  saveTaskSnapshot(req.params.id, req.user, inferSnapshotAction(prevPayload, req.body), prevPayload);
+  // Automatically snapshot previous project state before saving (skip redundant snapshot if rollback/no-op)
+  const prevComparable = { ...prevPayload, _rev: 0, _lastUpdatedBy: '' };
+  const nextComparable = { ...task, _rev: 0, _lastUpdatedBy: '' };
+  if (JSON.stringify(prevComparable) !== JSON.stringify(nextComparable)) {
+    saveTaskSnapshot(req.params.id, req.user, inferSnapshotAction(prevPayload, req.body), prevPayload);
+  }
   db.prepare(
     `UPDATE tasks
      SET assignee_id = ?, status = ?, stage = ?, payload_json = ?, updated_at = datetime('now', 'localtime')

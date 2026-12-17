@@ -748,6 +748,28 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     try {
       const res = await api.rollbackTaskSnapshot(task.id, snapId);
       onUpdateTask(res.task);
+      const restoredMain =
+        res.task.concepts?.find((c) => c.isMaster) || res.task.concepts?.[0];
+      const restoredImg = restoredMain?.image || res.task.artifactImage;
+      if (restoredImg) {
+        setTabs([]);
+        openImageInRightPane({
+          id: `restored-${Date.now()}`,
+          title: restoredMain?.title || res.task.title,
+          tag: '已回滚版本',
+          imageUrl: restoredImg,
+          prompt: restoredMain?.prompt,
+        });
+      }
+      setTurns((prev) => [
+        ...prev,
+        {
+          id: `rb-turn-${Date.now()}`,
+          role: 'assistant',
+          timestamp: '刚刚',
+          text: '已将项目回滚至所选历史快照，右侧画布已同步刷新（回滚前的状态已自动安全备份，随时可撤销）。',
+        },
+      ]);
       setShowSnapshotsDrawer(false);
       onNotify('已一键回滚至所选历史版本（当前版本已自动安全备份）');
     } catch (err) {
@@ -813,6 +835,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
       if (lightboxImage) setLightboxImage(null);
       else if (showSnapshotsDrawer) setShowSnapshotsDrawer(false);
       else if (showKnowledgeDrawer) setShowKnowledgeDrawer(false);
+      else if (showFeatureDrawer) setShowFeatureDrawer(false);
       else if (showContextDrawer) setShowContextDrawer(false);
       else if (showRevisionsDrawer) setShowRevisionsDrawer(false);
       else if (showExportModal) setShowExportModal(false);
@@ -830,6 +853,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     lightboxImage,
     showSnapshotsDrawer,
     showKnowledgeDrawer,
+    showFeatureDrawer,
     showContextDrawer,
     showRevisionsDrawer,
     showExportModal,
@@ -2708,18 +2732,18 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   return (
     <div className="h-[100dvh] max-h-[100dvh] flex flex-col bg-[#FFFFFF] text-[#171717] overflow-hidden select-none">
       {/* ==================== TOP SLIM STUDIO HEADER ==================== */}
-      <header className="h-12 shrink-0 px-4 bg-[#FFFFFF] border-b border-black/[0.07] flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <header className="h-12 shrink-0 px-3.5 bg-[#FFFFFF] border-b border-black/[0.07] flex items-center justify-between gap-2 overflow-x-auto">
+        <div className="flex items-center gap-2 min-w-0 shrink">
           <button
             type="button"
             onClick={onBackToHub}
-            className="inline-flex items-center gap-1.5 text-[12px] text-[#6B7280] hover:text-[#171717] px-2 py-1 rounded-lg hover:bg-black/[0.04] transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1 text-[12px] text-[#6B7280] hover:text-[#171717] px-2 py-1 rounded-lg hover:bg-black/[0.04] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             项目列表
           </button>
-          <span className="text-black/[0.15]">/</span>
-          <div className="flex items-center gap-2 min-w-0">
+          <span className="text-black/[0.15] shrink-0">/</span>
+          <div className="flex items-center gap-1.5 min-w-0">
             {task.artifactImage && (
               <img
                 src={task.artifactImage}
@@ -2727,21 +2751,21 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                 className="w-5 h-5 rounded object-cover border border-black/[0.08] shrink-0"
               />
             )}
-            <span className="text-[13px] font-semibold text-[#171717] truncate max-w-[320px]">
+            <span className="text-[12.5px] font-semibold text-[#171717] truncate max-w-[180px] xl:max-w-[260px]">
               {task.title}
             </span>
-            <span className="hidden lg:inline text-[11px] text-[#9CA3AF] truncate">
+            <span className="hidden 2xl:inline text-[11px] text-[#9CA3AF] truncate max-w-[140px]">
               {task.museum}
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0 whitespace-nowrap">
           {isQuickMode && (
             <button
               type="button"
               onClick={() => setShowQuickArchiveModal(true)}
-              className="inline-flex items-center gap-1.5 text-[12px] font-medium px-2.5 py-1.5 rounded-lg bg-[#171717] text-white hover:bg-[#2F2F2F] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg bg-[#171717] text-white hover:bg-[#2F2F2F] transition-colors cursor-pointer whitespace-nowrap"
             >
               <Archive className="w-3.5 h-3.5" />
               归档至项目
@@ -2750,7 +2774,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setShowFeatureDrawer(true)}
-            className="inline-flex items-center gap-1.5 text-[12px] text-[#4B5563] hover:text-[#171717] hover:bg-black/[0.04] px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 text-[11.5px] text-[#4B5563] hover:text-[#171717] hover:bg-black/[0.04] px-2 py-1.5 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
           >
             <ShieldCheck className="w-3.5 h-3.5" />
             特征档案
@@ -2758,7 +2782,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => openSpecialTab('proofing')}
-            className="inline-flex items-center gap-1.5 text-[12px] text-[#4B5563] hover:text-[#171717] hover:bg-black/[0.04] px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 text-[11.5px] text-[#4B5563] hover:text-[#171717] hover:bg-black/[0.04] px-2 py-1.5 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
           >
             <ClipboardCheck className="w-3.5 h-3.5" />
             打样与样品
@@ -2785,7 +2809,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                   ? '当前为只读审阅防误改模式，点击可切换为直接编辑'
                   : '当前可直接编辑设计师项目，点击切回防误改审阅模式'
               }
-              className={`inline-flex items-center gap-1.5 text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg border transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1 text-[11.5px] font-medium px-2.5 py-1.5 rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
                 reviewOnlyMode
                   ? 'bg-[#FEF3C7] text-[#B45309] border-[#F59E0B]/35 hover:bg-[#FDE68A]'
                   : 'bg-[#E9F3F1] text-[#135B56] border-[#135B56]/30 hover:bg-[#DCECE9]'
@@ -2803,7 +2827,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                 void loadTaskSnapshots();
               }}
               title="查看每次保存的自动快照，误改可 1 秒回滚"
-              className="inline-flex items-center gap-1.5 text-[12px] text-[#4B5563] hover:text-[#171717] hover:bg-black/[0.04] px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 text-[11.5px] text-[#4B5563] hover:text-[#171717] hover:bg-black/[0.04] px-2 py-1.5 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               历史回滚
@@ -2812,33 +2836,11 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setShowRevisionsDrawer(true)}
-            className="inline-flex items-center gap-1.5 text-[12px] text-[#4B5563] hover:text-[#171717] hover:bg-black/[0.04] px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 text-[11.5px] text-[#4B5563] hover:text-[#171717] hover:bg-black/[0.04] px-2 py-1.5 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
           >
             <MessageSquare className="w-3.5 h-3.5" />
             批注与送审
-            {/* Supervisor Review-Only Protection Banner */}
-          {reviewOnlyMode && (
-            <div className="px-4 py-2 bg-[#FEF3C7] border-b border-[#F59E0B]/30 flex items-center justify-between gap-2 text-[11.5px]">
-              <div className="flex items-center gap-1.5 text-[#92400E] font-medium truncate">
-                <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-[#D97706]" />
-                <span className="truncate">
-                  审阅防误改已锁定：原图只读，画布点选或输入仅发修改意见
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setReviewOnlyMode(false);
-                  onNotify('已切换为「接管编辑」模式，改稿前系统仍会自动备份快照');
-                }}
-                className="px-2 py-0.5 rounded-md bg-white hover:bg-[#FFFBEB] text-[#92400E] border border-[#F59E0B]/40 text-[11px] font-medium shrink-0 cursor-pointer"
-              >
-                切为编辑
-              </button>
-            </div>
-          )}
-
-          {openRevisions.length > 0 && (
+            {openRevisions.length > 0 && (
               <span className="px-1.5 py-0.2 rounded-full text-[10px] font-medium bg-[#EFF6FF] text-[#2563EB]">
                 {openRevisions.length}
               </span>
@@ -2847,7 +2849,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setShowKnowledgeDrawer(true)}
-            className="inline-flex items-center gap-1.5 text-[12px] text-[#4B5563] hover:text-[#135B56] hover:bg-[#E9F3F1]/70 px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 text-[11.5px] text-[#4B5563] hover:text-[#135B56] hover:bg-[#E9F3F1]/70 px-2 py-1.5 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
           >
             <BookOpen className="w-3.5 h-3.5" />
             引入知识库
@@ -2855,7 +2857,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setShowContextDrawer(true)}
-            className="inline-flex items-center gap-1.5 text-[12px] text-[#4B5563] hover:text-[#171717] hover:bg-black/[0.04] px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 text-[11.5px] text-[#4B5563] hover:text-[#171717] hover:bg-black/[0.04] px-2 py-1.5 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
           >
             <Archive className="w-3.5 h-3.5" />
             素材池
@@ -2864,7 +2866,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
             type="button"
             disabled={exportingZip}
             onClick={handleExportProjectZip}
-            className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#171717] bg-[#F3F4F6] hover:bg-[#E5E7EB] px-3 py-1.5 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#171717] bg-[#F3F4F6] hover:bg-[#E5E7EB] px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
           >
             {exportingZip ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
             打包交付件
@@ -3516,7 +3518,12 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                     type="button"
                     disabled={isThinking || !composerText.trim()}
                     onClick={handleSendFromComposer}
-                    className="w-8 h-8 rounded-full bg-[#171717] text-white hover:bg-[#333333] disabled:bg-[#E5E7EB] disabled:text-[#9CA3AF] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                    title={reviewOnlyMode ? '发送审阅修改意见（不改动设计师原图）' : '发送指令'}
+                    className={`w-8 h-8 rounded-full text-white disabled:bg-[#E5E7EB] disabled:text-[#9CA3AF] flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                      reviewOnlyMode
+                        ? 'bg-[#D97706] hover:bg-[#B45309]'
+                        : 'bg-[#171717] hover:bg-[#333333]'
+                    }`}
                   >
                     {isThinking ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -4070,12 +4077,20 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                             width: `${selectionRect.w}%`,
                             height: `${selectionRect.h}%`,
                           }}
-                          className="absolute z-30 border-[1.5px] border-dashed border-[#2563EB] bg-[#2563EB]/[0.05] rounded-[3px] pointer-events-none"
+                          className={`absolute z-30 border-[1.5px] border-dashed rounded-[3px] pointer-events-none ${
+                            reviewOnlyMode
+                              ? 'border-[#D97706] bg-[#F59E0B]/[0.07]'
+                              : 'border-[#2563EB] bg-[#2563EB]/[0.05]'
+                          }`}
                         >
-                          {/* Signature top-right Codex blue anchor dot */}
-                          <span className="absolute -top-2 -right-2 w-4 h-4 rounded-full bg-[#2563EB] ring-2 ring-white shadow-sm" />
+                          {/* Signature top-right anchor dot */}
+                          <span
+                            className={`absolute -top-2 -right-2 w-4 h-4 rounded-full ring-2 ring-white shadow-sm ${
+                              reviewOnlyMode ? 'bg-[#D97706]' : 'bg-[#2563EB]'
+                            }`}
+                          />
 
-                          {/* Signature Codex floating inline modification bubble */}
+                          {/* Signature Codex floating inline modification / review bubble */}
                           {!isDraggingBox && selectionRect.w > 2 && (
                             <div
                               data-inline-bubble="true"
@@ -4087,27 +4102,37 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                               }}
                               className="pointer-events-auto absolute w-[320px] rounded-2xl bg-white border border-black/[0.1] shadow-[0_10px_32px_rgba(0,0,0,0.14)] p-2.5 space-y-2"
                             >
-                              {selectedLayerObj && (
-                                <div className="flex items-center justify-between gap-2 px-1">
-                                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#2563EB] truncate">
-                                    <span
-                                      className="w-2.5 h-2.5 rounded-full border border-black/[0.15] shrink-0"
-                                      style={{ backgroundColor: selectedLayerObj.swatchHex }}
-                                    />
-                                    {selectedLayerObj.name}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSelectionRect(null);
-                                      setSelectedLayerId(null);
-                                    }}
-                                    className="text-[#9CA3AF] hover:text-[#171717] cursor-pointer"
-                                  >
-                                    <X className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              )}
+                              <div className="flex items-center justify-between gap-2 px-1">
+                                <span
+                                  className={`inline-flex items-center gap-1.5 text-[11px] font-medium truncate ${
+                                    reviewOnlyMode ? 'text-[#B45309]' : 'text-[#2563EB]'
+                                  }`}
+                                >
+                                  {selectedLayerObj ? (
+                                    <>
+                                      <span
+                                        className="w-2.5 h-2.5 rounded-full border border-black/[0.15] shrink-0"
+                                        style={{ backgroundColor: selectedLayerObj.swatchHex }}
+                                      />
+                                      {reviewOnlyMode ? `审阅批注 · ${selectedLayerObj.name}` : selectedLayerObj.name}
+                                    </>
+                                  ) : reviewOnlyMode ? (
+                                    '定点框选 · 审阅意见（不改原图）'
+                                  ) : (
+                                    '局部框选修改'
+                                  )}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectionRect(null);
+                                    setSelectedLayerId(null);
+                                  }}
+                                  className="text-[#9CA3AF] hover:text-[#171717] cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
 
                               <div className="flex items-center gap-1.5">
                                 <input
@@ -4124,31 +4149,45 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                                       setSelectedLayerId(null);
                                     }
                                   }}
-                                  placeholder="要改哪里（描述修改要求）"
-                                  className="flex-1 text-[12.5px] text-[#171717] placeholder:text-[#9CA3AF] bg-[#F7F7F8] px-3 py-1.5 rounded-xl outline-none focus:bg-white focus:ring-1 focus:ring-[#2563EB]/40"
+                                  placeholder={
+                                    reviewOnlyMode
+                                      ? '写下修改建议发给设计师（不会改动原图）'
+                                      : '要改哪里（描述修改要求）'
+                                  }
+                                  className={`flex-1 text-[12.5px] text-[#171717] placeholder:text-[#9CA3AF] bg-[#F7F7F8] px-3 py-1.5 rounded-xl outline-none focus:bg-white focus:ring-1 ${
+                                    reviewOnlyMode ? 'focus:ring-[#D97706]/40' : 'focus:ring-[#2563EB]/40'
+                                  }`}
                                 />
                                 <button
                                   type="button"
                                   disabled={!inlineComment.trim() || isThinking}
                                   onClick={handleSubmitInlineLayerEdit}
-                                  className="w-7 h-7 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-[#D1D5DB] text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                                  className={`w-7 h-7 rounded-full disabled:bg-[#D1D5DB] text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                                    reviewOnlyMode
+                                      ? 'bg-[#D97706] hover:bg-[#B45309]'
+                                      : 'bg-[#2563EB] hover:bg-[#1D4ED8]'
+                                  }`}
                                 >
                                   <Check className="w-3.5 h-3.5" />
                                 </button>
                               </div>
 
-                              <input
-                                type="text"
-                                value={inlineKeepText}
-                                onChange={(e) => setInlineKeepText(e.target.value)}
-                                placeholder="保持不变（选填，默认锁定其余未选图层与主轮廓）"
-                                className="w-full text-[11px] text-[#4B5563] placeholder:text-[#9CA3AF] bg-[#FAFAFB] px-2.5 py-1 rounded-lg border border-black/[0.06] outline-none focus:bg-white"
-                              />
+                              {!reviewOnlyMode && (
+                                <input
+                                  type="text"
+                                  value={inlineKeepText}
+                                  onChange={(e) => setInlineKeepText(e.target.value)}
+                                  placeholder="保持不变（选填，默认锁定其余未选图层与主轮廓）"
+                                  className="w-full text-[11px] text-[#4B5563] placeholder:text-[#9CA3AF] bg-[#FAFAFB] px-2.5 py-1 rounded-lg border border-black/[0.06] outline-none focus:bg-white"
+                                />
+                              )}
 
                               <div className="flex flex-wrap gap-1 px-0.5">
-                                {(activeTab.isLineart
-                                  ? ['擦除该处杂线', '简化局部细节', '加粗轮廓线条', '变细柔和过渡']
-                                  : ['改成汝窑天青釉', '边缘加鎏金勾线', '提亮该层质感', '色调加深沉稳']
+                                {(reviewOnlyMode
+                                  ? ['此处釉色再通透些', '纹样比例需微调', '边缘金线需强化', '整体色调偏暗请提亮']
+                                  : activeTab.isLineart
+                                    ? ['擦除该处杂线', '简化局部细节', '加粗轮廓线条', '变细柔和过渡']
+                                    : ['改成汝窑天青釉', '边缘加鎏金勾线', '提亮该层质感', '色调加深沉稳']
                                 ).map((preset) => (
                                   <button
                                     key={preset}
@@ -4170,8 +4209,12 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                     {selectMode && !compareBefore && (
                       <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-3 px-4 py-2 rounded-full bg-[#1F1F23] text-white text-[12px] shadow-[0_8px_24px_rgba(0,0,0,0.22)] whitespace-nowrap">
                         <span className="inline-flex items-center gap-1.5">
-                          <SquareDashedMousePointer className="w-3.5 h-3.5 text-[#60A5FA]" />
-                          在画布上拖拽框选局部区域以提出修改要求
+                          <SquareDashedMousePointer
+                            className={`w-3.5 h-3.5 ${reviewOnlyMode ? 'text-[#FBBF24]' : 'text-[#60A5FA]'}`}
+                          />
+                          {reviewOnlyMode
+                            ? '在画布上拖拽框选局部区域，发出定点审阅意见（不改动原图）'
+                            : '在画布上拖拽框选局部区域以提出修改要求'}
                         </span>
                         <button
                           type="button"
@@ -4323,7 +4366,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                               )}
                             </div>
 
-                            {selectedLayerObj.kind !== 'contour' && (
+                            {selectedLayerObj.kind !== 'contour' && !reviewOnlyMode && (
                               <div className="space-y-1">
                                 <div className="text-[10.5px] text-[#6B7280]">
                                   保留高光快速换色（实时更新该图层）
@@ -4355,28 +4398,36 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                               </div>
                             )}
 
-                            <div className="space-y-1">
-                              <div className="flex items-center justify-between text-[11px] text-[#6B7280]">
-                                <span>不透明度</span>
-                                <span className="font-mono text-[#171717]">
-                                  {Math.round(selectedLayerObj.opacity * 100)}%
-                                </span>
+                            {reviewOnlyMode ? (
+                              <div className="text-[11px] text-[#B45309] bg-[#FFFBEB] border border-[#F59E0B]/25 rounded-lg px-2.5 py-1.5 leading-relaxed">
+                                审阅防误改已锁定：可在画布浮窗中针对「{selectedLayerObj.name}」写修改意见，不会改动设计师图层。
                               </div>
-                              <input
-                                type="range"
-                                min={10}
-                                max={100}
-                                value={Math.round(selectedLayerObj.opacity * 100)}
-                                onChange={(e) =>
-                                  updateLayerOpacity(selectedLayerObj.id, Number(e.target.value) / 100)
-                                }
-                                className="w-full accent-[#2563EB] h-1 cursor-pointer"
-                              />
-                            </div>
+                            ) : (
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between text-[11px] text-[#6B7280]">
+                                  <span>不透明度</span>
+                                  <span className="font-mono text-[#171717]">
+                                    {Math.round(selectedLayerObj.opacity * 100)}%
+                                  </span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={10}
+                                  max={100}
+                                  value={Math.round(selectedLayerObj.opacity * 100)}
+                                  onChange={(e) =>
+                                    updateLayerOpacity(selectedLayerObj.id, Number(e.target.value) / 100)
+                                  }
+                                  className="w-full accent-[#2563EB] h-1 cursor-pointer"
+                                />
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <p className="text-[11px] text-[#6B7280] leading-relaxed">
-                            直接在画布上点击任意物件（或点上方图层）即可锁定该层、用保留高光色板一键换色或框选精修。
+                            {reviewOnlyMode
+                              ? '审阅防误改模式：点击任意图层或画布部件即可针对该处发修改意见，不会改动原图。'
+                              : '直接在画布上点击任意物件（或点上方图层）即可锁定该层、用保留高光色板一键换色或框选精修。'}
                           </p>
                         )}
                       </div>
@@ -4396,7 +4447,13 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                         : masterConcept?.image || task.artifactImage
                     }
                     currentUserName={currentUserName}
-                    onUpdateTask={onUpdateTask}
+                    onUpdateTask={(updated) => {
+                      if (reviewOnlyMode) {
+                        onNotify('当前为审阅防误改模式，已阻止修改打样工艺单；如需亲自修改请先点顶部「切换编辑」');
+                        return;
+                      }
+                      onUpdateTask(updated);
+                    }}
                     onJumpToReviseWithFeedback={(fb) => {
                       setComposerText(fb);
                       const mainCard = projectGallery[0];
@@ -4592,17 +4649,29 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                 </div>
               </div>
 
+              {reviewOnlyMode && (
+                <div className="px-3 py-2 rounded-xl bg-[#FEF3C7] border border-[#F59E0B]/30 text-[11.5px] text-[#92400E]">
+                  审阅防误改模式：产品特征档案当前只读，避免误改设计师锁定参数；如需修改请先点顶部「切换编辑」。
+                </div>
+              )}
+
               <div className="space-y-1.5">
                 <label className="text-[#6B7280] font-medium block">核心器型轮廓</label>
                 <input
                   value={task.consistency.silhouette}
-                  onChange={(e) =>
+                  readOnly={reviewOnlyMode}
+                  onChange={(e) => {
+                    if (reviewOnlyMode) return;
                     onUpdateTask({
                       ...task,
                       consistency: { ...task.consistency, silhouette: e.target.value },
-                    })
-                  }
-                  className="w-full px-3 py-2 rounded-xl bg-[#FAFAFB] border border-black/[0.09] outline-none focus:bg-white focus:border-[#2563EB]"
+                    });
+                  }}
+                  className={`w-full px-3 py-2 rounded-xl border border-black/[0.09] outline-none ${
+                    reviewOnlyMode
+                      ? 'bg-[#F4F4F5] text-[#6B7280] cursor-not-allowed'
+                      : 'bg-[#FAFAFB] focus:bg-white focus:border-[#2563EB]'
+                  }`}
                 />
               </div>
 
@@ -4610,13 +4679,19 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                 <label className="text-[#6B7280] font-medium block">纹样位置与结构关系</label>
                 <input
                   value={task.consistency.motifPlacement}
-                  onChange={(e) =>
+                  readOnly={reviewOnlyMode}
+                  onChange={(e) => {
+                    if (reviewOnlyMode) return;
                     onUpdateTask({
                       ...task,
                       consistency: { ...task.consistency, motifPlacement: e.target.value },
-                    })
-                  }
-                  className="w-full px-3 py-2 rounded-xl bg-[#FAFAFB] border border-black/[0.09] outline-none focus:bg-white focus:border-[#2563EB]"
+                    });
+                  }}
+                  className={`w-full px-3 py-2 rounded-xl border border-black/[0.09] outline-none ${
+                    reviewOnlyMode
+                      ? 'bg-[#F4F4F5] text-[#6B7280] cursor-not-allowed'
+                      : 'bg-[#FAFAFB] focus:bg-white focus:border-[#2563EB]'
+                  }`}
                 />
               </div>
 
@@ -4648,32 +4723,55 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                       className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#FAFAFB] border border-black/[0.07]"
                     >
                       <span className="text-[#171717]">{el}</span>
-                      <button
-                        type="button"
-                        onClick={() =>
+                      {!reviewOnlyMode && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateTask({
+                              ...task,
+                              consistency: {
+                                ...task.consistency,
+                                immutableElements: task.consistency.immutableElements.filter(
+                                  (_, i) => i !== idx
+                                ),
+                              },
+                            })
+                          }
+                          className="text-[#9CA3AF] hover:text-red-500 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                {!reviewOnlyMode && (
+                  <div className="flex gap-1.5">
+                    <input
+                      value={newImmutableText}
+                      onChange={(e) => setNewImmutableText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && newImmutableText.trim()) {
                           onUpdateTask({
                             ...task,
                             consistency: {
                               ...task.consistency,
-                              immutableElements: task.consistency.immutableElements.filter(
-                                (_, i) => i !== idx
-                              ),
+                              immutableElements: [
+                                ...(task.consistency.immutableElements || []),
+                                newImmutableText.trim(),
+                              ],
                             },
-                          })
+                          });
+                          setNewImmutableText('');
                         }
-                        className="text-[#9CA3AF] hover:text-red-500 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-                <div className="flex gap-1.5">
-                  <input
-                    value={newImmutableText}
-                    onChange={(e) => setNewImmutableText(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && newImmutableText.trim()) {
+                      }}
+                      placeholder="添加不可变约束（如：碗口双线金边不变）"
+                      className="flex-1 px-3 py-1.5 rounded-xl bg-white border border-black/[0.1] outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!newImmutableText.trim()) return;
                         onUpdateTask({
                           ...task,
                           consistency: {
@@ -4685,32 +4783,13 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                           },
                         });
                         setNewImmutableText('');
-                      }
-                    }}
-                    placeholder="添加不可变约束（如：碗口双线金边不变）"
-                    className="flex-1 px-3 py-1.5 rounded-xl bg-white border border-black/[0.1] outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!newImmutableText.trim()) return;
-                      onUpdateTask({
-                        ...task,
-                        consistency: {
-                          ...task.consistency,
-                          immutableElements: [
-                            ...(task.consistency.immutableElements || []),
-                            newImmutableText.trim(),
-                          ],
-                        },
-                      });
-                      setNewImmutableText('');
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-[#171717] text-white cursor-pointer"
-                  >
-                    添加
-                  </button>
-                </div>
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-[#171717] text-white cursor-pointer"
+                    >
+                      添加
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2 pt-3 border-t border-black/[0.07]">

@@ -533,19 +533,19 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="hidden lg:flex items-center gap-4 px-4 py-2 rounded-2xl bg-white/75 border border-[#1C1917]/[0.06] text-xs text-[#6E6A63]">
-            <span className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-end gap-2.5 shrink-0">
+          <div className="hidden 2xl:flex items-center gap-3.5 px-3.5 py-2 rounded-2xl bg-white/75 border border-[#1C1917]/[0.06] text-xs text-[#6E6A63] whitespace-nowrap shrink-0">
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
               <span className="w-1.5 h-1.5 rounded-full bg-[#C49340]" />
               进行中 <strong className="font-mono text-[#1A1816]">{tasks.filter((t) => t.status === 'in_progress').length}</strong>
             </span>
             <span className="w-px h-3.5 bg-[#1C1917]/10" />
-            <span className="flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
               <span className="w-1.5 h-1.5 rounded-full bg-[#949895]" />
               待开始 <strong className="font-mono text-[#1A1816]">{tasks.filter((t) => t.status === 'pending').length}</strong>
             </span>
             <span className="w-px h-3.5 bg-[#1C1917]/10" />
-            <span className="flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
               <span className="w-1.5 h-1.5 rounded-full bg-[#135B56]" />
               已交付 <strong className="font-mono text-[#1A1816]">{tasks.filter((t) => t.status === 'completed').length}</strong>
             </span>
@@ -558,10 +558,10 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                 setShowTrashDrawer(true);
                 void loadTrashedTasks();
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#1C1917]/[0.1] bg-white hover:border-[#135B56]/40 hover:text-[#135B56] text-xs font-medium text-[#5C5954] cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#1C1917]/[0.1] bg-white hover:border-[#135B56]/40 hover:text-[#135B56] text-xs font-medium text-[#5C5954] cursor-pointer transition-colors whitespace-nowrap shrink-0"
               title="误删项目可在此一键恢复"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
               回收站
               {trashedItems.length > 0 && (
                 <span className="px-1.5 py-0.2 rounded-full bg-[#FEF2F2] text-[#B91C1C] text-[10px] font-semibold">
@@ -581,19 +581,19 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                     onClearSampleData();
                   }
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-[#1C1917]/[0.1] bg-white hover:border-[#B91C1C]/40 hover:text-[#B91C1C] text-xs font-medium text-[#5C5954] cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#1C1917]/[0.1] bg-white hover:border-[#B91C1C]/40 hover:text-[#B91C1C] text-xs font-medium text-[#5C5954] cursor-pointer transition-colors whitespace-nowrap shrink-0"
                 title="清空初始预置参考条目，保留真实新建项目"
               >
-                <Trash2 className="w-3.5 h-3.5" />
+                <Trash2 className="w-3.5 h-3.5 shrink-0" />
                 清空预置参考
               </button>
             )}
 
           <button
             onClick={openCreateModal}
-            className="studio-btn-primary inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-medium cursor-pointer"
+            className="studio-btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-4 h-4 shrink-0" />
             {isLead ? '新建项目并派发' : '自建项目直接开画'}
           </button>
         </div>
@@ -878,15 +878,16 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
                         {confirmDeleteTaskId === task.id ? (
-                          <span className="inline-flex items-center gap-1.5 text-[11px]">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] whitespace-nowrap">
                             <button
                               onClick={() => {
                                 onDeleteTask(task.id);
                                 setConfirmDeleteTaskId(null);
+                                window.setTimeout(() => void loadTrashedTasks(), 350);
                               }}
                               className="text-[#B91C1C] font-medium hover:underline cursor-pointer"
                             >
-                              确认删除
+                              移入回收站
                             </button>
                             <button
                               onClick={() => setConfirmDeleteTaskId(null)}
@@ -897,7 +898,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                           </span>
                         ) : (
                           <button
-                            title="删除项目"
+                            title="移入回收站（误删可随时恢复）"
                             onClick={() => setConfirmDeleteTaskId(task.id)}
                             className="text-[#8E9390] hover:text-[#B91C1C] transition-colors cursor-pointer"
                           >
@@ -1431,7 +1432,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                 className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#0F5F5B] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5" />
-                {editingTaskId ? '保存修改' : '建档并派发'}
+                {editingTaskId ? '保存修改' : isLead ? '建档并派发' : '建档并开始创作'}
               </button>
             </div>
           </div>
