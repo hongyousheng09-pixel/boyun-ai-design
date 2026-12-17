@@ -969,21 +969,31 @@ export async function executeLiveImageGeneration({
       ? `${String(prompt || '').slice(0, 3500)}（严禁出现：${String(negativePrompt).slice(0, 500)}）`
       : String(prompt || '').slice(0, 4000);
 
+    const detectBufMime = (buf) => {
+      if (buf && buf.length >= 4) {
+        if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return { mime: 'image/png', ext: 'png' };
+        if (buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46) return { mime: 'image/webp', ext: 'webp' };
+      }
+      return { mime: 'image/jpeg', ext: 'jpg' };
+    };
+
     // REAL PIXEL-CONDITIONED IMAGE-TO-IMAGE via /images/edits when referenceBuffer is present!
     // Solves "图像一致性不足" at the root: Multiview / Exploded / Packaging / Concept ALL see the EXACT Master Image pixels!
     if (referenceBuffer && (model.id === 'chatgpt' || model.apiConfig?.protocol === 'openai_compat' || isGptImage)) {
       const editUrl = await assertSafeOutboundUrlResolved(
         resolveCompatibleRoute(endpoint, '/images/edits')
       );
+      const refMeta = detectBufMime(referenceBuffer);
+      const styleMeta = styleRefBuffer ? detectBufMime(styleRefBuffer) : null;
       const sendConditionedEdit = async (useModel, attachStyle) => {
         const form = new FormData();
         form.append('model', useModel);
         form.append('prompt', fullPrompt);
-        if (attachStyle && styleRefBuffer) {
-          form.append('image[]', new Blob([referenceBuffer], { type: 'image/png' }), 'master_ref.png');
-          form.append('image[]', new Blob([styleRefBuffer], { type: 'image/png' }), 'style_ref.png');
+        if (attachStyle && styleRefBuffer && styleMeta) {
+          form.append('image[]', new Blob([referenceBuffer], { type: refMeta.mime }), `master_ref.${refMeta.ext}`);
+          form.append('image[]', new Blob([styleRefBuffer], { type: styleMeta.mime }), `style_ref.${styleMeta.ext}`);
         } else {
-          form.append('image', new Blob([referenceBuffer], { type: 'image/png' }), 'master_ref.png');
+          form.append('image', new Blob([referenceBuffer], { type: refMeta.mime }), `master_ref.${refMeta.ext}`);
         }
         const resp = await fetch(editUrl, {
           method: 'POST',
@@ -1008,7 +1018,14 @@ export async function executeLiveImageGeneration({
           }
         }
         if (!resp.ok && chosenImgModel === 'gpt-image-2.6') {
-          ({ resp, data } = await sendConditionedEdit('gpt-image-1', false));
+          const prevErrMsg = data?.error?.message || `HTTP ${resp.status}`;
+          if (/model.*not.*found|does not exist|unsupported model/i.test(prevErrMsg)) {
+            const fb = await sendConditionedEdit('gpt-image-1', false);
+            if (fb.resp.ok) {
+              resp = fb.resp;
+              data = fb.data;
+            }
+          }
           if (isRateLimitError(resp, data)) {
             throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
           }
@@ -1070,7 +1087,14 @@ export async function executeLiveImageGeneration({
       throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
     }
     if (!resp.ok && chosenImgModel === 'gpt-image-2.6') {
-      ({ resp, data } = await callGen('gpt-image-1'));
+      const prevErrMsg = data?.error?.message || `HTTP ${resp.status}`;
+      if (/model.*not.*found|does not exist|unsupported model/i.test(prevErrMsg)) {
+        const fb = await callGen('gpt-image-1');
+        if (fb.resp.ok) {
+          resp = fb.resp;
+          data = fb.data;
+        }
+      }
     }
     if (!resp.ok) {
       throw new Error(
@@ -1154,7 +1178,14 @@ export async function executeLiveInpaint({
         }
       }
       if (!resp.ok && editModel === 'gpt-image-2.6') {
-        ({ resp, data } = await sendEdit('gpt-image-1', false));
+        const prevErrMsg = data?.error?.message || `HTTP ${resp.status}`;
+        if (/model.*not.*found|does not exist|unsupported model/i.test(prevErrMsg)) {
+          const fb = await sendEdit('gpt-image-1', false);
+          if (fb.resp.ok) {
+            resp = fb.resp;
+            data = fb.data;
+          }
+        }
       }
       if (!resp.ok) {
         throw new Error(

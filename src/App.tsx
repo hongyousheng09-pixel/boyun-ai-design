@@ -174,6 +174,7 @@ export function App() {
       notify(`已接单启动「${target.title}」，任务已流转为「进行中」`);
     }
     setReusedBanner(null);
+    setExternalOpenToolRequest(null);
     setActiveTaskId(taskId);
     setActiveStage(stage ?? (target?.stage || 'lineart'));
     setWorkbenchViewMode('editor');
@@ -407,11 +408,13 @@ export function App() {
     return <LoginView onLogin={handleLogin} />;
   }
 
+  const isEditorFullscreen = activeTab === 'workbench' && workbenchViewMode === 'editor';
+
   return (
-    <div className="min-h-screen flex text-[#1A1D1C]">
+    <div className={`${isEditorFullscreen ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'} flex text-[#1A1D1C]`}>
       {/* Warm Museum-Atelier Left Rail */}
-      <aside className="w-[244px] shrink-0 bg-gradient-to-b from-[#FCFBF8] via-[#FAF8F4] to-[#F5F2EA] border-r border-[#1C1917]/[0.075] shadow-[1px_0_16px_-6px_rgba(28,25,23,0.05)] flex flex-col justify-between sticky top-0 h-screen select-none z-30">
-        <div>
+      <aside className="w-[244px] shrink-0 bg-gradient-to-b from-[#FCFBF8] via-[#FAF8F4] to-[#F5F2EA] border-r border-[#1C1917]/[0.075] shadow-[1px_0_16px_-6px_rgba(28,25,23,0.05)] flex flex-col justify-between sticky top-0 h-[100dvh] select-none z-30 overflow-hidden">
+        <div className="min-h-0 flex-1 overflow-y-auto">
           {/* Brand Header */}
           <div className="h-[72px] px-5 flex items-center gap-3 border-b border-[#1C1917]/[0.06]">
             <div className="relative w-9 h-9 rounded-xl bg-gradient-to-br from-[#166660] via-[#135B56] to-[#0C403C] text-[#FAF8F4] font-serif-cn font-bold text-[15px] flex items-center justify-center shadow-[0_4px_12px_rgba(19,91,86,0.28)] ring-1 ring-[#D4B475]/45">
@@ -633,6 +636,7 @@ export function App() {
             currentUserRole={role}
             existingKnowledge={visibleKnowledge}
             externalOpenToolRequest={externalOpenToolRequest}
+            onClearExternalToolRequest={() => setExternalOpenToolRequest(null)}
             reusedPromptBanner={reusedBanner}
             onClearReusedBanner={() => setReusedBanner(null)}
             onEnterProject={(taskId, stage) => {
@@ -646,6 +650,7 @@ export function App() {
                 notify(`已启动项目「${t.title}」，状态已流转为「进行中」`);
               }
               setReusedBanner(null);
+              setExternalOpenToolRequest(null);
               setActiveTaskId(taskId);
               setActiveStage(stage ?? (t?.stage || 'lineart'));
               setWorkbenchViewMode('editor');

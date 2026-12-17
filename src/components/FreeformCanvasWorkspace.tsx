@@ -74,6 +74,7 @@ interface FreeformCanvasWorkspaceProps {
   initialStage: DesignStage;
   initialTool?: string;
   externalOpenToolRequest?: { kind: 'canva'; nonce: number } | null;
+  onClearExternalToolRequest?: () => void;
   models: AIModelConfig[];
   routingRules: StageRoutingRule[];
   assignee: PilotDesigner;
@@ -109,6 +110,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   isQuickMode,
   initialStage,
   externalOpenToolRequest,
+  onClearExternalToolRequest,
   models,
   routingRules,
   currentUserId,
@@ -154,9 +156,14 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     return [master?.id || initialGraph.nodes[0]?.id || ''].filter(Boolean);
   });
 
-  // Infinite Canvas Viewport (pan + zoom)
+  // Infinite Canvas Viewport (pan + zoom) with refs for silky 60fps window-level drag & cursor-centered wheel zoom
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 40, y: 24 });
-  const [zoom, setZoom] = useState<number>(0.86);
+  const [zoom, setZoom] = useState<number>(0.82);
+  const [isDraggingCanvas, setIsDraggingCanvas] = useState<boolean>(false);
+  const panRef = useRef(pan);
+  const zoomRef = useRef(zoom);
+  panRef.current = pan;
+  zoomRef.current = zoom;
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const panDragRef = useRef<{ startX: number; startY: number; origPanX: number; origPanY: number } | null>(null);
   const nodeDragRef = useRef<{
@@ -165,7 +172,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     startClientY: number;
     origX: number;
     origY: number;
+    moved: boolean;
   } | null>(null);
+  const suppressNextCardClickRef = useRef<boolean>(false);
 
   // Supervisor read-only review protection
   const isReviewingOthers =
@@ -273,7 +282,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     onClearReusedBanner();
   }, [reusedPromptBanner, onClearReusedBanner, onNotify]);
 
-  // Open Fabric layout canvas when sidebar shortcut clicked
+  // Open Fabric layout canvas when sidebar shortcut clicked (and immediately consume request so switching projects NEVER re-opens it!)
   useEffect(() => {
     if (externalOpenToolRequest?.kind === 'canva') {
       const target =
@@ -281,6 +290,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         nodes.find((n) => n.isMaster && n.imageUrl) ||
         nodes.find((n) => n.imageUrl);
       if (target) setLayoutModalNode(target);
+      onClearExternalToolRequest?.();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalOpenToolRequest?.nonce]);
@@ -297,19 +307,35 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     [nodes, artifactNode]
   );
 
-  // ==================== HELPER: PLACE NEW CHILD NODE SMARTLY WITHOUT OVERLAP ====================
+  // ==================== HELPER: PLACE NEW CHILD NODE SMARTLY WITHOUT 2D OVERLAP ====================
+  const estimateNodeHeight = (n: CanvasNode) =>
+    n.type === 'dna' ? 660 : n.type === 'narrative' || n.type === 'proofing' ? 430 : 380;
+
   const computeChildPosition = useCallback(
     (parent: CanvasNode | null, offsetIndex = 0): { x: number; y: number } => {
-      const baseX = parent ? parent.x + parent.width + 80 : 420;
-      const baseY = parent ? parent.y + offsetIndex * 370 : 120 + offsetIndex * 370;
+      const candidateW = 300;
+      const candidateH = 380;
+      const baseX = parent ? parent.x + parent.width + 76 : 420;
+      const baseY = parent ? parent.y + offsetIndex * 400 : 80 + offsetIndex * 400;
+
+      const overlapsAny = (tx: number, ty: number) =>
+        nodes.some((n) => {
+          const nw = n.width + 24;
+          const nh = estimateNodeHeight(n) + 24;
+          return !(tx + candidateW < n.x || tx > n.x + nw || ty + candidateH < n.y || ty > n.y + nh);
+        });
+
       let x = baseX;
       let y = baseY;
-      // Gently nudge down if another card occupies nearly the same spot
-      for (let tries = 0; tries < 12; tries++) {
-        const hit = nodes.some((n) => Math.abs(n.x - x) < 160 && Math.abs(n.y - y) < 160);
-        if (!hit) break;
-        y += 365;
+      for (let col = 0; col < 5; col++) {
+        for (let row = 0; row < 10; row++) {
+          const tx = baseX + col * 360;
+          const ty = baseY + row * 400;
+          if (!overlapsAny(tx, ty)) return { x: tx, y: ty };
+        }
       }
+      x = baseX + 360;
+      y = baseY;
       return { x, y };
     },
     [nodes]
@@ -360,25 +386,32 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     [reviewOnlyMode, selectedModelId, task, currentUserName, onUpdateTask]
   );
 
-  // ==================== FIT ALL NODES IN VIEWPORT ====================
+  // ==================== FIT ALL NODES IN VIEWPORT (AUTO-CENTERED) ====================
   const handleFitAll = useCallback(() => {
     const vp = viewportRef.current;
     if (!vp || nodes.length === 0) return;
-    const minX = Math.min(...nodes.map((n) => n.x)) - 40;
-    const minY = Math.min(...nodes.map((n) => n.y)) - 40;
-    const maxX = Math.max(...nodes.map((n) => n.x + n.width)) + 40;
-    const maxY = Math.max(...nodes.map((n) => n.y + 380)) + 40;
+    const minX = Math.min(...nodes.map((n) => n.x)) - 32;
+    const minY = Math.min(...nodes.map((n) => n.y)) - 32;
+    const maxX = Math.max(...nodes.map((n) => n.x + n.width)) + 32;
+    const maxY = Math.max(...nodes.map((n) => n.y + (n.type === 'dna' ? 650 : 390))) + 32;
     const contentW = Math.max(400, maxX - minX);
     const contentH = Math.max(320, maxY - minY);
     const vpW = vp.clientWidth;
-    const vpH = vp.clientHeight - 90;
-    const nextZoom = Math.max(0.35, Math.min(1.05, Math.min(vpW / contentW, vpH / contentH)));
+    const vpH = Math.max(260, vp.clientHeight - 130);
+    const nextZoom = Math.max(0.32, Math.min(1.0, Math.min(vpW / contentW, vpH / contentH)));
     setZoom(Number(nextZoom.toFixed(2)));
     setPan({
       x: Math.round((vpW - contentW * nextZoom) / 2 - minX * nextZoom),
-      y: Math.round((vpH - contentH * nextZoom) / 2 - minY * nextZoom),
+      y: Math.round(48 + (vpH - contentH * nextZoom) / 2 - minY * nextZoom),
     });
   }, [nodes]);
+
+  // Auto-fit canvas neatly right when opening a project
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => handleFitAll());
+    return () => cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [task.id]);
 
   const handleTidySelectedOrAll = () => {
     const targets = selectedIds.length >= 2 ? selectedIds : nodes.map((n) => n.id);
@@ -952,52 +985,107 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     }
   };
 
-  // ==================== POINTER HANDLERS FOR INFINITE CANVAS PAN & NODE DRAG ====================
+  // ==================== SILKY WINDOW-LEVEL PAN, CARD DRAG & CURSOR-CENTERED WHEEL ZOOM ====================
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      if (nodeDragRef.current) {
+        const d = nodeDragRef.current;
+        const dist = Math.hypot(e.clientX - d.startClientX, e.clientY - d.startClientY);
+        if (!d.moved && dist < 4) return;
+        d.moved = true;
+        suppressNextCardClickRef.current = true;
+        const curZoom = zoomRef.current || 1;
+        const dx = (e.clientX - d.startClientX) / curZoom;
+        const dy = (e.clientY - d.startClientY) / curZoom;
+        setNodes((prev) =>
+          prev.map((n) =>
+            n.id === d.nodeId ? { ...n, x: Math.round(d.origX + dx), y: Math.round(d.origY + dy) } : n
+          )
+        );
+        return;
+      }
+      if (panDragRef.current) {
+        const p = panDragRef.current;
+        setPan({
+          x: Math.round(p.origPanX + (e.clientX - p.startX)),
+          y: Math.round(p.origPanY + (e.clientY - p.startY)),
+        });
+      }
+    };
+
+    const onPointerUp = () => {
+      if (panDragRef.current) {
+        panDragRef.current = null;
+        setIsDraggingCanvas(false);
+      }
+      if (nodeDragRef.current) {
+        nodeDragRef.current = null;
+        setTimeout(() => {
+          suppressNextCardClickRef.current = false;
+        }, 40);
+      }
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+    };
+  }, []);
+
+  // Direct Mouse-Wheel Zoom centered right on the cursor (no Ctrl key required!)
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      // Allow natural scrolling inside floating popovers/menus if any
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-canvas-ui]')) return;
+      e.preventDefault();
+
+      const rect = el.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+
+      const oldZoom = zoomRef.current;
+      const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
+      const nextZoom = Number(Math.max(0.25, Math.min(2.0, oldZoom * factor)).toFixed(3));
+      if (nextZoom === oldZoom) return;
+
+      const oldPan = panRef.current;
+      const ratio = nextZoom / oldZoom;
+      const nextPanX = Math.round(mouseX - (mouseX - oldPan.x) * ratio);
+      const nextPanY = Math.round(mouseY - (mouseY - oldPan.y) * ratio);
+
+      zoomRef.current = nextZoom;
+      panRef.current = { x: nextPanX, y: nextPanY };
+      setZoom(nextZoom);
+      setPan({ x: nextPanX, y: nextPanY });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.target !== e.currentTarget) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('[data-canvas-ui]')) return;
+    // Middle-mouse button pans anywhere; left-click pans on any empty canvas space outside cards
+    const isMiddle = e.button === 1;
+    if (!isMiddle && target?.closest('[data-canvas-card]')) return;
+    if (e.button !== 0 && !isMiddle) return;
+
+    e.preventDefault();
     setOpenMenu('none');
     setActivePinPopover(null);
-    if (!e.shiftKey) setSelectedIds([]);
+    if (!isMiddle && !e.shiftKey) setSelectedIds([]);
     panDragRef.current = {
       startX: e.clientX,
       startY: e.clientY,
-      origPanX: pan.x,
-      origPanY: pan.y,
+      origPanX: panRef.current.x,
+      origPanY: panRef.current.y,
     };
-  };
-
-  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (nodeDragRef.current) {
-      const d = nodeDragRef.current;
-      const dx = (e.clientX - d.startClientX) / zoom;
-      const dy = (e.clientY - d.startClientY) / zoom;
-      setNodes((prev) =>
-        prev.map((n) => (n.id === d.nodeId ? { ...n, x: Math.round(d.origX + dx), y: Math.round(d.origY + dy) } : n))
-      );
-      return;
-    }
-    if (panDragRef.current) {
-      const p = panDragRef.current;
-      setPan({
-        x: Math.round(p.origPanX + (e.clientX - p.startX)),
-        y: Math.round(p.origPanY + (e.clientY - p.startY)),
-      });
-    }
-  };
-
-  const handleCanvasPointerUp = () => {
-    panDragRef.current = null;
-    nodeDragRef.current = null;
-  };
-
-  const handleCanvasWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
-      const delta = e.deltaY < 0 ? 0.08 : -0.08;
-      setZoom((z) => Number(Math.max(0.32, Math.min(1.65, z + delta)).toFixed(2)));
-    } else {
-      setPan((p) => ({ x: Math.round(p.x - e.deltaX * 0.7), y: Math.round(p.y - e.deltaY * 0.7) }));
-    }
+    setIsDraggingCanvas(true);
   };
 
   const loadSnapshots = async () => {
@@ -1175,21 +1263,18 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       <div
         ref={viewportRef}
         onPointerDown={handleCanvasPointerDown}
-        onPointerMove={handleCanvasPointerMove}
-        onPointerUp={handleCanvasPointerUp}
-        onWheel={handleCanvasWheel}
-        className={`flex-1 min-h-0 relative overflow-hidden ${
-          panDragRef.current ? 'cursor-grabbing' : pinMode ? 'cursor-crosshair' : 'cursor-grab'
+        className={`flex-1 min-h-0 relative overflow-hidden touch-none ${
+          isDraggingCanvas ? 'cursor-grabbing' : pinMode ? 'cursor-crosshair' : 'cursor-grab'
         }`}
         style={{
           backgroundColor: '#F3F1EC',
           backgroundImage: 'radial-gradient(rgba(26,29,28,0.12) 1.15px, transparent 1.15px)',
-          backgroundSize: `${Math.round(22 * zoom)}px ${Math.round(22 * zoom)}px`,
+          backgroundSize: `${Math.max(10, Math.round(22 * zoom))}px ${Math.max(10, Math.round(22 * zoom))}px`,
           backgroundPosition: `${pan.x}px ${pan.y}px`,
         }}
       >
         {/* Subtle top-left quick stats & hint pill */}
-        <div className="absolute top-3 left-3.5 z-20 flex items-center gap-2 pointer-events-none">
+        <div data-canvas-ui="true" className="absolute top-3 left-3.5 z-20 flex items-center gap-2 pointer-events-none">
           <div className="pointer-events-auto inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/90 backdrop-blur-md border border-black/[0.07] shadow-xs text-[11px] text-[#545956]">
             <span>画布节点 <strong className="text-[#1A1D1C]">{nodes.length}</strong></span>
             {totalPinCount > 0 && (
@@ -1200,9 +1285,52 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             )}
             <span className="w-px h-3 bg-black/10 hidden sm:inline" />
             <span className="text-[#868B87] hidden sm:inline">
-              拖拽空白平移 · 按住 Shift 多选可跨图混搭 · 直接拖入本地图
+              滚轮缩放 · 拖拽空白平移 · 拖任意卡片移动 · Shift 多选跨图混搭
             </span>
           </div>
+        </div>
+
+        {/* Always-Visible Top-Right Zoom & Fit Controls */}
+        <div
+          data-canvas-ui="true"
+          className="absolute top-3 right-3.5 z-20 flex items-center gap-1 bg-white/95 backdrop-blur-md rounded-xl border border-black/[0.08] shadow-sm p-1 text-[11px] text-[#545956]"
+        >
+          <button
+            type="button"
+            title="缩小"
+            onClick={() => setZoom((z) => Number(Math.max(0.25, z - 0.12).toFixed(2)))}
+            className="w-7 h-7 rounded-lg hover:bg-black/5 flex items-center justify-center cursor-pointer"
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
+          <span className="w-10 text-center font-mono text-[11px]">{Math.round(zoom * 100)}%</span>
+          <button
+            type="button"
+            title="放大"
+            onClick={() => setZoom((z) => Number(Math.min(2.0, z + 0.12).toFixed(2)))}
+            className="w-7 h-7 rounded-lg hover:bg-black/5 flex items-center justify-center cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+          </button>
+          <span className="w-px h-4 bg-black/10 mx-0.5" />
+          <button
+            type="button"
+            title="全景居中适应画布"
+            onClick={handleFitAll}
+            className="px-2 h-7 rounded-lg hover:bg-black/5 flex items-center gap-1 cursor-pointer font-medium"
+          >
+            <Expand className="w-3.5 h-3.5" />
+            <span>全景</span>
+          </button>
+          <button
+            type="button"
+            title="一键整齐排布所有卡片"
+            onClick={handleTidySelectedOrAll}
+            className="px-2 h-7 rounded-lg hover:bg-black/5 flex items-center gap-1 cursor-pointer"
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">整理</span>
+          </button>
         </div>
 
         {/* Pin mode active banner */}
@@ -1301,6 +1429,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             const isSel = selectedIds.includes(node.id);
             const toggleSelect = (e: React.MouseEvent) => {
               e.stopPropagation();
+              if (suppressNextCardClickRef.current) return;
               if (e.shiftKey) {
                 setSelectedIds((prev) =>
                   prev.includes(node.id) ? prev.filter((id) => id !== node.id) : [...prev, node.id]
@@ -1311,6 +1440,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             };
 
             const startDragNode = (e: React.PointerEvent) => {
+              if (e.button !== 0 || pinMode) return;
+              const target = e.target as HTMLElement | null;
+              if (target?.closest('button, input, textarea, select, a')) return;
               e.stopPropagation();
               if (!selectedIds.includes(node.id) && !e.shiftKey) {
                 setSelectedIds([node.id]);
@@ -1321,19 +1453,22 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 startClientY: e.clientY,
                 origX: node.x,
                 origY: node.y,
+                moved: false,
               };
             };
 
             return (
               <div
                 key={node.id}
+                data-canvas-card="true"
                 onClick={toggleSelect}
+                onPointerDown={startDragNode}
                 style={{
                   left: node.x,
                   top: node.y,
                   width: node.width,
                 }}
-                className={`absolute pointer-events-auto rounded-2xl bg-white transition-shadow ${
+                className={`absolute pointer-events-auto rounded-2xl bg-white transition-shadow cursor-grab active:cursor-grabbing ${
                   node.isMaster
                     ? isSel
                       ? 'ring-2 ring-[#C8A35F] shadow-[0_14px_38px_rgba(200,163,95,0.28)]'
@@ -1755,7 +1890,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 
         {/* ==================== FLOATING CONTEXT ACTION BAR (LOVART / FIGMA MAGIC) ==================== */}
         {selectedNodes.length > 0 && (
-          <div className="absolute bottom-[82px] left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-2 py-1.5 rounded-2xl bg-[#1A1D1C]/95 text-white shadow-[0_14px_38px_rgba(0,0,0,0.28)] backdrop-blur-md border border-white/10">
+          <div
+            data-canvas-ui="true"
+            className="absolute bottom-[68px] left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-2 py-1.5 rounded-2xl bg-[#1A1D1C]/95 text-white shadow-[0_14px_38px_rgba(0,0,0,0.28)] backdrop-blur-md border border-white/10"
+          >
             {selectedNodes.length >= 2 ? (
               /* MULTI-SELECT ACTION BAR */
               <>
@@ -2050,7 +2188,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         )}
 
         {/* ==================== BOTTOM-CENTER FLOATING LOVART AI COMMAND DOCK ==================== */}
-        <div className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-30 w-[min(740px,calc(100%-32px))]">
+        <div
+          data-canvas-ui="true"
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[min(740px,calc(100%-32px))]"
+        >
           <div className="bg-white/95 backdrop-blur-md rounded-2xl shadow-[0_12px_36px_rgba(26,29,28,0.14)] border border-black/[0.09] px-3 py-2 flex items-center gap-2">
             {/* Selected Anchor Chip */}
             <div className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-xl bg-[#FAF8F4] border border-black/[0.07] text-[11px] text-[#545956] shrink-0 max-w-[190px]">
@@ -2088,43 +2229,6 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               {isCommandRunning ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowUp className="w-4 h-4" />}
             </button>
           </div>
-        </div>
-
-        {/* ==================== BOTTOM-RIGHT ZOOM & VIEW CONTROLS ==================== */}
-        <div className="absolute bottom-4 right-4 z-20 flex items-center gap-1 bg-white/90 backdrop-blur-md rounded-xl border border-black/[0.08] shadow-sm p-1 text-[11px] text-[#545956]">
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Number(Math.max(0.32, z - 0.12).toFixed(2)))}
-            className="w-7 h-7 rounded-lg hover:bg-black/5 flex items-center justify-center cursor-pointer"
-          >
-            <Minus className="w-3.5 h-3.5" />
-          </button>
-          <span className="w-10 text-center font-mono text-[11px]">{Math.round(zoom * 100)}%</span>
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Number(Math.min(1.65, z + 0.12).toFixed(2)))}
-            className="w-7 h-7 rounded-lg hover:bg-black/5 flex items-center justify-center cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-          </button>
-          <span className="w-px h-4 bg-black/10 mx-0.5" />
-          <button
-            type="button"
-            title="全景适应画布"
-            onClick={handleFitAll}
-            className="px-2 h-7 rounded-lg hover:bg-black/5 flex items-center gap-1 cursor-pointer"
-          >
-            <Expand className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">全景</span>
-          </button>
-          <button
-            type="button"
-            title="整齐排布所有卡片"
-            onClick={handleTidySelectedOrAll}
-            className="px-2 h-7 rounded-lg hover:bg-black/5 flex items-center gap-1 cursor-pointer"
-          >
-            <LayoutGrid className="w-3.5 h-3.5" />
-          </button>
         </div>
 
         {/* Drag-over local image file overlay */}

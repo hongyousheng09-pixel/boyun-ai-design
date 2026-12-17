@@ -41,6 +41,7 @@ interface WorkbenchViewProps {
   currentUserRole?: UserRole;
   existingKnowledge: KnowledgeAsset[];
   externalOpenToolRequest?: { kind: 'canva'; nonce: number } | null;
+  onClearExternalToolRequest?: () => void;
   reusedPromptBanner: {
     title: string;
     prompt: string;
@@ -82,6 +83,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   currentUserRole,
   existingKnowledge,
   externalOpenToolRequest,
+  onClearExternalToolRequest,
   reusedPromptBanner,
   onClearReusedBanner,
   onEnterProject,
@@ -436,6 +438,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       initialStage={activeStage}
       initialTool={quickInitialTool}
       externalOpenToolRequest={externalOpenToolRequest}
+      onClearExternalToolRequest={onClearExternalToolRequest}
       models={models}
       routingRules={routingRules}
       assignee={assignee}
