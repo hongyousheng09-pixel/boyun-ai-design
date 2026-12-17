@@ -625,12 +625,20 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                   <div className="flex items-center justify-between gap-1 mb-1">
                     <span className="text-[14.5px] font-semibold text-[#1A1816]">{m.name}</span>
                     <span className="inline-flex items-center gap-1 text-[10px] font-mono text-[#7A756D]">
-                      <span className={`w-1.5 h-1.5 rounded-full ${m.enabled ? 'bg-emerald-500' : 'bg-stone-400'}`} />
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          !m.enabled
+                            ? 'bg-stone-300'
+                            : hasPersonalKey || hasCompanyKey
+                              ? 'bg-emerald-500'
+                              : 'bg-stone-300'
+                        }`}
+                      />
                       {m.apiConfig.lastLatencyMs && m.apiConfig.lastLatencyMs > 0
                         ? `${m.apiConfig.lastLatencyMs}ms`
                         : hasPersonalKey || hasCompanyKey
                           ? '已连通'
-                          : '待接 Key'}
+                          : '未配 Key'}
                     </span>
                   </div>
 

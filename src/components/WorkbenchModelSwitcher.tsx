@@ -196,14 +196,23 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
 
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return allItems.filter(
-      (it) =>
-        !q ||
-        it.label.toLowerCase().includes(q) ||
-        it.modelVersion.toLowerCase().includes(q) ||
-        it.providerName.toLowerCase().includes(q)
-    );
+    return allItems
+      .filter(
+        (it) =>
+          !q ||
+          it.label.toLowerCase().includes(q) ||
+          it.modelVersion.toLowerCase().includes(q) ||
+          it.providerName.toLowerCase().includes(q)
+      )
+      .sort((a, b) => Number(b.hasKey) - Number(a.hasKey));
   }, [allItems, query]);
+
+  const currentProviderHasKey = useMemo(() => {
+    if (exactMatchItem) return exactMatchItem.hasKey;
+    if (currentItem) return currentItem.hasKey;
+    const m = models.find((x) => x.id === selectedModelId);
+    return Boolean(m && (m.apiConfig.apiKey?.trim() || m.apiConfig.personalApiKey?.trim()));
+  }, [exactMatchItem, currentItem, models, selectedModelId]);
 
   const activeLabel =
     exactMatchItem?.label ||
@@ -256,13 +265,21 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
             : 'border-[#1C1917]/[0.1] bg-white/95 hover:border-[#135B56]/45 hover:bg-white'
         }`}
       >
-        <ModelBrandIcon
-          providerId={selectedModelId}
-          label={activeLabel}
-          endpoint={currentFallbackModel?.apiConfig?.endpoint}
-          size={17}
-        />
-        <span className="font-medium text-[#1A1816] max-w-[132px] truncate">{activeLabel}</span>
+        <span className={currentProviderHasKey ? '' : 'grayscale opacity-65'}>
+          <ModelBrandIcon
+            providerId={selectedModelId}
+            label={activeLabel}
+            endpoint={currentFallbackModel?.apiConfig?.endpoint}
+            size={17}
+          />
+        </span>
+        <span
+          className={`font-medium max-w-[132px] truncate ${
+            currentProviderHasKey ? 'text-[#1A1816]' : 'text-[#7A756D]'
+          }`}
+        >
+          {activeLabel}
+        </span>
         <span className="text-[11px] text-[#8C877E] font-normal shrink-0">{thinkingEffort}</span>
         {isAutoRouted && (
           <span className="px-1.5 py-0.2 rounded-full bg-[#E9F3F1] text-[#135B56] text-[9.5px] font-medium shrink-0">
@@ -361,12 +378,15 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
                   </div>
                 ) : (
                   filteredItems.map((item) => {
+                    const isAvailable = Boolean(item.hasKey);
                     const isSelected =
+                      isAvailable &&
                       item.providerId === selectedModelId &&
                       (selectedModelVersion
                         ? item.modelVersion === selectedModelVersion
                         : currentItem?.modelVersion === item.modelVersion);
                     const isHovered =
+                      isAvailable &&
                       hoveredItem?.item.providerId === item.providerId &&
                       hoveredItem?.item.modelVersion === item.modelVersion;
                     const displayEffort = isSelected ? thinkingEffort : item.tier;
@@ -375,7 +395,17 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
                       <button
                         key={`${item.providerId}::${item.modelVersion}`}
                         type="button"
+                        disabled={!isAvailable}
+                        title={
+                          isAvailable
+                            ? `${item.label}（已接入 Key，可切换并选择思考强度）`
+                            : `${item.label} 未配置 API Key，暂不可用 · 请前往「模型中心」配置后启用`
+                        }
                         onMouseEnter={(e) => {
+                          if (!isAvailable) {
+                            setHoveredItem(null);
+                            return;
+                          }
                           const r = e.currentTarget.getBoundingClientRect();
                           setHoveredItem({
                             item,
@@ -383,6 +413,7 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
                           });
                         }}
                         onClick={() => {
+                          if (!isAvailable) return;
                           const nextEffort = (
                             THINKING_LEVELS.includes(item.tier as ThinkingEffort)
                               ? (item.tier as ThinkingEffort)
@@ -396,12 +427,14 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
                           );
                           setOpen(false);
                         }}
-                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left cursor-pointer transition-colors ${
-                          isSelected
-                            ? 'bg-[#E9F3F1] text-[#135B56]'
-                            : isHovered
-                              ? 'bg-[#F3F0E9] text-[#1A1816]'
-                              : 'text-[#1A1816] hover:bg-[#F3F0E9]'
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors ${
+                          !isAvailable
+                            ? 'opacity-45 grayscale text-[#9CA3AF] cursor-not-allowed'
+                            : isSelected
+                              ? 'bg-[#E9F3F1] text-[#135B56] cursor-pointer'
+                              : isHovered
+                                ? 'bg-[#F3F0E9] text-[#1A1816] cursor-pointer'
+                                : 'text-[#1A1816] hover:bg-[#F3F0E9] cursor-pointer'
                         }`}
                       >
                         <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -413,13 +446,19 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
                           />
                           <span
                             className={`text-[12.5px] truncate ${
-                              isSelected ? 'font-semibold text-[#135B56]' : 'font-medium text-[#1A1816]'
+                              !isAvailable
+                                ? 'font-normal text-[#9CA3AF]'
+                                : isSelected
+                                  ? 'font-semibold text-[#135B56]'
+                                  : 'font-medium text-[#1A1816]'
                             }`}
                           >
                             {item.label}
                           </span>
-                          <span className="text-[11px] text-[#8C877E] shrink-0">{displayEffort}</span>
-                          {item.isNew && (
+                          {isAvailable && (
+                            <span className="text-[11px] text-[#8C877E] shrink-0">{displayEffort}</span>
+                          )}
+                          {isAvailable && item.isNew && (
                             <span className="px-1.5 py-0.2 rounded-full bg-[#EFECE5] text-[#5C5954] text-[9.5px] font-medium shrink-0">
                               新
                             </span>
@@ -427,13 +466,19 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
                         </div>
 
                         <div className="flex items-center gap-1 shrink-0">
-                          {item.hasKey && (
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" title="已接入 Key" />
-                          )}
-                          {isSelected && !isHovered ? (
-                            <Check className="w-3.5 h-3.5 text-[#135B56]" />
+                          {isAvailable ? (
+                            <>
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" title="已接入 Key" />
+                              {isSelected && !isHovered ? (
+                                <Check className="w-3.5 h-3.5 text-[#135B56]" />
+                              ) : (
+                                <ChevronRight className="w-3.5 h-3.5 text-[#A59F95]" />
+                              )}
+                            </>
                           ) : (
-                            <ChevronRight className="w-3.5 h-3.5 text-[#A59F95]" />
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-black/[0.05] text-[#9CA3AF]">
+                              未配 Key
+                            </span>
                           )}
                         </div>
                       </button>
@@ -455,7 +500,7 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
                 >
                   <span className="inline-flex items-center gap-2 font-medium">
                     <Gauge className="w-3.5 h-3.5 text-[#135B56]" />
-                    查看用量
+                    配置 Key 与查看用量
                   </span>
                   <ChevronRight className="w-3.5 h-3.5 text-[#A59F95]" />
                 </button>
