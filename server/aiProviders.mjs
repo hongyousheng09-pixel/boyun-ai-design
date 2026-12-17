@@ -1097,11 +1097,16 @@ export async function executeLiveImageGeneration({
       }
     }
     if (!resp.ok) {
-      throw new Error(
-        isRateLimitError(resp, data)
-          ? '上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试'
-          : data?.error?.message || data?.message || `生图接口返回 HTTP ${resp.status}`
-      );
+      if (isRateLimitError(resp, data)) {
+        throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
+      }
+      const rawErr = data?.error?.message || data?.message || `生图接口返回 HTTP ${resp.status}`;
+      if (/no available channel/i.test(rawErr)) {
+        throw new Error(
+          `中转站当前暂无生图模型「${chosenImgModel}」的可用渠道（上游通道暂时下线）。请在「模型中心」切换其他已开通生图渠道（如即梦 / 豆包 / Liblib），或待中转站恢复后点「重试」`
+        );
+      }
+      throw new Error(rawErr);
     }
     const item = data?.data?.[0];
     if (item?.b64_json) {

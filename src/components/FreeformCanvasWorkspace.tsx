@@ -416,19 +416,92 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const handleTidySelectedOrAll = () => {
     const targets = selectedIds.length >= 2 ? selectedIds : nodes.map((n) => n.id);
     if (targets.length === 0) return;
-    const startX = selectedIds.length >= 2 ? Math.min(...nodes.filter((n) => targets.includes(n.id)).map((n) => n.x)) : 60;
-    const startY = selectedIds.length >= 2 ? Math.min(...nodes.filter((n) => targets.includes(n.id)).map((n) => n.y)) : 80;
-    let idx = 0;
+    const targetNodes = nodes.filter((n) => targets.includes(n.id));
+    const startX = Math.min(...targetNodes.map((n) => n.x));
+    const startY = Math.min(...targetNodes.map((n) => n.y));
+
+    // Measure exact rendered dimensions divided by current zoom so tall DNA cards NEVER overlap lower rows!
+    const curZoom = zoomRef.current || 1;
+    const getRealSize = (n: CanvasNode) => {
+      const el = viewportRef.current?.querySelector(`[data-node-id="${n.id}"]`) as HTMLElement | null;
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        return {
+          w: Math.max(n.width, Math.ceil(rect.width / curZoom)),
+          h: Math.max(260, Math.ceil(rect.height / curZoom)),
+        };
+      }
+      return {
+        w: n.width,
+        h: n.type === 'dna' ? 840 : n.type === 'narrative' || n.type === 'proofing' ? 500 : 400,
+      };
+    };
+
+    const cols = Math.min(4, Math.max(2, targetNodes.length));
+    const colGap = 56;
+    const rowGap = 56;
+    const colWidths = new Array<number>(cols).fill(300);
+    targetNodes.forEach((n, i) => {
+      const c = i % cols;
+      colWidths[c] = Math.max(colWidths[c], getRealSize(n).w);
+    });
+    const colX: number[] = [];
+    let curX = startX;
+    for (let c = 0; c < cols; c++) {
+      colX.push(curX);
+      curX += colWidths[c] + colGap;
+    }
+
+    // Track independent bottom Y per column (true masonry packing — zero overlap!)
+    const colY = new Array<number>(cols).fill(startY);
+    const posMap = new Map<string, { x: number; y: number }>();
+
+    let maxX = startX;
+    let maxY = startY;
+    targetNodes.forEach((n, i) => {
+      const c = i % cols;
+      const sz = getRealSize(n);
+      const nx = colX[c];
+      const ny = colY[c];
+      posMap.set(n.id, { x: nx, y: ny });
+      colY[c] += sz.h + rowGap;
+      maxX = Math.max(maxX, nx + sz.w);
+      maxY = Math.max(maxY, ny + sz.h);
+    });
+
     setNodes((prev) =>
       prev.map((n) => {
-        if (!targets.includes(n.id)) return n;
-        const col = idx % 4;
-        const row = Math.floor(idx / 4);
-        idx++;
-        return { ...n, x: startX + col * 340, y: startY + row * 390 };
+        const p = posMap.get(n.id);
+        return p ? { ...n, x: p.x, y: p.y } : n;
       })
     );
-    onNotify('已将卡片整齐排布');
+
+    // Keep camera smoothly centered right on the tidied cards (or focused card) so viewport NEVER jumps away!
+    const vp = viewportRef.current;
+    if (vp) {
+      const focusNode = primarySelected && posMap.has(primarySelected.id) ? primarySelected : null;
+      if (focusNode && selectedIds.length === 1) {
+        const fp = posMap.get(focusNode.id)!;
+        const fsz = getRealSize(focusNode);
+        const nextPanX = Math.round(vp.clientWidth / 2 - (fp.x + fsz.w / 2) * curZoom);
+        const nextPanY = Math.round((vp.clientHeight - 90) / 2 - (fp.y + fsz.h / 2) * curZoom);
+        panRef.current = { x: nextPanX, y: nextPanY };
+        setPan({ x: nextPanX, y: nextPanY });
+      } else {
+        const contentW = Math.max(400, maxX - startX + 64);
+        const contentH = Math.max(320, maxY - startY + 64);
+        const vpW = vp.clientWidth;
+        const vpH = Math.max(260, vp.clientHeight - 130);
+        const nextZoom = Number(Math.max(0.32, Math.min(1.0, Math.min(vpW / contentW, vpH / contentH))).toFixed(2));
+        const nextPanX = Math.round((vpW - contentW * nextZoom) / 2 - (startX - 32) * nextZoom);
+        const nextPanY = Math.round(48 + (vpH - contentH * nextZoom) / 2 - (startY - 32) * nextZoom);
+        zoomRef.current = nextZoom;
+        panRef.current = { x: nextPanX, y: nextPanY };
+        setZoom(nextZoom);
+        setPan({ x: nextPanX, y: nextPanY });
+      }
+    }
+    onNotify('已按实际高度防重叠排布，并锁定当前视角');
   };
 
   // ==================== SUPERPOWER 1: AI ARTIFACT DNA DECONSTRUCTION ====================
@@ -831,19 +904,33 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   };
 
   // ==================== LOCAL FILE UPLOAD (DROP ONTO CANVAS OR SAMPLE UPLOAD) ====================
-  const handleUploadImageFiles = async (files: FileList | null, asSampleFor?: CanvasNode | null) => {
-    if (!files || files.length === 0) return;
+  const handleUploadImageFiles = async (filesInput: File[] | FileList | null, asSampleFor?: CanvasNode | null) => {
+    const fileArr = filesInput ? Array.from(filesInput) : [];
+    if (fileArr.length === 0) return;
     if (reviewOnlyMode) {
       onNotify('只读审阅模式下不可上传图片');
       return;
     }
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      if (!file.type.startsWith('image/')) continue;
+    let lastPlaced: { x: number; y: number } | null = null;
+    for (let i = 0; i < fileArr.length; i++) {
+      const file = fileArr[i];
+      if (!file.type.startsWith('image/') && !/\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name)) continue;
       try {
-        const uploaded = await api.uploadFile(file);
+        let imageUrl = '';
+        try {
+          const uploaded = await api.uploadFile(file);
+          imageUrl = uploaded.url;
+        } catch {
+          imageUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(new Error('读取本地图片失败'));
+            reader.readAsDataURL(file);
+          });
+        }
         const cleanTitle = file.name.replace(/\.[^.]+$/, '');
         const pos = computeChildPosition(asSampleFor || primarySelected || null, i);
+        lastPlaced = pos;
         const nid = `node-up-${Date.now()}-${i}`;
         const newNode: CanvasNode = {
           id: nid,
@@ -854,7 +941,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           x: pos.x,
           y: pos.y,
           width: 300,
-          imageUrl: uploaded.url,
+          imageUrl,
           beforeUrl: asSampleFor?.imageUrl,
           pins: [],
         };
@@ -873,6 +960,15 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       } catch (err) {
         onNotify(err instanceof Error ? `上传失败：${err.message}` : '上传失败');
       }
+    }
+    // Smoothly bring the newly uploaded image card right into the center of the user's screen
+    if (lastPlaced && viewportRef.current) {
+      const vp = viewportRef.current;
+      const curZoom = zoomRef.current || 1;
+      const nextPanX = Math.round(vp.clientWidth / 2 - (lastPlaced.x + 150) * curZoom);
+      const nextPanY = Math.round((vp.clientHeight - 90) / 2 - (lastPlaced.y + 180) * curZoom);
+      panRef.current = { x: nextPanX, y: nextPanY };
+      setPan({ x: nextPanX, y: nextPanY });
     }
   };
 
@@ -1033,6 +1129,28 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       window.removeEventListener('pointerup', onPointerUp);
     };
   }, []);
+
+  // Delete / Backspace shortcut to remove selected non-artifact cards cleanly
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (reviewOnlyMode) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (selectedIds.length === 0) return;
+        const removable = new Set(
+          nodes.filter((n) => selectedIds.includes(n.id) && n.type !== 'artifact' && n.type !== 'dna').map((n) => n.id)
+        );
+        if (removable.size === 0) return;
+        e.preventDefault();
+        setNodes((prev) => prev.filter((n) => !removable.has(n.id)));
+        setEdges((prev) => prev.filter((ed) => !removable.has(ed.from) && !removable.has(ed.to)));
+        setSelectedIds((prev) => prev.filter((id) => !removable.has(id)));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [reviewOnlyMode, selectedIds, nodes]);
 
   // Direct Mouse-Wheel Zoom centered right on the cursor (no Ctrl key required!)
   useEffect(() => {
@@ -1210,8 +1328,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             multiple
             className="hidden"
             onChange={(e) => {
-              void handleUploadImageFiles(e.target.files);
+              const picked = Array.from(e.target.files || []);
               e.target.value = '';
+              void handleUploadImageFiles(picked);
             }}
           />
           <input
@@ -1220,8 +1339,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             accept="image/*"
             className="hidden"
             onChange={(e) => {
-              void handleUploadImageFiles(e.target.files, sampleTargetNodeRef.current);
+              const picked = Array.from(e.target.files || []);
               e.target.value = '';
+              void handleUploadImageFiles(picked, sampleTargetNodeRef.current);
             }}
           />
 
@@ -1461,6 +1581,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               <div
                 key={node.id}
                 data-canvas-card="true"
+                data-node-id={node.id}
                 onClick={toggleSelect}
                 onPointerDown={startDragNode}
                 style={{
@@ -1515,66 +1636,68 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     <span className="text-[11.5px] font-semibold text-[#1A1D1C] truncate">{node.title}</span>
                   </div>
 
-                  {/* Quick hover actions on image cards */}
-                  {node.imageUrl && !node.loading && (
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <button
-                        type="button"
-                        title="放大查看"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setLightboxImage({ src: node.imageUrl!, title: node.title });
-                        }}
-                        className="p-1 rounded hover:bg-black/5 text-[#6E7370] cursor-pointer"
-                      >
-                        <Maximize2 className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        title="星标沉淀到企业知识库"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onArchiveToKnowledge({
-                            id: `ka-${Date.now()}`,
-                            type: 'case',
-                            title: node.title,
-                            museum: task.museum,
-                            dynasty: task.dynasty,
-                            category: task.category,
-                            image: node.imageUrl!,
-                            prompt: node.prompt || `${task.title} · ${node.title}`,
-                            designPhilosophy: dnaNode?.dna?.culturalStory || task.brief,
-                            modelId: selectedModelId,
-                            author: currentUserName,
-                            department: '设计部',
-                            scope: 'department',
-                            tags: [task.dynasty, task.category, node.badge].filter(Boolean),
-                            reuseCount: 0,
-                            createdAt: new Date().toISOString().slice(0, 10),
-                          });
-                          onNotify(`已将「${node.title}」一键沉淀入企业知识库`);
-                        }}
-                        className="p-1 rounded hover:bg-black/5 text-[#B58E49] cursor-pointer"
-                      >
-                        <BookmarkPlus className="w-3 h-3" />
-                      </button>
-                      {node.type !== 'artifact' && !reviewOnlyMode && (
+                  {/* Quick actions on card header — Delete ALWAYS visible for failed/loading/text/image non-artifact cards! */}
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    {node.imageUrl && !node.loading && (
+                      <>
                         <button
                           type="button"
-                          title="从画布移除"
+                          title="放大查看"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setNodes((prev) => prev.filter((x) => x.id !== node.id));
-                            setEdges((prev) => prev.filter((ed) => ed.from !== node.id && ed.to !== node.id));
-                            setSelectedIds((prev) => prev.filter((id) => id !== node.id));
+                            setLightboxImage({ src: node.imageUrl!, title: node.title });
                           }}
-                          className="p-1 rounded hover:bg-[#FEF2F2] text-[#9CA3AF] hover:text-[#B91C1C] cursor-pointer"
+                          className="p-1 rounded hover:bg-black/5 text-[#6E7370] cursor-pointer"
                         >
-                          <Trash2 className="w-3 h-3" />
+                          <Maximize2 className="w-3 h-3" />
                         </button>
-                      )}
-                    </div>
-                  )}
+                        <button
+                          type="button"
+                          title="星标沉淀到企业知识库"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onArchiveToKnowledge({
+                              id: `ka-${Date.now()}`,
+                              type: 'case',
+                              title: node.title,
+                              museum: task.museum,
+                              dynasty: task.dynasty,
+                              category: task.category,
+                              image: node.imageUrl!,
+                              prompt: node.prompt || `${task.title} · ${node.title}`,
+                              designPhilosophy: dnaNode?.dna?.culturalStory || task.brief,
+                              modelId: selectedModelId,
+                              author: currentUserName,
+                              department: '设计部',
+                              scope: 'department',
+                              tags: [task.dynasty, task.category, node.badge].filter(Boolean),
+                              reuseCount: 0,
+                              createdAt: new Date().toISOString().slice(0, 10),
+                            });
+                            onNotify(`已将「${node.title}」一键沉淀入企业知识库`);
+                          }}
+                          className="p-1 rounded hover:bg-black/5 text-[#B58E49] cursor-pointer"
+                        >
+                          <BookmarkPlus className="w-3 h-3" />
+                        </button>
+                      </>
+                    )}
+                    {node.type !== 'artifact' && node.type !== 'dna' && !reviewOnlyMode && (
+                      <button
+                        type="button"
+                        title="删除此卡片 (Delete)"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setNodes((prev) => prev.filter((x) => x.id !== node.id));
+                          setEdges((prev) => prev.filter((ed) => ed.from !== node.id && ed.to !== node.id));
+                          setSelectedIds((prev) => prev.filter((id) => id !== node.id));
+                        }}
+                        className="p-1 rounded hover:bg-[#FEF2F2] text-[#9CA3AF] hover:text-[#B91C1C] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* ==================== BODY BY NODE TYPE ==================== */}
@@ -1804,9 +1927,49 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           <span className="text-xs font-medium">{node.loadingText || 'AI 正在生成中...'}</span>
                         </div>
                       ) : node.errorText ? (
-                        <div className="p-4 text-center space-y-2">
+                        <div className="p-4 text-center space-y-2.5">
                           <div className="text-xs font-semibold text-[#B91C1C]">生成未成功</div>
-                          <div className="text-[10.5px] text-[#6B7280] line-clamp-4">{node.errorText}</div>
+                          <div className="text-[10.5px] text-[#6B7280] leading-relaxed line-clamp-5">{node.errorText}</div>
+                          {!reviewOnlyMode && (
+                            <div className="flex items-center justify-center gap-2 pt-1">
+                              {node.prompt && node.beforeUrl && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    const parentEdge = edges.find((ed) => ed.to === node.id);
+                                    setNodes((prev) => prev.filter((x) => x.id !== node.id));
+                                    setEdges((prev) => prev.filter((ed) => ed.from !== node.id && ed.to !== node.id));
+                                    void spawnGeneratedNode({
+                                      parentIds: parentEdge ? [parentEdge.from] : [],
+                                      edgeLabel: parentEdge?.label || '重试',
+                                      role: node.role,
+                                      title: node.title,
+                                      badge: node.badge,
+                                      priceTier: node.priceTier,
+                                      prompt: node.prompt!,
+                                      referenceImageUrl: node.beforeUrl!,
+                                    });
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-[11px] font-medium cursor-pointer"
+                                >
+                                  重试
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setNodes((prev) => prev.filter((x) => x.id !== node.id));
+                                  setEdges((prev) => prev.filter((ed) => ed.from !== node.id && ed.to !== node.id));
+                                  setSelectedIds((prev) => prev.filter((id) => id !== node.id));
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-white border border-black/15 hover:border-[#B91C1C] hover:text-[#B91C1C] text-[#545956] text-[11px] font-medium cursor-pointer"
+                              >
+                                删除卡片
+                              </button>
+                            </div>
+                          )}
                         </div>
                       ) : node.imageUrl ? (
                         <img
