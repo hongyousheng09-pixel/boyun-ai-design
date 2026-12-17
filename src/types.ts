@@ -89,6 +89,7 @@ export interface PilotDesigner {
 }
 
 export interface ConceptVariant {
+  demoLayers?: { base: string; motif: string; scale: number };
   id: string;
   title: string;
   styleTag: string;

@@ -572,3 +572,58 @@ export async function buildMultiLayerPsdBuffer(options: PsdBuildOptions): Promis
     height: size,
   };
 }
+
+/**
+ * Colleague's lossless pixel-diff extraction:
+ * Only pixels that genuinely changed belong on the adjustment layer,
+ * so toggling this layer off in Photoshop reveals the exact untouched original underneath!
+ */
+function keepChangedPixels(base: HTMLCanvasElement, overlay: HTMLCanvasElement) {
+  const { width, height } = base;
+  const context = overlay.getContext('2d')!;
+  const layer = context.getImageData(0, 0, width, height);
+  const before = base.getContext('2d')!.getImageData(0, 0, width, height);
+  const source = new Uint32Array(before.data.buffer);
+  const result = new Uint32Array(layer.data.buffer);
+  for (let i = 0; i < result.length; i++) {
+    if (result[i] === source[i]) result[i] = 0;
+  }
+  context.putImageData(layer, 0, 0);
+}
+
+/**
+ * Generates a lossless 2-layer color-study PSD where ONLY the changed region pixels
+ * live on an independent transparent color-adjustment layer above the untouched base.
+ */
+export async function colorStudyPsd(
+  main: string,
+  accent: string,
+  layerName: string,
+  useAccent: boolean
+): Promise<Uint8Array> {
+  const [source, adjusted] = await Promise.all([loadImg(main), loadImg(accent)]);
+  const { naturalWidth: width, naturalHeight: height } = source;
+  if (adjusted.naturalWidth !== width || adjusted.naturalHeight !== height) {
+    throw new Error('配色图尺寸不一致');
+  }
+  function draw(image: HTMLImageElement) {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext('2d')!.drawImage(image, 0, 0);
+    return canvas;
+  }
+  const base = draw(source);
+  const overlay = draw(adjusted);
+  keepChangedPixels(base, overlay);
+  const buffer = writePsd({
+    width,
+    height,
+    canvas: useAccent ? draw(adjusted) : base,
+    children: [
+      { name: '产品原稿', canvas: base },
+      { name: layerName, canvas: overlay, hidden: !useAccent },
+    ],
+  });
+  return new Uint8Array(buffer);
+}

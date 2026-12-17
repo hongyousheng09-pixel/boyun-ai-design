@@ -3,8 +3,10 @@ import {
   ArrowRight,
   Box,
   Film,
+  Layers,
   Paintbrush,
   Pencil,
+  Sparkles,
   Sun,
   Type,
   Zap,
@@ -23,6 +25,9 @@ import {
   type QuickToolKey,
 } from '../utils/workflowPresets';
 import { CodexDesignWorkspace } from './CodexDesignWorkspace';
+import { BookmarkWalkthrough } from './BookmarkWalkthrough';
+import { DesignStudy } from './DesignStudy';
+import { studyFor } from '../utils/designStudies';
 import type { StudioToolMode } from './UnifiedStudioWorkspace';
 
 interface WorkbenchViewProps {
@@ -80,6 +85,8 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
 }) => {
   const [quickTask, setQuickTask] = useState<DesignTask | null>(null);
   const [quickInitialTool, setQuickInitialTool] = useState<StudioToolMode | undefined>(undefined);
+  const [embeddedPartsStudio, setEmbeddedPartsStudio] = useState<boolean>(false);
+  const [embeddedStudySlug, setEmbeddedStudySlug] = useState<string | null>(null);
   const isQuickMode = Boolean(quickTask);
 
   const task =
@@ -153,6 +160,26 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     onNotify(`已将自由创作成果归档至项目「${target.title}」`);
   };
 
+  // ==================== FULL-SCREEN EMBEDDED 9-LAYER PART STUDIO OR 5-PROJECT STUDY ====================
+  if (embeddedPartsStudio) {
+    return (
+      <div className="min-h-screen bg-[#F8F6F1]">
+        <BookmarkWalkthrough onExit={() => setEmbeddedPartsStudio(false)} />
+      </div>
+    );
+  }
+
+  if (embeddedStudySlug) {
+    return (
+      <div className="min-h-screen bg-[#F8F6F1]">
+        <DesignStudy
+          initialSlug={embeddedStudySlug}
+          onExit={() => setEmbeddedStudySlug(null)}
+        />
+      </div>
+    );
+  }
+
   // ==================== HUB VIEW: CLEAN WORKSPACE GALLERY ====================
   if (viewMode === 'hub' && !isQuickMode) {
     const stageNameMap: Record<DesignStage, string> = {
@@ -186,9 +213,19 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
               进入任意文创项目即可在同一块大画布中连续完成提线稿、生概念、涂抹改图、三视图、包装与独立 PSD 导出
             </p>
           </div>
-          <div className="inline-flex items-center gap-2 text-xs text-[#5C5954] bg-white/90 border border-[#1C1917]/[0.08] px-4 py-2 rounded-xl shadow-[0_2px_8px_rgba(28,25,23,0.03)] self-start sm:self-auto">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#135B56]" />
-            共 {tasks.length} 个项目画布 · 支持拖入本地图直接续画
+          <div className="flex items-center gap-2.5 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setEmbeddedPartsStudio(true)}
+              className="inline-flex items-center gap-2 text-xs font-semibold text-white bg-[#135B56] hover:bg-[#0E4743] px-4 py-2 rounded-xl shadow-[0_2px_10px_rgba(19,91,86,0.22)] transition-colors cursor-pointer"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              9 层部件真分层工坊
+            </button>
+            <div className="inline-flex items-center gap-2 text-xs text-[#5C5954] bg-white/90 border border-[#1C1917]/[0.08] px-4 py-2 rounded-xl shadow-[0_2px_8px_rgba(28,25,23,0.03)]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#135B56]" />
+              共 {tasks.length} 个项目画布
+            </div>
           </div>
         </div>
 
@@ -297,22 +334,34 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                           </span>
                           {owner?.name || '设计师'}
                         </span>
-                        <div className="flex items-center gap-1 bg-[#F5F3EE] p-0.5 rounded-lg">
-                          {STAGES.map((st) => (
+                        <div className="flex items-center gap-1.5">
+                          {studyFor(t) && (
                             <button
-                              key={st.id}
                               type="button"
-                              title={`打开画布 · ${st.title}`}
-                              onClick={() => onEnterProject(t.id, st.id)}
-                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono cursor-pointer transition-all ${
-                                t.stage === st.id
-                                  ? 'bg-white text-[#135B56] font-semibold shadow-[0_1px_2px_rgba(28,25,23,0.08)]'
-                                  : 'text-[#8C877E] hover:text-[#1A1816]'
-                              }`}
+                              onClick={() => setEmbeddedStudySlug(studyFor(t)!.slug)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-medium text-[#2563EB] bg-[#EFF6FF] hover:bg-[#DBEAFE] transition-colors cursor-pointer"
                             >
-                              {st.num}
+                              <Sparkles className="w-2.5 h-2.5" />
+                              工艺推演
                             </button>
-                          ))}
+                          )}
+                          <div className="flex items-center gap-1 bg-[#F5F3EE] p-0.5 rounded-lg">
+                            {STAGES.map((st) => (
+                              <button
+                                key={st.id}
+                                type="button"
+                                title={`打开画布 · ${st.title}`}
+                                onClick={() => onEnterProject(t.id, st.id)}
+                                className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono cursor-pointer transition-all ${
+                                  t.stage === st.id
+                                    ? 'bg-white text-[#135B56] font-semibold shadow-[0_1px_2px_rgba(28,25,23,0.08)]'
+                                    : 'text-[#8C877E] hover:text-[#1A1816]'
+                                }`}
+                              >
+                                {st.num}
+                              </button>
+                            ))}
+                          </div>
                         </div>
                       </div>
                     </div>

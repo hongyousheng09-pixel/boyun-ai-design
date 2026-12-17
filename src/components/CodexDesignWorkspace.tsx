@@ -54,6 +54,10 @@ import { ArtTypographyPanel } from './studio/ArtTypographyPanel';
 import { ExplodedBomPanel } from './studio/ExplodedBomPanel';
 import { Jewelry3DPreviewPanel } from './studio/Jewelry3DPreviewPanel';
 import { ProductVideoPanel } from './studio/ProductVideoPanel';
+import { BookmarkWalkthrough } from './BookmarkWalkthrough';
+import { DesignStudy } from './DesignStudy';
+import { swatches as CULTURAL_SWATCHES } from '../utils/bookmarkEdits';
+import { studyFor } from '../utils/designStudies';
 import { buildPsdFromRealLayers, buildSingleImagePsdBuffer } from '../utils/psdExporter';
 import { buildZipBlob, fetchImageAsBytes, triggerBlobDownload } from '../utils/zipBuilder';
 import {
@@ -92,7 +96,7 @@ interface CanvasTab {
   id: string;
   title: string;
   tag: string;
-  kind: 'image' | '3d' | 'video' | 'lighting' | 'typography' | 'bom';
+  kind: 'image' | 'parts' | 'study' | '3d' | 'video' | 'lighting' | 'typography' | 'bom';
   imageUrl: string;
   beforeUrl?: string;
   isLineart?: boolean;
@@ -102,6 +106,22 @@ interface CanvasTab {
   canvasWidth: number;
   canvasHeight: number;
   decomposing?: boolean;
+}
+
+type WordFlowStep = 'material' | 'lineart' | 'concept' | 'deepen' | 'revise' | 'deliver';
+
+const WORD_FLOW_STEPS: { id: WordFlowStep; num: string; title: string; hint: string }[] = [
+  { id: 'material', num: '01', title: '素材与标注', hint: '检索同类文物与知识库参考，确认核心元素' },
+  { id: 'lineart', num: '02', title: '线稿提取', hint: '提取轮廓与纹样线稿，原图对照并可导出平板/AI' },
+  { id: 'concept', num: '03', title: '概念选主', hint: '基于原图与线稿生成多套方案，选定主方案' },
+  { id: 'deepen', num: '04', title: '特征锁定与深化', hint: '锁定产品特征档案，同源出三视图/包装与部件分层精修' },
+  { id: 'revise', num: '05', title: '意见改稿', hint: '绑定审核与博物馆意见，指定改哪里/保哪里精准修改' },
+  { id: 'deliver', num: '06', title: '打样与入库', hint: '归集打样资料与样品反馈，导出真分层 PSD 并一键入库' },
+];
+
+interface ChatQuickAction {
+  label: string;
+  action: 'knowledge' | 'lineart' | 'concept' | 'parts' | 'study';
 }
 
 interface ThinkingStep {
@@ -131,6 +151,7 @@ interface ChatTurn {
   thinkingCollapsed?: boolean;
   outputs?: ChatOutputCard[];
   outputsCollapsed?: boolean;
+  quickActions?: ChatQuickAction[];
   modelUsed?: string;
 }
 
@@ -337,6 +358,16 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         : projectGallery[0];
     return preferred ? `tab-${preferred.id}` : '';
   });
+
+  const matchedStudy = useMemo(() => studyFor(task), [task]);
+  const [wordStep, setWordStep] = useState<WordFlowStep>(() => {
+    if (initialStage === 'lineart') return 'lineart';
+    if (initialStage === 'concept') return 'concept';
+    if (initialStage === 'archive') return 'deliver';
+    return 'deepen';
+  });
+  const [layerUndoStack, setLayerUndoStack] = useState<Record<string, RealDecomposedLayer[][]>>({});
+  const [recoloringLayer, setRecoloringLayer] = useState(false);
 
   // FR-08 Lineart refinement controls
   const [lineartStyle, setLineartStyle] = useState<'vector' | 'minimal' | 'fine'>('vector');
@@ -614,6 +645,8 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
   const openSpecialTab = (kind: Exclude<CanvasTab['kind'], 'image'>) => {
     const titleMap: Record<Exclude<CanvasTab['kind'], 'image'>, string> = {
+      parts: '9 层部件真分层精修',
+      study: matchedStudy ? `${matchedStudy.name} · 工艺推演` : '同源工艺推演',
       '3d': '3D 建模预演',
       video: '动态视频展示',
       lighting: '多图融图打光',
@@ -628,7 +661,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         {
           id,
           title: titleMap[kind],
-          tag: '专业工坊',
+          tag: kind === 'parts' ? '部件真分层' : kind === 'study' ? '差分推演' : '专业工坊',
           kind,
           imageUrl: masterConcept?.image || task.artifactImage,
           layers: [],
@@ -640,6 +673,105 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     setActiveTabId(id);
     setShowPlusMenu(false);
     setShowTabPicker(false);
+  };
+
+  // Strict Word-spec 6-step navigation (keeps full project context & conversation alive!)
+  const handleJumpWordStep = (stepId: WordFlowStep) => {
+    setWordStep(stepId);
+    if (stepId === 'material') {
+      const art = projectGallery.find((g) => g.id === 'artifact') || projectGallery[0];
+      if (art) openImageInRightPane(art);
+    } else if (stepId === 'lineart') {
+      const line = projectGallery.find((g) => g.isLineart);
+      if (line) {
+        openImageInRightPane(line);
+      } else {
+        void executeDesignPrompt({
+          prompt: `从「${task.artifactName}」提取轮廓与纹样生成干净线稿`,
+          explicitIntent: 'lineart',
+        });
+      }
+    } else if (stepId === 'concept') {
+      const main = projectGallery[0];
+      if (main) openImageInRightPane(main);
+    } else if (stepId === 'deepen') {
+      if (matchedStudy) {
+        openSpecialTab('study');
+      } else {
+        const mv = projectGallery.find((g) => g.id === 'multiview') || projectGallery[0];
+        if (mv) openImageInRightPane(mv);
+      }
+    } else if (stepId === 'revise') {
+      const main = projectGallery.find((g) => g.id === 'inpaint') || projectGallery[0];
+      if (main) openImageInRightPane(main);
+      setSelectMode(true);
+      if (openRevisions.length > 0) setShowRevisionsDrawer(true);
+    } else if (stepId === 'deliver') {
+      setShowContextDrawer(true);
+    }
+  };
+
+  // Colleague-grade luminance-preserving swatch recoloring directly on the selected real layer + Undo history!
+  const handleApplySwatchToSelectedLayer = async (hex: string, label: string) => {
+    if (!activeTab || activeTab.kind !== 'image' || !selectedLayerId || recoloringLayer) return;
+    const target = activeTab.layers.find((l) => l.id === selectedLayerId);
+    if (!target) return;
+
+    setRecoloringLayer(true);
+    try {
+      // Save current layers snapshot to Undo stack
+      setLayerUndoStack((prev) => ({
+        ...prev,
+        [activeTab.id]: [...(prev[activeTab.id] || []).slice(-29), activeTab.layers.map((l) => ({ ...l }))],
+      }));
+
+      if (!hex) {
+        // Restore original decomposed layer from cache
+        const cacheKey = `${activeTab.imageUrl}::${activeTab.isLineart ? 'line' : 'img'}`;
+        const cached = layerCacheRef.current.get(cacheKey);
+        const origLayer = cached?.layers.find((l) => l.id === target.id);
+        if (origLayer) {
+          setTabs((prev) =>
+            prev.map((t) =>
+              t.id === activeTab.id
+                ? { ...t, layers: t.layers.map((l) => (l.id === target.id ? { ...origLayer } : l)) }
+                : t
+            )
+          );
+          onNotify(`已将「${target.name}」还原为原色`);
+        }
+        return;
+      }
+
+      const nextDataUrl = await applyRealLayerEdit(target.dataUrl, hex, null);
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === activeTab.id
+            ? {
+                ...t,
+                layers: t.layers.map((l) =>
+                  l.id === target.id ? { ...l, dataUrl: nextDataUrl, swatchHex: hex } : l
+                ),
+              }
+            : t
+        )
+      );
+      onNotify(`已保留高光将「${target.name}」调色为 ${label}`);
+    } finally {
+      setRecoloringLayer(false);
+    }
+  };
+
+  const handleUndoLayerEdit = () => {
+    if (!activeTab) return;
+    const stack = layerUndoStack[activeTab.id] || [];
+    if (stack.length === 0) return;
+    const previous = stack[stack.length - 1];
+    setLayerUndoStack((prev) => ({ ...prev, [activeTab.id]: stack.slice(0, -1) }));
+    setTabs((prev) =>
+      prev.map((t) => (t.id === activeTab.id ? { ...t, layers: previous } : t))
+    );
+    onNotify('已撤销上一次图层修改');
   };
 
   const closeTab = (tabId: string) => {
@@ -1467,13 +1599,30 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
       }
       const label = file.name.replace(/\.[^.]+$/, '');
       setAttachedImage({ url: finalUrl, label });
+      setWordStep('material');
       openImageInRightPane({
         id: `up-${Date.now()}`,
         title: label,
-        tag: '本地图',
+        tag: '文物原图',
         imageUrl: finalUrl,
       });
-      onNotify(`已导入「${label}」并自动拆解真实图层`);
+      // Proactive Word-spec guidance right in the conversation stream!
+      setTurns((prev) => [
+        ...prev,
+        {
+          id: `up-guide-${Date.now()}`,
+          role: 'assistant',
+          timestamp: '刚刚',
+          text: `已导入文物参考图「${label}」并在右侧完成像素分层。按文创设计流程，下一步你可以直接选择：`,
+          quickActions: [
+            { label: '① 查知识库同类文物参考', action: 'knowledge' },
+            { label: '② 提取轮廓与纹样线稿（FR-08）', action: 'lineart' },
+            { label: '③ 生成文创概念方案', action: 'concept' },
+            { label: '打开 9 层部件真分层精修', action: 'parts' },
+          ],
+        },
+      ]);
+      onNotify(`已导入「${label}」，可按左侧引导进入下一步`);
     };
     reader.readAsDataURL(file);
     e.target.value = '';
@@ -1590,6 +1739,24 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           )}
           <button
             type="button"
+            onClick={() => openSpecialTab('parts')}
+            className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#2563EB] bg-[#EFF6FF] hover:bg-[#DBEAFE] px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+          >
+            <Layers className="w-3.5 h-3.5" />
+            9 层部件真分层
+          </button>
+          {matchedStudy && (
+            <button
+              type="button"
+              onClick={() => openSpecialTab('study')}
+              className="hidden md:inline-flex items-center gap-1.5 text-[12px] text-[#4B5563] hover:text-[#171717] hover:bg-black/[0.04] px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              工艺推演
+            </button>
+          )}
+          <button
+            type="button"
             onClick={() => setShowRevisionsDrawer(true)}
             className="inline-flex items-center gap-1.5 text-[12px] text-[#4B5563] hover:text-[#171717] hover:bg-black/[0.04] px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
           >
@@ -1620,6 +1787,41 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           </button>
         </div>
       </header>
+
+      {/* ==================== WORD-SPEC 6-STEP CONTINUOUS WORKFLOW RAIL ==================== */}
+      <nav
+        aria-label="文创设计六步流程"
+        className="h-9 shrink-0 px-4 bg-[#FAFAFB] border-b border-black/[0.06] flex items-center justify-between gap-3 overflow-x-auto"
+      >
+        <div className="flex items-center gap-1 shrink-0">
+          {WORD_FLOW_STEPS.map((st, idx) => {
+            const active = wordStep === st.id;
+            return (
+              <React.Fragment key={st.id}>
+                {idx > 0 && <ChevronRight className="w-3 h-3 text-black/[0.18] shrink-0" />}
+                <button
+                  type="button"
+                  title={st.hint}
+                  onClick={() => handleJumpWordStep(st.id)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11.5px] transition-colors cursor-pointer shrink-0 ${
+                    active
+                      ? 'bg-white text-[#171717] font-semibold shadow-[0_1px_2px_rgba(0,0,0,0.06)] border border-black/[0.07]'
+                      : 'text-[#6B7280] hover:text-[#171717] hover:bg-black/[0.04]'
+                  }`}
+                >
+                  <span className={`font-mono text-[10px] ${active ? 'text-[#2563EB]' : 'text-[#9CA3AF]'}`}>
+                    {st.num}
+                  </span>
+                  {st.title}
+                </button>
+              </React.Fragment>
+            );
+          })}
+        </div>
+        <span className="hidden xl:inline text-[11px] text-[#9CA3AF] truncate">
+          {WORD_FLOW_STEPS.find((s) => s.id === wordStep)?.hint}
+        </span>
+      </nav>
 
       {/* ==================== MAIN SPLIT WORKSPACE ==================== */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -1728,6 +1930,44 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                       {turn.text && (
                         <div className="text-[13.5px] leading-[1.7] text-[#262626]">
                           {renderRichText(turn.text)}
+                        </div>
+                      )}
+
+                      {/* Proactive Post-Upload / Next-Step Action Chips */}
+                      {turn.quickActions && turn.quickActions.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {turn.quickActions.map((qa) => (
+                            <button
+                              key={qa.label}
+                              type="button"
+                              onClick={() => {
+                                if (qa.action === 'knowledge') {
+                                  onJumpToKnowledge();
+                                } else if (qa.action === 'lineart') {
+                                  setWordStep('lineart');
+                                  void executeDesignPrompt({
+                                    prompt: '由当前文物图提取轮廓与纹样生成干净线稿',
+                                    explicitIntent: 'lineart',
+                                  });
+                                } else if (qa.action === 'concept') {
+                                  setWordStep('concept');
+                                  void executeDesignPrompt({
+                                    prompt: `结合「${task.artifactName}」与已上传文物图，生成文创产品概念方案`,
+                                    explicitIntent: 'concept',
+                                  });
+                                } else if (qa.action === 'parts') {
+                                  setWordStep('deepen');
+                                  openSpecialTab('parts');
+                                } else if (qa.action === 'study') {
+                                  setWordStep('deepen');
+                                  openSpecialTab('study');
+                                }
+                              }}
+                              className="px-2.5 py-1.5 rounded-xl text-[12px] font-medium bg-[#F4F4F5] hover:bg-[#EFF6FF] hover:text-[#2563EB] text-[#171717] border border-black/[0.06] transition-colors cursor-pointer"
+                            >
+                              {qa.label}
+                            </button>
+                          ))}
                         </div>
                       )}
 
@@ -1931,9 +2171,13 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
                           <div className="my-1 border-t border-black/[0.06]" />
                           <div className="px-2.5 py-1 text-[10.5px] font-medium text-[#9CA3AF]">
-                            专业视觉工坊
+                            部件分层与视觉工坊
                           </div>
                           {[
+                            { label: '9 层部件真分层精修', kind: 'parts' as const, icon: <Layers className="w-3.5 h-3.5 text-[#2563EB]" /> },
+                            ...(matchedStudy
+                              ? [{ label: '同源工艺推演与差分 PSD', kind: 'study' as const, icon: <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" /> }]
+                              : []),
                             { label: '国风艺术字', kind: 'typography' as const, icon: <Type className="w-3.5 h-3.5" /> },
                             { label: '多图融图打光', kind: 'lighting' as const, icon: <Sun className="w-3.5 h-3.5" /> },
                             { label: '3D 建模预演', kind: '3d' as const, icon: <Box className="w-3.5 h-3.5" /> },
@@ -2621,32 +2865,91 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                         )}
                       </div>
 
-                      {/* Selected Layer Opacity Control + Hint */}
-                      <div className="p-3 border-t border-black/[0.06] bg-[#FAFAFB] space-y-2">
+                      {/* Selected Layer Colleague-Style Highlight-Preserving Recolor Swatches + Opacity + Undo */}
+                      <div className="p-3 border-t border-black/[0.06] bg-[#FAFAFB] space-y-2.5">
                         {selectedLayerObj ? (
-                          <div className="space-y-1.5">
-                            <div className="flex items-center justify-between text-[11px] text-[#6B7280]">
-                              <span className="truncate max-w-[165px]">
-                                不透明度 · {selectedLayerObj.name}
-                              </span>
-                              <span className="font-mono text-[#171717]">
-                                {Math.round(selectedLayerObj.opacity * 100)}%
-                              </span>
+                          <div className="space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <div
+                                  style={SMALL_CHECKER_STYLE}
+                                  className="w-9 h-9 rounded-lg border border-black/[0.1] overflow-hidden shrink-0"
+                                >
+                                  <img
+                                    src={selectedLayerObj.dataUrl}
+                                    alt={selectedLayerObj.name}
+                                    className="w-full h-full object-contain"
+                                  />
+                                </div>
+                                <span className="text-[11.5px] font-semibold text-[#171717] truncate">
+                                  {selectedLayerObj.name}
+                                </span>
+                              </div>
+                              {(layerUndoStack[activeTab.id]?.length || 0) > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={handleUndoLayerEdit}
+                                  className="text-[11px] text-[#2563EB] hover:underline shrink-0 cursor-pointer"
+                                >
+                                  撤销
+                                </button>
+                              )}
                             </div>
-                            <input
-                              type="range"
-                              min={10}
-                              max={100}
-                              value={Math.round(selectedLayerObj.opacity * 100)}
-                              onChange={(e) =>
-                                updateLayerOpacity(selectedLayerObj.id, Number(e.target.value) / 100)
-                              }
-                              className="w-full accent-[#2563EB] h-1 cursor-pointer"
-                            />
+
+                            {selectedLayerObj.kind !== 'contour' && (
+                              <div className="space-y-1">
+                                <div className="text-[10.5px] text-[#6B7280]">
+                                  保留高光快速换色（实时更新该图层）
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {CULTURAL_SWATCHES.map(([swName, swVal]) => (
+                                    <button
+                                      key={swName}
+                                      type="button"
+                                      title={swName}
+                                      disabled={recoloringLayer}
+                                      onClick={() => void handleApplySwatchToSelectedLayer(swVal, swName)}
+                                      style={{ backgroundColor: swVal || '#F7F5EF' }}
+                                      className="w-6 h-6 rounded-full border border-black/[0.15] flex items-center justify-center text-[9.5px] text-[#374151] hover:scale-110 transition-transform cursor-pointer disabled:opacity-40"
+                                    >
+                                      {!swVal ? '原' : selectedLayerObj.swatchHex === swVal ? <Check className="w-3 h-3 text-white" /> : null}
+                                    </button>
+                                  ))}
+                                  <input
+                                    type="color"
+                                    title="自定义颜色"
+                                    value={selectedLayerObj.swatchHex || '#108259'}
+                                    onChange={(e) =>
+                                      void handleApplySwatchToSelectedLayer(e.target.value, e.target.value)
+                                    }
+                                    className="w-6 h-6 rounded-full border border-black/[0.15] cursor-pointer p-0 overflow-hidden"
+                                  />
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between text-[11px] text-[#6B7280]">
+                                <span>不透明度</span>
+                                <span className="font-mono text-[#171717]">
+                                  {Math.round(selectedLayerObj.opacity * 100)}%
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={10}
+                                max={100}
+                                value={Math.round(selectedLayerObj.opacity * 100)}
+                                onChange={(e) =>
+                                  updateLayerOpacity(selectedLayerObj.id, Number(e.target.value) / 100)
+                                }
+                                className="w-full accent-[#2563EB] h-1 cursor-pointer"
+                              />
+                            </div>
                           </div>
                         ) : (
                           <p className="text-[11px] text-[#6B7280] leading-relaxed">
-                            点击任意图层即可高亮锁定其真实像素边界，并弹出修改框针对该层精修。
+                            点击任意图层即可锁定该层、用保留高光色板一键换色，或打开「9 层部件真分层」逐部件精修。
                           </p>
                         )}
                       </div>
@@ -2654,6 +2957,23 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                   )}
                 </div>
               </>
+            ) : activeTab.kind === 'parts' ? (
+              /* COLLEAGUE'S REAL 9-LAYER PHYSICAL PART EDITOR EMBEDDED DIRECTLY IN TAB! */
+              <div className="flex-1 min-h-0 overflow-y-auto bg-[#F8F6F1]">
+                <BookmarkWalkthrough
+                  initialMotifId="lotus"
+                  startInEditor={true}
+                  onExit={() => closeTab(activeTab.id)}
+                />
+              </div>
+            ) : activeTab.kind === 'study' ? (
+              /* COLLEAGUE'S 5-PROJECT LOSSLESS DIFF-LAYER STUDY EMBEDDED IN TAB! */
+              <div className="flex-1 min-h-0 overflow-y-auto bg-[#F8F6F1]">
+                <DesignStudy
+                  initialSlug={matchedStudy?.slug}
+                  onExit={() => closeTab(activeTab.id)}
+                />
+              </div>
             ) : (
               /* SPECIALIZED STUDIO TOOL EMBEDDED IN TAB */
               <div className="flex-1 min-h-0 overflow-y-auto p-6 bg-[#F7F7F8]">

@@ -1024,9 +1024,55 @@ export async function traceLineartToTrueVectorSvg(
   return { svgString, pathCount: paths.length };
 }
 
+const NAMED_CULTURAL_SWATCHES: [RegExp, string][] = [
+  [/翡翠|翠绿|碧玉/, '#108259'],
+  [/孔雀绿|孔雀青/, '#186a68'],
+  [/汝窑|天青|影青|粉青|青瓷/, '#5b9a8b'],
+  [/胭脂|朱红|朱砂|南红|珊瑚/, '#ae3143'],
+  [/酒红|绛红|枣红/, '#842741'],
+  [/黛蓝|靛蓝|深蓝|石青/, '#2b4c7e'],
+  [/湖蓝|天蓝|淡蓝/, '#2b7ea1'],
+  [/鎏金|琥珀|暖金|金/, '#c48f36'],
+  [/白玉|月白|米白|素白/, '#dfe7df'],
+  [/墨绿|松绿|石绿/, '#1f6b53'],
+  [/深墨|墨黑|乌黑/, '#2d2f33'],
+  [/紫|紫檀|丁香/, '#7c539e'],
+];
+
 /**
- * Apply a real color/tone/material edit STRICTLY to a target decomposed layer's transparent pixels (or a selected rectangle).
- * Supports both color/glaze adjustments AND lineart local thinning/erasing/bolding.
+ * Luminance-preserving midtone recoloring (adopted from colleague's bookmarkStudio.ts):
+ * Recolors transparent pixels while strictly preserving original specular highlights & 3D shading depth —
+ * never washes out porcelain/metal reflections like CSS hue-rotate!
+ */
+function recolorCanvasPreservingHighlights(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  hexColor: string,
+  midtone = 136
+) {
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const data = imgData.data;
+  const rT = parseInt(hexColor.slice(1, 3), 16);
+  const gT = parseInt(hexColor.slice(3, 5), 16);
+  const bT = parseInt(hexColor.slice(5, 7), 16);
+  const channels = [rT, gT, bT];
+
+  for (let off = 0; off < data.length; off += 4) {
+    if (data[off + 3] < 8) continue;
+    const luma = data[off] * 0.299 + data[off + 1] * 0.587 + data[off + 2] * 0.114;
+    const highlight = Math.max(0, (luma - midtone) / (255 - midtone));
+    const shade = Math.min(1, luma / midtone);
+    for (let c = 0; c < 3; c++) {
+      data[off + c] = Math.round(channels[c] * shade * (1 - highlight) + 255 * highlight);
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+}
+
+/**
+ * Apply a real luminance-preserving color/tone/material edit STRICTLY to a target decomposed layer's
+ * transparent pixels (or a selected rectangle).
  */
 export async function applyRealLayerEdit(
   layerDataUrl: string,
@@ -1037,56 +1083,62 @@ export async function applyRealLayerEdit(
   const w = img.naturalWidth || 640;
   const h = img.naturalHeight || 640;
 
-  // Special local lineart erase / simplify / thicken operations
   const isErase = /擦除|删除|去掉|清除|去除/.test(instruction);
   const isSimplify = /简化|淡化|变细|减弱/.test(instruction);
   const isBold = /加粗|加深线条|强化轮廓/.test(instruction);
+  const isBrighten = /提亮|变亮|浅一点/.test(instruction);
+  const isDarken = /加深|变暗|沉稳/.test(instruction);
 
-  let filter = 'hue-rotate(18deg) saturate(1.18) brightness(1.04)';
-  if (isSimplify) filter = 'opacity(0.45) contrast(0.85)';
-  else if (isBold) filter = 'contrast(1.45) brightness(0.72)';
-  else if (/天青|浅青|影青|淡蓝|蓝/.test(instruction)) filter = 'hue-rotate(36deg) saturate(1.24) brightness(1.06)';
-  else if (/朱砂|红|南红|珊瑚|暖红/.test(instruction)) filter = 'hue-rotate(-145deg) saturate(1.22) brightness(0.98)';
-  else if (/鎏金|金|黄|琥珀|暖金/.test(instruction)) filter = 'sepia(0.45) saturate(1.4) brightness(1.05)';
-  else if (/月白|米白|浅|亮|素|提亮/.test(instruction)) filter = 'saturate(0.42) brightness(1.14) contrast(1.04)';
-  else if (/深|暗|墨|黑|加深/.test(instruction)) filter = 'brightness(0.8) contrast(1.15) saturate(1.1)';
-  else if (/绿|翠|碧玉|青绿/.test(instruction)) filter = 'hue-rotate(-32deg) saturate(1.28) brightness(1.02)';
+  const hexMatch = instruction.match(/#[0-9a-f]{6}\b/i)?.[0];
+  const matchedSwatch = hexMatch || NAMED_CULTURAL_SWATCHES.find(([re]) => re.test(instruction))?.[1] || '';
 
-  const out = document.createElement('canvas');
-  out.width = w;
-  out.height = h;
-  const ctx = out.getContext('2d')!;
+  const work = document.createElement('canvas');
+  work.width = w;
+  work.height = h;
+  const wctx = work.getContext('2d')!;
+
+  if (!isErase) {
+    if (matchedSwatch) {
+      wctx.drawImage(img, 0, 0, w, h);
+      recolorCanvasPreservingHighlights(wctx, w, h, matchedSwatch, 138);
+    } else {
+      let filter = 'saturate(1.16) contrast(1.06)';
+      if (isSimplify) filter = 'opacity(0.45) contrast(0.85)';
+      else if (isBold) filter = 'contrast(1.45) brightness(0.72)';
+      else if (isBrighten) filter = 'brightness(1.14) contrast(1.04)';
+      else if (isDarken) filter = 'brightness(0.82) contrast(1.14) saturate(1.1)';
+      wctx.filter = filter;
+      wctx.drawImage(img, 0, 0, w, h);
+      if (isBold) {
+        wctx.drawImage(img, 1, 0, w, h);
+        wctx.drawImage(img, 0, 1, w, h);
+      }
+    }
+  }
 
   if (regionBox && regionBox.w > 2 && regionBox.h > 2) {
-    ctx.drawImage(img, 0, 0, w, h);
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = h;
+    const octx = out.getContext('2d')!;
+    octx.drawImage(img, 0, 0, w, h);
     const rx = (regionBox.x / 100) * w;
     const ry = (regionBox.y / 100) * h;
     const rw = (regionBox.w / 100) * w;
     const rh = (regionBox.h / 100) * h;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(rx, ry, rw, rh);
-    ctx.clip();
-    ctx.clearRect(rx, ry, rw, rh);
+    octx.save();
+    octx.beginPath();
+    octx.rect(rx, ry, rw, rh);
+    octx.clip();
+    octx.clearRect(rx, ry, rw, rh);
     if (!isErase) {
-      ctx.filter = filter;
-      ctx.drawImage(img, 0, 0, w, h);
-      if (isBold) {
-        // Subtle 1px multi-offset draw to genuinely thicken strokes!
-        ctx.drawImage(img, 1, 0, w, h);
-        ctx.drawImage(img, 0, 1, w, h);
-      }
+      octx.drawImage(work, 0, 0);
     }
-    ctx.restore();
-  } else if (!isErase) {
-    ctx.filter = filter;
-    ctx.drawImage(img, 0, 0, w, h);
-    if (isBold) {
-      ctx.drawImage(img, 1, 0, w, h);
-      ctx.drawImage(img, 0, 1, w, h);
-    }
+    octx.restore();
+    return out.toDataURL('image/png');
   }
-  return out.toDataURL('image/png');
+
+  return work.toDataURL('image/png');
 }
 
 /**
