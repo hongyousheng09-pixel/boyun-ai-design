@@ -739,12 +739,13 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   const [compareBefore, setCompareBefore] = useState(false);
   const [compareSlider, setCompareSlider] = useState(50);
 
-  // AI Vision Part Detection + Master Visual Lock (solves 图像一致性不足 + AI识别选中局部修改!)
-  const [detectedPartsByTab, setDetectedPartsByTab] = useState<
+  // AI Vision Direct Click-to-Select Object + Master Visual Lock (cache by imageUrl so repeat clicks are 0ms!)
+  const [detectedPartsByUrl, setDetectedPartsByUrl] = useState<
     Record<string, { id: string; name: string; kind: 'object' | 'detail'; box: SelectionRect }[]>
   >({});
   const [selectedPartName, setSelectedPartName] = useState<string>('');
   const [detectingParts, setDetectingParts] = useState(false);
+  const [clickProbePoint, setClickProbePoint] = useState<{ x: number; y: number } | null>(null);
   const [lockedMasterUrl, setLockedMasterUrl] = useState<string>(
     () => task.concepts?.find((c) => c.isMaster)?.image || ''
   );
@@ -1583,13 +1584,46 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     }
 
     if (!selectMode) {
-      // Direct click-to-pick solid physical object layer right on the canvas (like Photoshop Auto-Select Layer)!
-      if (activeTab?.kind === 'image' && activeTab.layers.length > 0) {
-        void pickRealLayerAtPercent(activeTab.layers, pt.x, pt.y).then((hit) => {
+      // DIRECT CLICK-TO-IDENTIFY (like Photoshop Object Selection / SAM):
+      // Click directly on a teapot / cup / box / dragon -> AI automatically recognizes what you clicked & selects it!
+      if (activeTab?.kind === 'image') {
+        const imgUrl = activeTab.imageUrl;
+        const cachedParts = detectedPartsByUrl[imgUrl];
+        if (cachedParts && cachedParts.length > 0) {
+          const hit = cachedParts
+            .filter(
+              (p) =>
+                pt.x >= p.box.x - 2 &&
+                pt.x <= p.box.x + p.box.w + 2 &&
+                pt.y >= p.box.y - 2 &&
+                pt.y <= p.box.y + p.box.h + 2
+            )
+            .sort((a, b) => a.box.w * a.box.h - b.box.w * b.box.h)[0];
           if (hit) {
-            handleSelectLayerForEdit(hit);
+            setSelectedPartName(hit.name);
+            setSelectedLayerId(null);
+            setSelectionRect(hit.box);
+            setTimeout(() => inlineInputRef.current?.focus(), 30);
+            onNotify(`已自动选中「${hit.name}」，直接输入修改要求即可局改`);
+            return;
           }
-        });
+        }
+        // First click on this image (or clicked an unrecognized spot): call Vision click-to-identify!
+        const hasAnyKey = models.some(
+          (m) => m.enabled && Boolean(m.apiConfig.apiKey?.trim() || m.apiConfig.personalApiKey?.trim())
+        );
+        if (hasAnyKey) {
+          void handleDetectPartsOnCanvas('', pt);
+          return;
+        }
+        // Fallback to local layer hit-test when no Vision API key is configured
+        if (activeTab.layers.length > 0) {
+          void pickRealLayerAtPercent(activeTab.layers, pt.x, pt.y).then((hit) => {
+            if (hit) {
+              handleSelectLayerForEdit(hit);
+            }
+          });
+        }
       }
       return;
     }
@@ -1775,31 +1809,44 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     }
   };
 
-  // ==================== CORE ENGINE: MULTIMODAL AGENT -> PIXEL-LOCKED AI GENERATION / PART INPAINT ====================
-  const handleDetectPartsOnCanvas = async (instruction = '') => {
+  // ==================== CORE ENGINE: MULTIMODAL AGENT -> PIXEL-LOCKED AI GENERATION / CLICK-TO-SELECT ====================
+  const handleDetectPartsOnCanvas = async (
+    instruction = '',
+    clickPt?: { x: number; y: number }
+  ) => {
     if (!activeTab || activeTab.kind !== 'image' || detectingParts) return;
     setDetectingParts(true);
+    if (clickPt) setClickProbePoint(clickPt);
     try {
       const res = await api.aiDetectParts({
         taskId: task.id,
         imageUrl: activeTab.imageUrl,
         instruction,
+        clickPoint: clickPt ? { x: Math.round(clickPt.x * 10), y: Math.round(clickPt.y * 10) } : null,
         modelId: selectedModelId,
         modelVersion: selectedSubModelName || undefined,
       });
       const parts = res.parts || [];
-      setDetectedPartsByTab((prev) => ({ ...prev, [activeTab.id]: parts }));
-      if (parts.length > 0) {
-        onNotify(`AI 已识别出 ${parts.length} 个独立文物/器物部件，点击任意框或标签即可精准局改`);
+      setDetectedPartsByUrl((prev) => ({ ...prev, [activeTab.imageUrl]: parts }));
+      if (res.clickedPart) {
+        setSelectedPartName(res.clickedPart.name);
+        setSelectedLayerId(null);
+        setSelectionRect(res.clickedPart.box);
+        setSelectMode(false);
+        setTimeout(() => inlineInputRef.current?.focus(), 40);
+        onNotify(`AI 已识别并选中「${res.clickedPart.name}」（其余 ${Math.max(0, parts.length - 1)} 件器物已缓存，点击即秒选）`);
+      } else if (parts.length > 0) {
+        onNotify(`AI 已识别出 ${parts.length} 个独立器物，直接点击画布任意物体即可精准局改`);
       } else {
-        onNotify('未检测到明显可拆部件，可直接使用「框选局改」拖拽指定修改区域');
+        onNotify('未检测到明显独立物体，可点「框选局改」自由拖框指定修改区域');
       }
       return parts;
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'AI 识别部件失败，请检查模型 Key 配置');
+      onNotify(err instanceof Error ? err.message : 'AI 物体识别失败，请检查模型 Key 或稍后重试');
       return [];
     } finally {
       setDetectingParts(false);
+      setClickProbePoint(null);
     }
   };
 
@@ -2074,7 +2121,17 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
       }
 
       const routed = routeModelForIntent(intent);
-      const lockedMasterRef = lockedMasterUrl || masterConcept?.image || task.artifactImage;
+      // Prefer explicitly locked Master, OR the currently viewed generated concept tab, OR task master concept, OR artifact image
+      const activeIsProductDesign =
+        activeTab?.kind === 'image' &&
+        !activeTab.isLineart &&
+        activeTab.imageUrl !== task.artifactImage &&
+        !['三视图', '拆分组合图', '包装'].includes(activeTab.tag);
+      const lockedMasterRef =
+        lockedMasterUrl ||
+        (activeIsProductDesign ? activeTab.imageUrl : '') ||
+        masterConcept?.image ||
+        task.artifactImage;
       const artifactRefUrl = task.artifactImage || lockedMasterRef;
       const sourceUrl =
         opts.attached?.url ||
@@ -4008,23 +4065,23 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
             {activeTab.kind === 'image' ? (
               <>
-                {/* CANVAS SUB-TOOLBAR (AI Part Selection + Master Lock + One-Click Archive) */}
+                {/* CANVAS SUB-TOOLBAR (Direct Click-to-Select + Master Lock + One-Click Archive) */}
                 <div className="min-h-11 shrink-0 px-3.5 py-1.5 bg-white border-b border-black/[0.06] flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                    <button
-                      type="button"
-                      disabled={detectingParts}
-                      onClick={() => void handleDetectPartsOnCanvas()}
-                      title="AI 视觉自动识别画布中的独立文物/器物部件，点击即可精准局部修改"
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-[#135B56] hover:bg-[#0B4A47] text-white transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium whitespace-nowrap ${
+                        detectingParts
+                          ? 'bg-[#135B56] text-white'
+                          : 'bg-[#E9F3F1] text-[#135B56]'
+                      }`}
                     >
                       {detectingParts ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       ) : (
                         <Sparkles className="w-3.5 h-3.5" />
                       )}
-                      {detectingParts ? 'AI 识别部件中...' : 'AI 识别选中部件'}
-                    </button>
+                      {detectingParts ? 'AI 正在识别你点击的物体...' : '直接点画布器物自动选中'}
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
@@ -4049,7 +4106,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                       }`}
                     >
                       <SquareDashedMousePointer className="w-3.5 h-3.5" />
-                      {reviewOnlyMode ? '定点批注提意见' : '框选局改'}
+                      {reviewOnlyMode ? '定点批注提意见' : '自由框选'}
                     </button>
                     {!reviewOnlyMode && (
                       <button
@@ -4145,11 +4202,21 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                   </div>
                 </div>
 
-                {/* ONE-STOP DELIVERABLE PIPELINE STRIP (Solves 工具入口分散 + 关键环节耗时 + 图像一致性!) */}
+                {/* ONE-STOP DELIVERABLE PIPELINE STRIP (Shows exact anchored thumbnail so 3-view/exploded/packaging NEVER drift!) */}
                 {!reviewOnlyMode && (
                   <div className="shrink-0 px-3.5 py-1.5 bg-[#FAFAFB] border-b border-black/[0.06] flex items-center gap-1.5 overflow-x-auto text-[11.5px]">
-                    <span className="text-[10.5px] text-[#9CA3AF] shrink-0 mr-0.5">
-                      一键深化（像素锁一致）：
+                    <span
+                      className="inline-flex items-center gap-1.5 text-[10.5px] text-[#525252] shrink-0 mr-1 bg-white border border-black/[0.08] rounded-md px-1.5 py-0.5"
+                      title="三视图、拆分组合图与包装图将严格锚定此基准图生成"
+                    >
+                      {(lockedMasterUrl || masterConcept?.image || task.artifactImage) && (
+                        <img
+                          src={lockedMasterUrl || masterConcept?.image || task.artifactImage}
+                          alt="锚定基准"
+                          className="w-4 h-4 rounded object-cover"
+                        />
+                      )}
+                      <span>锚定基准深化：</span>
                     </span>
                     {[
                       {
@@ -4229,13 +4296,13 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                   </div>
                 )}
 
-                {/* AI-DETECTED CLICKABLE PARTS STRIP (Click any recognized artifact/object part to edit ONLY that part!) */}
-                {(detectedPartsByTab[activeTab.id]?.length || 0) > 0 && (
+                {/* AI-DETECTED CLICKABLE PARTS STRIP (Cached per imageUrl — click any pill or click image directly!) */}
+                {(detectedPartsByUrl[activeTab.imageUrl]?.length || 0) > 0 && (
                   <div className="shrink-0 px-3.5 py-1.5 bg-[#EFF6FF]/70 border-b border-[#2563EB]/15 flex items-center gap-1.5 overflow-x-auto text-[11.5px]">
                     <span className="text-[11px] font-medium text-[#1D4ED8] shrink-0">
-                      AI 已识别部件（点击即选中局改）：
+                      已识别器物（点图或点标签切换）：
                     </span>
-                    {detectedPartsByTab[activeTab.id].map((part) => {
+                    {detectedPartsByUrl[activeTab.imageUrl].map((part) => {
                       const active = selectedPartName === part.name;
                       return (
                         <button
@@ -4262,13 +4329,13 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setDetectedPartsByTab((prev) => ({ ...prev, [activeTab.id]: [] }));
+                        setDetectedPartsByUrl((prev) => ({ ...prev, [activeTab.imageUrl]: [] }));
                         setSelectedPartName('');
                         setSelectionRect(null);
                       }}
                       className="ml-auto text-[11px] text-[#6B7280] hover:text-[#171717] cursor-pointer shrink-0"
                     >
-                      清除识别框
+                      清除选框
                     </button>
                   </div>
                 )}
@@ -4600,9 +4667,22 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                         </div>
                       )}
 
+                      {/* 1.4) PULSING CLICK-TO-IDENTIFY TARGET RIPPLE while Vision recognizes clicked object */}
+                      {clickProbePoint && detectingParts && (
+                        <div
+                          style={{ left: `${clickProbePoint.x}%`, top: `${clickProbePoint.y}%` }}
+                          className="absolute z-30 -translate-x-1/2 -translate-y-1/2 pointer-events-none flex flex-col items-center gap-1.5"
+                        >
+                          <span className="w-7 h-7 rounded-full border-2 border-[#135B56] bg-[#135B56]/20 animate-ping" />
+                          <span className="px-2 py-0.5 rounded-full bg-[#171717]/90 text-white text-[10.5px] whitespace-nowrap shadow-md">
+                            AI 正在识别你点击的物体...
+                          </span>
+                        </div>
+                      )}
+
                       {/* 1.5) AI-DETECTED CLICKABLE PART BOXES directly over canvas */}
                       {!compareBefore &&
-                        (detectedPartsByTab[activeTab.id] || []).map((part) => {
+                        (detectedPartsByUrl[activeTab.imageUrl] || []).map((part) => {
                           const isChosen = selectedPartName === part.name;
                           return (
                             <button

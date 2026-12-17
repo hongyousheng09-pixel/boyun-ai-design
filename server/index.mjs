@@ -1765,9 +1765,9 @@ app.post('/api/ai/orchestrate', requireAuth, async (req, res) => {
   }
 });
 
-// 0.6 AI Vision Artifact / Object Part Detection for Click-to-Select Local Inpainting!
+// 0.6 AI Vision Click-to-Select Object & Part Detection!
 app.post('/api/ai/detect-parts', requireAuth, async (req, res) => {
-  const { taskId, imageUrl = '', instruction = '', modelId = 'chatgpt', modelVersion } = req.body || {};
+  const { taskId, imageUrl = '', instruction = '', clickPoint = null, modelId = 'chatgpt', modelVersion } = req.body || {};
   const started = Date.now();
   if (!imageUrl) return res.status(400).json({ error: '缺少待识别图片地址' });
 
@@ -1792,6 +1792,7 @@ app.post('/api/ai/detect-parts', requireAuth, async (req, res) => {
       imageBuffer: imgBuf,
       mimeType: mime,
       instruction,
+      clickPoint,
     });
     const parts = (detected?.objects || [])
       .filter((o) => Array.isArray(o?.box) && o.box.length === 4)
@@ -1814,24 +1815,45 @@ app.post('/api/ai/detect-parts', requireAuth, async (req, res) => {
         };
       });
 
+    let clickedPart = null;
+    if (clickPoint && parts.length > 0) {
+      const cx = Number(clickPoint.x) / 10;
+      const cy = Number(clickPoint.y) / 10;
+      // Prefer smallest box containing the click point; else fallback to LLM's clickedIndex or nearest center
+      const containing = parts
+        .filter((p) => cx >= p.box.x - 2 && cx <= p.box.x + p.box.w + 2 && cy >= p.box.y - 2 && cy <= p.box.y + p.box.h + 2)
+        .sort((a, b) => a.box.w * a.box.h - b.box.w * b.box.h);
+      if (containing.length > 0) {
+        clickedPart = containing[0];
+      } else if (detected?.clickedIndex >= 0 && parts[detected.clickedIndex]) {
+        clickedPart = parts[detected.clickedIndex];
+      } else {
+        clickedPart = [...parts].sort((a, b) => {
+          const da = Math.hypot(a.box.x + a.box.w / 2 - cx, a.box.y + a.box.h / 2 - cy);
+          const db = Math.hypot(b.box.x + b.box.w / 2 - cx, b.box.y + b.box.h / 2 - cy);
+          return da - db;
+        })[0];
+      }
+    }
+
     const latencyMs = Date.now() - started;
     recordAiCallLog({
       userId: req.user.id,
       userName: req.user.name,
       taskId: taskId || '',
-      taskTitle: 'AI 识别选中文物部件',
-      action: `AI 识别部件(${parts.length}处)`,
+      taskTitle: 'AI 点选识别文物器物',
+      action: clickedPart ? `AI 点选(${clickedPart.name})` : `AI 识别部件(${parts.length}处)`,
       modelId: resolved.model.id,
       keySource: resolved.keySource || 'company',
       executionMode: 'live',
       status: 'success',
       latencyMs,
-      promptSummary: instruction || '识别画面独立器物与可修改部件',
+      promptSummary: clickPoint ? `点击(${clickPoint.x},${clickPoint.y}) -> ${clickedPart?.name || ''}` : instruction || '识别画面独立器物',
       errorMessage: '',
     });
-    res.json({ ok: true, parts, modelUsed: detected?.modelUsed, latencyMs });
+    res.json({ ok: true, parts, clickedPart, modelUsed: detected?.modelUsed, latencyMs });
   } catch (err) {
-    res.status(502).json({ error: err?.message || 'AI 部件识别失败，请稍后重试' });
+    res.status(502).json({ error: err?.message || 'AI 物体识别失败，请稍后重试' });
   }
 });
 

@@ -473,6 +473,7 @@ export const api = {
     taskId?: string;
     imageUrl: string;
     instruction?: string;
+    clickPoint?: { x: number; y: number } | null;
     modelId?: ModelId;
     modelVersion?: string;
   }) =>
@@ -484,6 +485,12 @@ export const api = {
         kind: 'object' | 'detail';
         box: { x: number; y: number; w: number; h: number };
       }[];
+      clickedPart?: {
+        id: string;
+        name: string;
+        kind: 'object' | 'detail';
+        box: { x: number; y: number; w: number; h: number };
+      } | null;
       modelUsed?: string;
       latencyMs: number;
     }>('/api/ai/detect-parts', { method: 'POST', body: JSON.stringify(payload) }),

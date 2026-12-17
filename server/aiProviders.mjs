@@ -266,9 +266,17 @@ function resolveCompatibleRoute(endpoint, targetPath) {
   return clean;
 }
 
+const liveModelsCache = new Map();
+const LIVE_MODELS_TTL_MS = 5 * 60 * 1000;
+
+function isRateLimitError(resp, data) {
+  const msg = String(data?.error?.message || data?.message || '');
+  return resp?.status === 429 || /rate limit|request limit|too many requests|频控/i.test(msg);
+}
+
 /**
  * Fetch live available models from an OpenAI-compatible / Volcengine Ark / relay provider
- * when a valid API key is configured. Returns string[] of model IDs (empty if unsupported/offline).
+ * when a valid API key is configured. Cached for 5 minutes to protect upstream RPM quotas!
  */
 export async function fetchProviderLiveModels({ modelId, endpoint, apiKey, protocol }) {
   if (!apiKey || !apiKey.trim() || !endpoint) return [];
@@ -276,6 +284,12 @@ export async function fetchProviderLiveModels({ modelId, endpoint, apiKey, proto
 
   const modelsUrl = resolveCompatibleRoute(endpoint, '/models');
   if (!modelsUrl || !modelsUrl.endsWith('/models')) return [];
+
+  const cacheKey = `${modelId}::${modelsUrl}::${apiKey.trim().slice(-8)}`;
+  const cached = liveModelsCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < LIVE_MODELS_TTL_MS) {
+    return cached.list;
+  }
 
   try {
     await assertSafeOutboundUrlResolved(modelsUrl);
@@ -292,19 +306,24 @@ export async function fetchProviderLiveModels({ modelId, endpoint, apiKey, proto
       headers: { Authorization: `Bearer ${apiKey.trim()}` },
       signal: controller.signal,
     });
-    if (!resp.ok) return [];
+    if (!resp.ok) {
+      if (resp.status === 429 && cached?.list) return cached.list;
+      return [];
+    }
     const json = await resp.json().catch(() => null);
     const list = Array.isArray(json?.data)
       ? json.data
       : Array.isArray(json?.models)
         ? json.models
         : [];
-    return list
+    const parsed = list
       .map((item) => String(item?.id || item?.name || '').trim())
       .filter(Boolean)
       .slice(0, 60);
+    liveModelsCache.set(cacheKey, { at: Date.now(), list: parsed });
+    return parsed;
   } catch {
-    return [];
+    return cached?.list || [];
   } finally {
     clearTimeout(timer);
   }
@@ -600,6 +619,7 @@ export async function executeLiveVisionDetectLayers({
   imageBuffer,
   mimeType = 'image/jpeg',
   instruction = '',
+  clickPoint = null,
 }) {
   if (!resolved?.activeKey || !imageBuffer) return null;
   const { endpoint, activeKey, modelVersion, timeoutSec } = resolved;
@@ -611,15 +631,21 @@ export async function executeLiveVisionDetectLayers({
       ? modelVersion
       : 'gpt-6.3-astra';
 
+  const clickHint =
+    clickPoint && Number.isFinite(clickPoint.x) && Number.isFinite(clickPoint.y)
+      ? `【最关键任务】设计师刚刚用鼠标精准点击了画面坐标 (x=${Math.round(clickPoint.x)}, y=${Math.round(clickPoint.y)})（0~1000 归一化坐标，左上角为 0,0）。请首先准确判断设计师点击处是什么具体器物/部件（例如「提梁鎏金龙纹茶壶」「左侧茶叶罐」「右侧公道杯」「龙形陶塑摆件」「品茗杯」等），将其放在 objects 数组第 0 位，并把 clickedIndex 设为 0！同时顺带把画面里其余独立器物也一并列出在后面，方便设计师下次直接点选。\n`
+      : '';
+
   const promptText =
-    `你是专业的 Photoshop 图像图层拆解视觉引擎。请仔细观察这张文创设计图，找出画面中**每一个独立的前景器物或主要可拆部件**（不包含纯背景/展台）。\n` +
+    `你是专业的 Photoshop 图像智能选区（Object Selection）视觉引擎。请仔细观察这张文创设计图，识别画面中的独立前景器物与主要部件（不包含纯背景/桌面）。\n` +
+    clickHint +
     (instruction ? `设计师额外要求：${instruction}\n` : '') +
     `规则：\n` +
-    `1. 如果画面里有多个壶、多个杯子、多视角三视图里的各个视角、或器物+礼盒+配件，必须把**每一个**独立物体分别单独框出来（例如「左侧青花茶壶」「中部茶杯」「右侧茶杯」「配套天地盖礼盒」或「正视图器物」「侧视图器物」「俯视图器物」）。\n` +
-    `2. 如果画面里只有一个复杂单体器物（如一只龙形器物、一个花瓶+底座），可以拆出其最清晰的主要物理部件（如「器身主体」「木质底座」或「龙身主体」「盖钮」），每个框必须紧贴物体边缘、尽量避免无意义碎块。\n` +
-    `3. 坐标严格使用 0~1000 归一化整数 [x1, y1, x2, y2]（x1<x2, y1<y2），最多返回 10 个最核心的独立图层。\n` +
+    `1. 画面里有多个壶、多个杯子、茶叶罐、公道杯、摆件、礼盒或三视图各视角时，必须把**每一个**独立器物分别精准框出来，框体紧贴该物体的真实轮廓边缘（如包含壶嘴、提梁/壶把、底座等完整器物边界）。\n` +
+    `2. 如果点击处是单体器物的某一局部（或整件器物），优先框选该独立器物整体；若画面只有单件大器物则可识别其主要物理部件。\n` +
+    `3. 坐标严格使用 0~1000 归一化整数 [x1, y1, x2, y2]（x1<x2, y1<y2），最多返回 10 个对象。\n` +
     `仅输出一个合法 JSON 对象（不要 Markdown 围栏或多余解释）：\n` +
-    `{"objects":[{"name":"清晰的中文部件名称(4-14字)","kind":"object","box":[x1,y1,x2,y2]}]}`;
+    `{"clickedIndex":0,"objects":[{"name":"精准的中文器物名称(3-14字)","kind":"object","box":[x1,y1,x2,y2]}]}`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 60, 60) * 1000);
@@ -647,16 +673,20 @@ export async function executeLiveVisionDetectLayers({
       signal: controller.signal,
     });
     const data = await resp.json().catch(() => ({}));
+    if (isRateLimitError(resp, data)) {
+      throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
+    }
     if (!resp.ok) {
-      throw new Error(data?.error?.message || `视觉拆层识别返回 HTTP ${resp.status}`);
+      throw new Error(data?.error?.message || `视觉识别接口返回 HTTP ${resp.status}`);
     }
     const raw = String(data?.choices?.[0]?.message?.content || '').trim();
     const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
     const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) return { objects: [], modelUsed: visionModel };
+    if (!jsonMatch) return { objects: [], clickedIndex: -1, modelUsed: visionModel };
     const parsed = JSON.parse(jsonMatch[0]);
     const objects = Array.isArray(parsed?.objects) ? parsed.objects : [];
-    return { objects, modelUsed: visionModel };
+    const clickedIndex = Number.isInteger(parsed?.clickedIndex) ? parsed.clickedIndex : 0;
+    return { objects, clickedIndex, modelUsed: visionModel };
   } finally {
     clearTimeout(timer);
   }
@@ -825,11 +855,20 @@ export async function executeLiveImageGeneration({
 
       try {
         let { resp, data } = await sendConditionedEdit(chosenImgModel, Boolean(styleRefBuffer));
+        if (isRateLimitError(resp, data)) {
+          throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
+        }
         if (!resp.ok && styleRefBuffer) {
           ({ resp, data } = await sendConditionedEdit(chosenImgModel, false));
+          if (isRateLimitError(resp, data)) {
+            throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
+          }
         }
         if (!resp.ok && chosenImgModel === 'gpt-image-2.6') {
           ({ resp, data } = await sendConditionedEdit('gpt-image-1', false));
+          if (isRateLimitError(resp, data)) {
+            throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
+          }
         }
         if (resp.ok) {
           const item = data?.data?.[0];
@@ -844,7 +883,11 @@ export async function executeLiveImageGeneration({
             };
           }
         }
-      } catch {
+      } catch (editErr) {
+        // NEVER cascade into /images/generations on 429 rate-limit errors (would waste more RPM quota!)
+        if (/429|频控|request limit|rate limit/i.test(String(editErr?.message || ''))) {
+          throw editErr;
+        }
         // Fall through to standard /images/generations only if /images/edits is unsupported by upstream
       }
     }
@@ -880,11 +923,18 @@ export async function executeLiveImageGeneration({
     };
 
     let { resp, data } = await callGen(chosenImgModel);
+    if (isRateLimitError(resp, data)) {
+      throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
+    }
     if (!resp.ok && chosenImgModel === 'gpt-image-2.6') {
       ({ resp, data } = await callGen('gpt-image-1'));
     }
     if (!resp.ok) {
-      throw new Error(data?.error?.message || data?.message || `生图接口返回 HTTP ${resp.status}`);
+      throw new Error(
+        isRateLimitError(resp, data)
+          ? '上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试'
+          : data?.error?.message || data?.message || `生图接口返回 HTTP ${resp.status}`
+      );
     }
     const item = data?.data?.[0];
     if (item?.b64_json) {
@@ -949,15 +999,27 @@ export async function executeLiveInpaint({
         return { resp, data };
       };
 
-      // Try img2img edit with mask first, retry without mask if upstream rejects non-RGBA mask, then try gpt-image-1
+      // Try img2img edit with mask first, short-circuit IMMEDIATELY on 429 rate-limit!
       let { resp, data } = await sendEdit(editModel, Boolean(maskBuffer));
+      if (isRateLimitError(resp, data)) {
+        throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
+      }
       if (!resp.ok && maskBuffer) {
         ({ resp, data } = await sendEdit(editModel, false));
+        if (isRateLimitError(resp, data)) {
+          throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
+        }
       }
       if (!resp.ok && editModel === 'gpt-image-2.6') {
         ({ resp, data } = await sendEdit('gpt-image-1', false));
       }
-      if (!resp.ok) throw new Error(data?.error?.message || `重绘接口返回 HTTP ${resp.status}`);
+      if (!resp.ok) {
+        throw new Error(
+          isRateLimitError(resp, data)
+            ? '上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试'
+            : data?.error?.message || `重绘接口返回 HTTP ${resp.status}`
+        );
+      }
       const item = data?.data?.[0];
       if (item?.b64_json) {
         return { imageUrl: saveDataUrlToUploads(`data:image/png;base64,${item.b64_json}`, 'inpaint') };

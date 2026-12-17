@@ -222,15 +222,24 @@ export const AbComparePanel: React.FC<AbComparePanelProps> = ({
       overrideTheme !== undefined ? buildDefaultDirections(task, overrideTheme) : directions;
     if (overrideTheme !== undefined) setDirections(specs);
 
-    onNotify('正在以文物原图像素为基准，并行生成 A / B / C 三个差异化文创方案...');
-    const results = await Promise.all(specs.map((sp) => generateSingleSlot(sp, overrideTheme)));
-    const okVariants = results.filter((v): v is ConceptVariant => Boolean(v));
+    onNotify('正在以文物原图像素为基准，依次错峰生成 A → B → C 三个差异化文创方案（避免触发上游频控）...');
+    const okVariants: ConceptVariant[] = [];
+    for (let i = 0; i < specs.length; i++) {
+      const sp = specs[i];
+      const v = await generateSingleSlot(sp, overrideTheme);
+      if (v) {
+        okVariants.push(v);
+        onSaveVariantsToTask([v]);
+      }
+      if (i < specs.length - 1) {
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+    }
     if (okVariants.length > 0) {
-      onSaveVariantsToTask(okVariants);
       onAiCallCompleted?.();
       onNotify(`A / B / C 多方案生成完成（成功 ${okVariants.length}/3），可直接同屏比选并一键锁定主基准`);
     } else {
-      onNotify('3 个方案均未生成成功，请检查模型中心 API Key 与网络连通状态');
+      onNotify('本轮触发上游频控或超时，请稍等 20~30 秒后点击卡片上的「重试此方案」');
     }
   };
 
@@ -534,7 +543,7 @@ export const AbComparePanel: React.FC<AbComparePanelProps> = ({
                   )}
                 </div>
 
-                {variant?.image && (
+                {variant?.image && !st.error && !st.loading && (
                   <div className="flex items-center gap-1.5">
                     {reviewOnlyMode ? (
                       <button
