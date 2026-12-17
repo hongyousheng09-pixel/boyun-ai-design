@@ -18,6 +18,7 @@ import {
   Grid,
   Image as ImageIcon,
   Layers,
+  LayoutTemplate,
   Loader2,
   MessageSquare,
   Minus,
@@ -63,6 +64,7 @@ import { Jewelry3DPreviewPanel } from './studio/Jewelry3DPreviewPanel';
 import { ProductVideoPanel } from './studio/ProductVideoPanel';
 import { ProofingSpecPanel } from './studio/ProofingSpecPanel';
 import { AbComparePanel } from './studio/AbComparePanel';
+import { CanvaLayoutPanel } from './studio/CanvaLayoutPanel';
 import { KnowledgePickerDrawer, type KnowledgeImportMode } from './studio/KnowledgePickerDrawer';
 import { swatches as CULTURAL_SWATCHES } from '../utils/bookmarkEdits';
 import { studyFor, studyImages } from '../utils/designStudies';
@@ -83,6 +85,7 @@ interface CodexDesignWorkspaceProps {
   isQuickMode: boolean;
   initialStage: DesignStage;
   initialTool?: string;
+  externalOpenToolRequest?: { kind: 'canva'; nonce: number } | null;
   models: AIModelConfig[];
   routingRules: StageRoutingRule[];
   assignee: PilotDesigner;
@@ -115,7 +118,7 @@ interface CanvasTab {
   id: string;
   title: string;
   tag: string;
-  kind: 'image' | 'ab' | 'proofing' | '3d' | 'video' | 'lighting' | 'typography' | 'bom';
+  kind: 'image' | 'ab' | 'proofing' | '3d' | 'video' | 'lighting' | 'typography' | 'bom' | 'canva';
   imageUrl: string;
   beforeUrl?: string;
   isLineart?: boolean;
@@ -372,6 +375,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   isQuickMode,
   initialStage,
   initialTool,
+  externalOpenToolRequest,
   models,
   routingRules,
   assignee: _assignee,
@@ -1411,6 +1415,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   const openSpecialTab = (kind: Exclude<CanvasTab['kind'], 'image'>) => {
     const titleMap: Record<Exclude<CanvasTab['kind'], 'image'>, string> = {
       ab: 'A/B/C 多方案同屏',
+      canva: '精修与排版画布',
       proofing: '打样工艺单与样品反馈',
       '3d': '3D 建模预演',
       video: '动态视频展示',
@@ -1418,17 +1423,35 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
       typography: '国风艺术字',
       bom: '组件与材质清单',
     };
+    const currentImageUrl =
+      (activeTab?.kind === 'image' && activeTab.imageUrl) ||
+      lockedMasterUrl ||
+      masterConcept?.image ||
+      task.artifactImage;
     const id = `tab-tool-${kind}`;
     setTabs((prev) => {
-      if (prev.some((t) => t.id === id)) return prev;
+      const existing = prev.find((t) => t.id === id);
+      if (existing) {
+        if (kind === 'canva' && currentImageUrl && existing.imageUrl !== currentImageUrl) {
+          return prev.map((t) => (t.id === id ? { ...t, imageUrl: currentImageUrl } : t));
+        }
+        return prev;
+      }
       return [
         ...prev,
         {
           id,
           title: titleMap[kind],
-          tag: kind === 'ab' ? '多方案比稿' : kind === 'proofing' ? '打样与样品' : '专业工坊',
+          tag:
+            kind === 'ab'
+              ? '多方案比稿'
+              : kind === 'canva'
+                ? '精修与排版'
+                : kind === 'proofing'
+                  ? '打样与样品'
+                  : '专业工坊',
           kind,
-          imageUrl: masterConcept?.image || task.artifactImage,
+          imageUrl: currentImageUrl,
           layers: [],
           canvasWidth: 640,
           canvasHeight: 640,
@@ -1438,6 +1461,66 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     setActiveTabId(id);
     setShowPlusMenu(false);
     setShowTabPicker(false);
+  };
+
+  useEffect(() => {
+    if (externalOpenToolRequest?.kind === 'canva') {
+      openSpecialTab('canva');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalOpenToolRequest?.nonce]);
+
+  const handleSaveLayoutBackToProject = (newImageUrl: string, title: string) => {
+    const variantId = `c-layout-${Date.now()}`;
+    const newVariant: ConceptVariant = {
+      id: variantId,
+      title,
+      image: newImageUrl,
+      modelId: selectedModelId,
+      prompt: `${task.title} · ${title}`,
+      seed: Math.floor(10000000 + Math.random() * 89999999),
+      aspectRatio: '1:1',
+      isMaster: false,
+      createdAt: '刚刚',
+      styleTag: '精修排版',
+      notes: '精修与排版画布回传定稿',
+    };
+    const nextSnap = {
+      id: `v-layout-${Date.now()}`,
+      version: `v${(task.versions?.length || 0) + 1}.0`,
+      stage: 'deepen' as DesignStage,
+      title,
+      image: newImageUrl,
+      modelId: selectedModelId,
+      author: currentUserName,
+      timestamp: '刚刚',
+      note: '精修与排版画布回传版本',
+    };
+    onUpdateTask({
+      ...task,
+      stage: 'deepen',
+      concepts: [newVariant, ...(task.concepts || [])],
+      versions: [nextSnap, ...(task.versions || [])],
+    });
+    const savedCard: ChatOutputCard = {
+      id: variantId,
+      title,
+      tag: '精修排版',
+      imageUrl: newImageUrl,
+      beforeUrl: lockedMasterUrl || masterConcept?.image || task.artifactImage,
+      prompt: newVariant.prompt,
+    };
+    setTurns((prev) => [
+      ...prev,
+      {
+        id: `layout-save-${Date.now()}`,
+        role: 'assistant',
+        timestamp: '刚刚',
+        text: `已从「精修与排版画布」保存新版本「${title}」并归档至当前项目版本记录。`,
+        cards: [savedCard],
+      },
+    ]);
+    openImageInRightPane(savedCard);
   };
 
   // Real pixel-alpha hit-testing on canvas click (pick the exact top-most visible object layer under cursor!)
@@ -4012,6 +4095,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                           </div>
                           {[
                             { label: 'A/B/C 多方案同屏比稿', kind: 'ab' as const, icon: <Columns2 className="w-3.5 h-3.5 text-[#135B56]" /> },
+                            { label: '精修与排版画布（去白底/分层PSD）', kind: 'canva' as const, icon: <LayoutTemplate className="w-3.5 h-3.5 text-[#135B56]" /> },
                             { label: '打样工艺单与样品对照', kind: 'proofing' as const, icon: <ClipboardCheck className="w-3.5 h-3.5 text-[#2563EB]" /> },
                             { label: '国风艺术字', kind: 'typography' as const, icon: <Type className="w-3.5 h-3.5" /> },
                             { label: '多图融图打光', kind: 'lighting' as const, icon: <Sun className="w-3.5 h-3.5" /> },
@@ -4202,6 +4286,14 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                       <Columns2 className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate flex-1">A/B/C 多方案同屏比稿</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => openSpecialTab('canva')}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-[12px] font-medium text-[#1A1D1C] bg-[#FAF8F4] hover:bg-[#EFECE5] cursor-pointer text-left mb-1"
+                    >
+                      <LayoutTemplate className="w-3.5 h-3.5 shrink-0 text-[#135B56]" />
+                      <span className="truncate flex-1">精修与排版画布</span>
+                    </button>
                     <div className="px-2.5 py-1 text-[10.5px] font-medium text-[#9CA3AF]">
                       项目图稿
                     </div>
@@ -4361,6 +4453,20 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                               </button>
                             ))}
                             <div className="my-1 border-t border-black/[0.06]" />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowNextGenMenu(false);
+                                openSpecialTab('canva');
+                              }}
+                              className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-[12px] text-[#135B56] hover:bg-[#E9F3F1]/70 transition-colors cursor-pointer text-left"
+                            >
+                              <span className="font-medium inline-flex items-center gap-1.5">
+                                <LayoutTemplate className="w-3.5 h-3.5" />
+                                精修与排版画布
+                              </span>
+                              <span className="text-[10px] text-[#6B7280]">去白底/分层PSD</span>
+                            </button>
                             <button
                               type="button"
                               onClick={() => {
@@ -5262,6 +5368,18 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                   )}
                 </div>
               </>
+            ) : activeTab.kind === 'canva' ? (
+              /* PURE MIT OPEN-SOURCE FABRIC.JS RETOUCH & CULTURAL LAYOUT STUDIO + TRUE LAYERED PSD EXPORT */
+              <div className="flex-1 min-h-0 overflow-hidden">
+                <CanvaLayoutPanel
+                  task={task}
+                  initialImageUrl={activeTab.imageUrl || lockedMasterUrl || masterConcept?.image || task.artifactImage}
+                  initialTitle={masterConcept?.title || task.title}
+                  reviewOnlyMode={reviewOnlyMode}
+                  onSaveBackToProject={handleSaveLayoutBackToProject}
+                  onNotify={onNotify}
+                />
+              </div>
             ) : activeTab.kind === 'proofing' ? (
               /* NATIVE WORD-SPEC PROOFING TECH PACK & SAMPLE COMPARISON PANEL */
               <div className="flex-1 min-h-0 overflow-y-auto p-6 bg-[#F7F7F8]">

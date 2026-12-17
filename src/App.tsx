@@ -153,6 +153,10 @@ export function App() {
   } | null>(null);
 
   const [toast, setToast] = useState<string | null>(null);
+  const [externalOpenToolRequest, setExternalOpenToolRequest] = useState<{
+    kind: 'canva';
+    nonce: number;
+  } | null>(null);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -514,16 +518,27 @@ export function App() {
 
         {/* Bottom Studio Ecosystem & User Account */}
         <div className="p-3 border-t border-[#1A1D1C]/[0.06] space-y-2">
-          <div className="px-3 py-2 rounded-xl bg-white/75 border border-[#1A1D1C]/[0.05] flex items-center justify-between text-[11px] text-[#545956]">
-            <span className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              const targetId = safeActiveTaskId || visibleTasks[0]?.id;
+              if (targetId) setActiveTaskId(targetId);
+              setActiveTab('workbench');
+              setWorkbenchViewMode('editor');
+              setExternalOpenToolRequest({ kind: 'canva', nonce: Date.now() });
+            }}
+            title="打开内置开源精修与排版画布（调色、去白底、送审提案板、真分层 PSD 导出）"
+            className="w-full px-3 py-2 rounded-xl bg-white/80 hover:bg-white border border-[#1A1D1C]/[0.06] hover:border-[#135B56]/30 flex items-center justify-between text-[11px] text-[#545956] hover:text-[#1A1D1C] cursor-pointer transition-all"
+          >
+            <span className="flex items-center gap-1.5 font-medium">
               <Layers className="w-3.5 h-3.5 text-[#135B56]" />
-              Adobe 协同
+              精修与排版
             </span>
             <span className="flex items-center gap-1 font-semibold">
-              <span className="px-1.5 py-0.5 rounded bg-[#001E36] text-[#31A8FF] text-[10px]">Ps</span>
-              <span className="px-1.5 py-0.5 rounded bg-[#330000] text-[#FF9A00] text-[10px]">Ai</span>
+              <span className="px-1.5 py-0.5 rounded bg-[#E9F3F1] text-[#135B56] text-[10px]">画布</span>
+              <span className="px-1.5 py-0.5 rounded bg-[#001E36] text-[#31A8FF] text-[10px]">PSD</span>
             </span>
-          </div>
+          </button>
 
           {/* Logged-in User Card + Change Password & Logout */}
           <div className="flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl bg-white border border-[#1A1D1C]/[0.06] shadow-[0_1px_3px_rgba(26,29,28,0.03)]">
@@ -617,6 +632,7 @@ export function App() {
             currentUserName={currentUser.name}
             currentUserRole={role}
             existingKnowledge={visibleKnowledge}
+            externalOpenToolRequest={externalOpenToolRequest}
             reusedPromptBanner={reusedBanner}
             onClearReusedBanner={() => setReusedBanner(null)}
             onEnterProject={(taskId, stage) => {
