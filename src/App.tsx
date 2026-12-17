@@ -542,7 +542,11 @@ export function App() {
       </aside>
 
       {/* Main Content Workspace */}
-      <main className="flex-1 min-w-0">
+      <main
+        className={`flex-1 min-w-0 ${
+          activeTab === 'workbench' && workbenchViewMode === 'editor' ? 'h-[100dvh] overflow-hidden' : ''
+        }`}
+      >
         {activeTab === 'tasks' && (
           <TaskDispatchView
             tasks={visibleTasks}

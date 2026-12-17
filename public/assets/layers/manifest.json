@@ -1,0 +1,1378 @@
+{
+  "/assets/studies/tea-main.webp": {
+    "width": 960,
+    "height": 720,
+    "layers": [
+      {
+        "id": "tea-main-bg",
+        "name": "展台与环境背景层",
+        "kind": "background",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/tea-main/bg.webp",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100
+        },
+        "coveragePct": 65,
+        "swatchHex": "#917e67"
+      },
+      {
+        "id": "tea-main-box",
+        "name": "青蓝烫金天地盖礼盒",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/tea-main/box.webp",
+        "bbox": {
+          "x": 38.65,
+          "y": 19.86,
+          "w": 54.27,
+          "h": 52.22
+        },
+        "coveragePct": 22,
+        "swatchHex": "#324850"
+      },
+      {
+        "id": "tea-main-pot",
+        "name": "青绿山水茶壶主体",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/tea-main/pot.webp",
+        "bbox": {
+          "x": 8.12,
+          "y": 41.81,
+          "w": 36.98,
+          "h": 37.5
+        },
+        "coveragePct": 8,
+        "swatchHex": "#4b5045"
+      },
+      {
+        "id": "tea-main-cup-left",
+        "name": "左侧山水品茗杯",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/tea-main/cup-left.webp",
+        "bbox": {
+          "x": 42.6,
+          "y": 60.97,
+          "w": 16.25,
+          "h": 21.67
+        },
+        "coveragePct": 3,
+        "swatchHex": "#434738"
+      },
+      {
+        "id": "tea-main-cup-right",
+        "name": "右侧山水品茗杯",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/tea-main/cup-right.webp",
+        "bbox": {
+          "x": 60.83,
+          "y": 65.14,
+          "w": 16.56,
+          "h": 22.22
+        },
+        "coveragePct": 3,
+        "swatchHex": "#474c3d"
+      }
+    ]
+  },
+  "/assets/concept_landscape_tea.jpg": {
+    "width": 960,
+    "height": 720,
+    "layers": [
+      {
+        "id": "tea-main-bg",
+        "name": "展台与环境背景层",
+        "kind": "background",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/tea-main/bg.webp",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100
+        },
+        "coveragePct": 65,
+        "swatchHex": "#917e67"
+      },
+      {
+        "id": "tea-main-box",
+        "name": "青蓝烫金天地盖礼盒",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/tea-main/box.webp",
+        "bbox": {
+          "x": 38.65,
+          "y": 19.86,
+          "w": 54.27,
+          "h": 52.22
+        },
+        "coveragePct": 22,
+        "swatchHex": "#324850"
+      },
+      {
+        "id": "tea-main-pot",
+        "name": "青绿山水茶壶主体",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/tea-main/pot.webp",
+        "bbox": {
+          "x": 8.12,
+          "y": 41.81,
+          "w": 36.98,
+          "h": 37.5
+        },
+        "coveragePct": 8,
+        "swatchHex": "#4b5045"
+      },
+      {
+        "id": "tea-main-cup-left",
+        "name": "左侧山水品茗杯",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/tea-main/cup-left.webp",
+        "bbox": {
+          "x": 42.6,
+          "y": 60.97,
+          "w": 16.25,
+          "h": 21.67
+        },
+        "coveragePct": 3,
+        "swatchHex": "#434738"
+      },
+      {
+        "id": "tea-main-cup-right",
+        "name": "右侧山水品茗杯",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/tea-main/cup-right.webp",
+        "bbox": {
+          "x": 60.83,
+          "y": 65.14,
+          "w": 16.56,
+          "h": 22.22
+        },
+        "coveragePct": 3,
+        "swatchHex": "#474c3d"
+      }
+    ]
+  },
+  "/assets/multiview_landscape_tea.jpg": {
+    "width": 960,
+    "height": 720,
+    "layers": [
+      {
+        "id": "multiview-tea-bg",
+        "name": "纯白摄影背景层",
+        "kind": "background",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-tea/bg.webp",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100
+        },
+        "coveragePct": 77,
+        "swatchHex": "#FFFFFF"
+      },
+      {
+        "id": "multiview-tea-item-1",
+        "name": "正视图青绿山水茶壶",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-tea/item-1.webp",
+        "bbox": {
+          "x": 4.9,
+          "y": 31.94,
+          "w": 19.69,
+          "h": 37.22
+        },
+        "coveragePct": 5,
+        "swatchHex": "#abb0a6"
+      },
+      {
+        "id": "multiview-tea-item-2",
+        "name": "侧视图青绿山水茶壶",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-tea/item-2.webp",
+        "bbox": {
+          "x": 30.0,
+          "y": 31.94,
+          "w": 18.23,
+          "h": 37.22
+        },
+        "coveragePct": 5,
+        "swatchHex": "#acb1a6"
+      },
+      {
+        "id": "multiview-tea-item-3",
+        "name": "俯视图青绿山水茶壶",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-tea/item-3.webp",
+        "bbox": {
+          "x": 51.98,
+          "y": 37.92,
+          "w": 20.83,
+          "h": 25.28
+        },
+        "coveragePct": 4,
+        "swatchHex": "#c5c0b4"
+      },
+      {
+        "id": "multiview-tea-item-4",
+        "name": "拆解木钮壶盖",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-tea/item-4.webp",
+        "bbox": {
+          "x": 80.42,
+          "y": 14.31,
+          "w": 11.15,
+          "h": 8.75
+        },
+        "coveragePct": 1,
+        "swatchHex": "#c2baac"
+      },
+      {
+        "id": "multiview-tea-item-5",
+        "name": "上层山水品茗杯",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-tea/item-5.webp",
+        "bbox": {
+          "x": 80.21,
+          "y": 25.28,
+          "w": 11.56,
+          "h": 13.06
+        },
+        "coveragePct": 1,
+        "swatchHex": "#a4a598"
+      },
+      {
+        "id": "multiview-tea-item-6",
+        "name": "下层山水品茗杯",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-tea/item-6.webp",
+        "bbox": {
+          "x": 79.69,
+          "y": 39.58,
+          "w": 12.5,
+          "h": 14.58
+        },
+        "coveragePct": 1,
+        "swatchHex": "#a6a799"
+      },
+      {
+        "id": "multiview-tea-item-7",
+        "name": "拆解茶壶主体",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-tea/item-7.webp",
+        "bbox": {
+          "x": 75.0,
+          "y": 55.14,
+          "w": 19.9,
+          "h": 32.5
+        },
+        "coveragePct": 5,
+        "swatchHex": "#adb0a5"
+      }
+    ]
+  },
+  "/assets/packaging_landscape_tea.jpg": {
+    "width": 960,
+    "height": 720,
+    "layers": [
+      {
+        "id": "packaging-tea-bg",
+        "name": "石纹展台与光影背景",
+        "kind": "background",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/packaging-tea/bg.webp",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100
+        },
+        "coveragePct": 63,
+        "swatchHex": "#b8ab98"
+      },
+      {
+        "id": "packaging-tea-lid",
+        "name": "青蓝烫金天地盖盒盖",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/packaging-tea/lid.webp",
+        "bbox": {
+          "x": 7.08,
+          "y": 7.64,
+          "w": 53.12,
+          "h": 57.08
+        },
+        "coveragePct": 17,
+        "swatchHex": "#515d6d"
+      },
+      {
+        "id": "packaging-tea-base",
+        "name": "开放底盒与绒布内托",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/packaging-tea/base.webp",
+        "bbox": {
+          "x": 37.4,
+          "y": 29.58,
+          "w": 55.42,
+          "h": 63.47
+        },
+        "coveragePct": 20,
+        "swatchHex": "#686058"
+      },
+      {
+        "id": "packaging-tea-inner-pot",
+        "name": "盒内青绿山水茶壶",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/packaging-tea/inner-pot.webp",
+        "bbox": {
+          "x": 44.69,
+          "y": 47.22,
+          "w": 23.33,
+          "h": 26.94
+        },
+        "coveragePct": 4,
+        "swatchHex": "#9ea097"
+      },
+      {
+        "id": "packaging-tea-inner-cup-top",
+        "name": "盒内上侧品茗杯",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/packaging-tea/inner-cup-top.webp",
+        "bbox": {
+          "x": 63.85,
+          "y": 36.81,
+          "w": 13.75,
+          "h": 15.28
+        },
+        "coveragePct": 1,
+        "swatchHex": "#908e81"
+      },
+      {
+        "id": "packaging-tea-inner-cup-bot",
+        "name": "盒内下侧品茗杯",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/packaging-tea/inner-cup-bot.webp",
+        "bbox": {
+          "x": 69.9,
+          "y": 48.61,
+          "w": 13.75,
+          "h": 15.42
+        },
+        "coveragePct": 1,
+        "swatchHex": "#8a897e"
+      }
+    ]
+  },
+  "/assets/inpaint_landscape_tea.jpg": {
+    "width": 960,
+    "height": 960,
+    "layers": [
+      {
+        "id": "inpaint-tea-bg",
+        "name": "石纹展台与光影背景",
+        "kind": "background",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/inpaint-tea/bg.webp",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100
+        },
+        "coveragePct": 67,
+        "swatchHex": "#c1b39f"
+      },
+      {
+        "id": "inpaint-tea-box",
+        "name": "青蓝烫金天地盖礼盒",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/inpaint-tea/box.webp",
+        "bbox": {
+          "x": 7.92,
+          "y": 16.15,
+          "w": 67.71,
+          "h": 54.48
+        },
+        "coveragePct": 23,
+        "swatchHex": "#434e5f"
+      },
+      {
+        "id": "inpaint-tea-pot",
+        "name": "汝窑天青釉茶壶主体",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/inpaint-tea/pot.webp",
+        "bbox": {
+          "x": 63.54,
+          "y": 39.58,
+          "w": 26.15,
+          "h": 34.27
+        },
+        "coveragePct": 7,
+        "swatchHex": "#828a82"
+      },
+      {
+        "id": "inpaint-tea-cup-left",
+        "name": "左侧天青釉品茗杯",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/inpaint-tea/cup-left.webp",
+        "bbox": {
+          "x": 40.21,
+          "y": 60.0,
+          "w": 15.83,
+          "h": 16.98
+        },
+        "coveragePct": 2,
+        "swatchHex": "#76847b"
+      },
+      {
+        "id": "inpaint-tea-cup-right",
+        "name": "右侧天青釉品茗杯",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/inpaint-tea/cup-right.webp",
+        "bbox": {
+          "x": 54.79,
+          "y": 69.69,
+          "w": 16.15,
+          "h": 16.77
+        },
+        "coveragePct": 2,
+        "swatchHex": "#7f9087"
+      }
+    ]
+  },
+  "/assets/studies/celadon-main.webp": {
+    "width": 960,
+    "height": 960,
+    "layers": [
+      {
+        "id": "celadon-main-bg",
+        "name": "展台与石材背景层",
+        "kind": "background",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/celadon-main/bg.webp",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100
+        },
+        "coveragePct": 76,
+        "swatchHex": "#c1b5a3"
+      },
+      {
+        "id": "celadon-main-tray",
+        "name": "黄铜香托附件",
+        "kind": "detail",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/celadon-main/tray.webp",
+        "bbox": {
+          "x": 78.65,
+          "y": 46.88,
+          "w": 21.35,
+          "h": 16.04
+        },
+        "coveragePct": 3,
+        "swatchHex": "#886a41"
+      },
+      {
+        "id": "celadon-main-magnet",
+        "name": "圆形金边莲瓣冰箱贴",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/celadon-main/magnet.webp",
+        "bbox": {
+          "x": 10.62,
+          "y": 27.5,
+          "w": 41.15,
+          "h": 42.81
+        },
+        "coveragePct": 14,
+        "swatchHex": "#8c8867"
+      },
+      {
+        "id": "celadon-main-incense",
+        "name": "青瓷莲花香插与线香",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/celadon-main/incense.webp",
+        "bbox": {
+          "x": 50.31,
+          "y": 27.81,
+          "w": 41.15,
+          "h": 54.79
+        },
+        "coveragePct": 7,
+        "swatchHex": "#7f7f5f"
+      }
+    ]
+  },
+  "/assets/multiview_celadon.jpg": {
+    "width": 960,
+    "height": 540,
+    "layers": [
+      {
+        "id": "multiview-celadon-bg",
+        "name": "纯白摄影背景层",
+        "kind": "background",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-celadon/bg.webp",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100
+        },
+        "coveragePct": 79,
+        "swatchHex": "#FFFFFF"
+      },
+      {
+        "id": "multiview-celadon-item-1",
+        "name": "正视图莲瓣冰箱贴",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-celadon/item-1.webp",
+        "bbox": {
+          "x": 6.04,
+          "y": 30.37,
+          "w": 22.4,
+          "h": 39.63
+        },
+        "coveragePct": 7,
+        "swatchHex": "#8a957b"
+      },
+      {
+        "id": "multiview-celadon-item-2",
+        "name": "侧视图厚度结构",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-celadon/item-2.webp",
+        "bbox": {
+          "x": 33.65,
+          "y": 30.37,
+          "w": 5.94,
+          "h": 39.63
+        },
+        "coveragePct": 2,
+        "swatchHex": "#90846a"
+      },
+      {
+        "id": "multiview-celadon-item-3",
+        "name": "背视图磁吸结构",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-celadon/item-3.webp",
+        "bbox": {
+          "x": 44.79,
+          "y": 30.37,
+          "w": 22.4,
+          "h": 39.63
+        },
+        "coveragePct": 7,
+        "swatchHex": "#75654d"
+      },
+      {
+        "id": "multiview-celadon-item-4",
+        "name": "拆解青瓷莲瓣面",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-celadon/item-4.webp",
+        "bbox": {
+          "x": 73.65,
+          "y": 26.48,
+          "w": 19.27,
+          "h": 14.26
+        },
+        "coveragePct": 2,
+        "swatchHex": "#9fb19b"
+      },
+      {
+        "id": "multiview-celadon-item-5",
+        "name": "拆解中空黄铜外框",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-celadon/item-5.webp",
+        "bbox": {
+          "x": 72.08,
+          "y": 42.59,
+          "w": 22.4,
+          "h": 19.26
+        },
+        "coveragePct": 3,
+        "swatchHex": "#7c6a51"
+      },
+      {
+        "id": "multiview-celadon-item-6",
+        "name": "拆解磁铁背片",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-celadon/item-6.webp",
+        "bbox": {
+          "x": 77.71,
+          "y": 64.26,
+          "w": 11.15,
+          "h": 9.44
+        },
+        "coveragePct": 1,
+        "swatchHex": "#4e4d4b"
+      }
+    ]
+  },
+  "/assets/studies/earrings-main.webp": {
+    "width": 960,
+    "height": 960,
+    "layers": [
+      {
+        "id": "earrings-main-bg",
+        "name": "素雅展台背景层",
+        "kind": "background",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/earrings-main/bg.webp",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100
+        },
+        "coveragePct": 84,
+        "swatchHex": "#cec9c2"
+      },
+      {
+        "id": "earrings-main-left-gold",
+        "name": "左侧鎏金花丝耳钩与镂空球",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/earrings-main/left-gold.webp",
+        "bbox": {
+          "x": 21.15,
+          "y": 0.0,
+          "w": 26.15,
+          "h": 71.77
+        },
+        "coveragePct": 7,
+        "swatchHex": "#9e7d53"
+      },
+      {
+        "id": "earrings-main-right-gold",
+        "name": "右侧鎏金花丝耳钩与镂空球",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/earrings-main/right-gold.webp",
+        "bbox": {
+          "x": 52.6,
+          "y": 0.0,
+          "w": 26.77,
+          "h": 73.33
+        },
+        "coveragePct": 7,
+        "swatchHex": "#9b7a51"
+      },
+      {
+        "id": "earrings-main-left-drop",
+        "name": "左侧青玉水滴吊坠",
+        "kind": "detail",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/earrings-main/left-drop.webp",
+        "bbox": {
+          "x": 29.38,
+          "y": 73.54,
+          "w": 9.9,
+          "h": 11.77
+        },
+        "coveragePct": 1,
+        "swatchHex": "#bbbfa4"
+      },
+      {
+        "id": "earrings-main-right-drop",
+        "name": "右侧青玉水滴吊坠",
+        "kind": "detail",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/earrings-main/right-drop.webp",
+        "bbox": {
+          "x": 60.94,
+          "y": 75.31,
+          "w": 10.1,
+          "h": 12.92
+        },
+        "coveragePct": 1,
+        "swatchHex": "#adb093"
+      }
+    ]
+  },
+  "/assets/multiview_tang_sachet.jpg": {
+    "width": 960,
+    "height": 720,
+    "layers": [
+      {
+        "id": "multiview-tang-bg",
+        "name": "纯白摄影背景层",
+        "kind": "background",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-tang/bg.webp",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100
+        },
+        "coveragePct": 85,
+        "swatchHex": "#FFFFFF"
+      },
+      {
+        "id": "multiview-tang-item-1",
+        "name": "正面花丝耳饰",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-tang/item-1.webp",
+        "bbox": {
+          "x": 6.35,
+          "y": 21.53,
+          "w": 17.81,
+          "h": 55.83
+        },
+        "coveragePct": 3,
+        "swatchHex": "#b99b6c"
+      },
+      {
+        "id": "multiview-tang-item-2",
+        "name": "侧面花丝耳饰",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-tang/item-2.webp",
+        "bbox": {
+          "x": 30.52,
+          "y": 21.53,
+          "w": 17.19,
+          "h": 55.83
+        },
+        "coveragePct": 4,
+        "swatchHex": "#b99c6e"
+      },
+      {
+        "id": "multiview-tang-item-3",
+        "name": "俯视球面纹样",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-tang/item-3.webp",
+        "bbox": {
+          "x": 53.33,
+          "y": 39.86,
+          "w": 17.5,
+          "h": 21.39
+        },
+        "coveragePct": 3,
+        "swatchHex": "#af905e"
+      },
+      {
+        "id": "multiview-tang-item-4",
+        "name": "拆解金钩组件",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-tang/item-4.webp",
+        "bbox": {
+          "x": 81.35,
+          "y": 6.94,
+          "w": 12.4,
+          "h": 16.67
+        },
+        "coveragePct": 1,
+        "swatchHex": "#c7af83"
+      },
+      {
+        "id": "multiview-tang-item-5",
+        "name": "拆解上半镂空球",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-tang/item-5.webp",
+        "bbox": {
+          "x": 76.56,
+          "y": 27.08,
+          "w": 17.19,
+          "h": 11.25
+        },
+        "coveragePct": 1,
+        "swatchHex": "#bd9d6c"
+      },
+      {
+        "id": "multiview-tang-item-6",
+        "name": "拆解内胆中环",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-tang/item-6.webp",
+        "bbox": {
+          "x": 77.5,
+          "y": 40.69,
+          "w": 14.17,
+          "h": 19.03
+        },
+        "coveragePct": 2,
+        "swatchHex": "#c2a77b"
+      },
+      {
+        "id": "multiview-tang-item-7",
+        "name": "拆解下半镂空球",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-tang/item-7.webp",
+        "bbox": {
+          "x": 76.56,
+          "y": 61.67,
+          "w": 17.19,
+          "h": 14.86
+        },
+        "coveragePct": 2,
+        "swatchHex": "#b79562"
+      },
+      {
+        "id": "multiview-tang-item-8",
+        "name": "拆解青玉吊珠",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-tang/item-8.webp",
+        "bbox": {
+          "x": 82.08,
+          "y": 87.5,
+          "w": 5.1,
+          "h": 6.81
+        },
+        "coveragePct": 1,
+        "swatchHex": "#c5cbb8"
+      }
+    ]
+  },
+  "/assets/studies/box-main.webp": {
+    "width": 960,
+    "height": 720,
+    "layers": [
+      {
+        "id": "box-main-bg",
+        "name": "石纹展台背景层",
+        "kind": "background",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/box-main/bg.webp",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100
+        },
+        "coveragePct": 68,
+        "swatchHex": "#b5aa98"
+      },
+      {
+        "id": "box-main-lid",
+        "name": "烫金荷花礼盒盒盖",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/box-main/lid.webp",
+        "bbox": {
+          "x": 8.85,
+          "y": 18.89,
+          "w": 47.4,
+          "h": 53.89
+        },
+        "coveragePct": 16,
+        "swatchHex": "#7d8f85"
+      },
+      {
+        "id": "box-main-base",
+        "name": "打开底盒与米白缎面内托",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/box-main/base.webp",
+        "bbox": {
+          "x": 44.06,
+          "y": 36.25,
+          "w": 46.15,
+          "h": 54.03
+        },
+        "coveragePct": 15,
+        "swatchHex": "#949685"
+      },
+      {
+        "id": "box-main-medal",
+        "name": "龙泉窑青瓷莲瓣纪念章",
+        "kind": "detail",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/box-main/medal.webp",
+        "bbox": {
+          "x": 57.6,
+          "y": 49.44,
+          "w": 20.31,
+          "h": 18.75
+        },
+        "coveragePct": 3,
+        "swatchHex": "#9ba595"
+      }
+    ]
+  },
+  "/assets/packaging_celadon.jpg": {
+    "width": 960,
+    "height": 720,
+    "layers": [
+      {
+        "id": "box-main-bg",
+        "name": "石纹展台背景层",
+        "kind": "background",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/box-main/bg.webp",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100
+        },
+        "coveragePct": 68,
+        "swatchHex": "#b5aa98"
+      },
+      {
+        "id": "box-main-lid",
+        "name": "烫金荷花礼盒盒盖",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/box-main/lid.webp",
+        "bbox": {
+          "x": 8.85,
+          "y": 18.89,
+          "w": 47.4,
+          "h": 53.89
+        },
+        "coveragePct": 16,
+        "swatchHex": "#7d8f85"
+      },
+      {
+        "id": "box-main-base",
+        "name": "打开底盒与米白缎面内托",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/box-main/base.webp",
+        "bbox": {
+          "x": 44.06,
+          "y": 36.25,
+          "w": 46.15,
+          "h": 54.03
+        },
+        "coveragePct": 15,
+        "swatchHex": "#949685"
+      },
+      {
+        "id": "box-main-medal",
+        "name": "龙泉窑青瓷莲瓣纪念章",
+        "kind": "detail",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/box-main/medal.webp",
+        "bbox": {
+          "x": 57.6,
+          "y": 49.44,
+          "w": 20.31,
+          "h": 18.75
+        },
+        "coveragePct": 3,
+        "swatchHex": "#9ba595"
+      }
+    ]
+  },
+  "/assets/multiview_packaging_box.jpg": {
+    "width": 960,
+    "height": 720,
+    "layers": [
+      {
+        "id": "multiview-box-bg",
+        "name": "纯白摄影背景层",
+        "kind": "background",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-box/bg.webp",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100
+        },
+        "coveragePct": 65,
+        "swatchHex": "#FFFFFF"
+      },
+      {
+        "id": "multiview-box-item-1",
+        "name": "礼盒顶视图",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-box/item-1.webp",
+        "bbox": {
+          "x": 13.02,
+          "y": 9.44,
+          "w": 28.02,
+          "h": 40.56
+        },
+        "coveragePct": 11,
+        "swatchHex": "#acc0ba"
+      },
+      {
+        "id": "multiview-box-item-2",
+        "name": "闭合侧视图",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-box/item-2.webp",
+        "bbox": {
+          "x": 60.42,
+          "y": 17.22,
+          "w": 27.08,
+          "h": 21.81
+        },
+        "coveragePct": 6,
+        "swatchHex": "#99b2af"
+      },
+      {
+        "id": "multiview-box-item-3",
+        "name": "开盒内托俯视图",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-box/item-3.webp",
+        "bbox": {
+          "x": 13.02,
+          "y": 55.42,
+          "w": 27.81,
+          "h": 37.5
+        },
+        "coveragePct": 10,
+        "swatchHex": "#c1bfb2"
+      },
+      {
+        "id": "multiview-box-item-4",
+        "name": "天地盖三层拆解图",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-box/item-4.webp",
+        "bbox": {
+          "x": 61.88,
+          "y": 49.72,
+          "w": 24.06,
+          "h": 46.11
+        },
+        "coveragePct": 8,
+        "swatchHex": "#a8b0a8"
+      }
+    ]
+  },
+  "/assets/studies/jade-main.webp": {
+    "width": 960,
+    "height": 960,
+    "layers": [
+      {
+        "id": "jade-main-bg",
+        "name": "石台背景层",
+        "kind": "background",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/jade-main/bg.webp",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100
+        },
+        "coveragePct": 76,
+        "swatchHex": "#b6a895"
+      },
+      {
+        "id": "jade-main-paperweight",
+        "name": "青玉兽面纹镇纸（含黄铜底座）",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/jade-main/paperweight.webp",
+        "bbox": {
+          "x": 11.25,
+          "y": 23.33,
+          "w": 74.79,
+          "h": 50.42
+        },
+        "coveragePct": 17,
+        "swatchHex": "#9c8a64"
+      },
+      {
+        "id": "jade-main-bookmark",
+        "name": "镂空兽面纹黄铜书签（含挂绳）",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/jade-main/bookmark.webp",
+        "bbox": {
+          "x": 39.38,
+          "y": 45.62,
+          "w": 60.62,
+          "h": 37.19
+        },
+        "coveragePct": 7,
+        "swatchHex": "#947a55"
+      }
+    ]
+  },
+  "/assets/real_liangzhu_multiview.jpg": {
+    "width": 960,
+    "height": 720,
+    "layers": [
+      {
+        "id": "multiview-liangzhu-bg",
+        "name": "纯白摄影背景层",
+        "kind": "background",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-liangzhu/bg.webp",
+        "bbox": {
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100
+        },
+        "coveragePct": 64,
+        "swatchHex": "#FFFFFF"
+      },
+      {
+        "id": "multiview-liangzhu-item-1",
+        "name": "镇纸顶视图",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-liangzhu/item-1.webp",
+        "bbox": {
+          "x": 6.15,
+          "y": 13.47,
+          "w": 41.46,
+          "h": 20.56
+        },
+        "coveragePct": 8,
+        "swatchHex": "#b1a481"
+      },
+      {
+        "id": "multiview-liangzhu-item-2",
+        "name": "镇纸侧视图",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-liangzhu/item-2.webp",
+        "bbox": {
+          "x": 6.04,
+          "y": 45.0,
+          "w": 40.94,
+          "h": 10.69
+        },
+        "coveragePct": 4,
+        "swatchHex": "#a1936c"
+      },
+      {
+        "id": "multiview-liangzhu-item-3",
+        "name": "镇纸绒布底视图",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-liangzhu/item-3.webp",
+        "bbox": {
+          "x": 6.04,
+          "y": 67.64,
+          "w": 41.46,
+          "h": 20.83
+        },
+        "coveragePct": 9,
+        "swatchHex": "#715c47"
+      },
+      {
+        "id": "multiview-liangzhu-item-4",
+        "name": "拆解青玉本体",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-liangzhu/item-4.webp",
+        "bbox": {
+          "x": 54.79,
+          "y": 17.36,
+          "w": 38.54,
+          "h": 30.83
+        },
+        "coveragePct": 6,
+        "swatchHex": "#b1a888"
+      },
+      {
+        "id": "multiview-liangzhu-item-5",
+        "name": "拆解中空黄铜框",
+        "kind": "object",
+        "visible": true,
+        "opacity": 1,
+        "blendMode": "normal",
+        "dataUrl": "/assets/layers/multiview-liangzhu/item-5.webp",
+        "bbox": {
+          "x": 53.02,
+          "y": 36.11,
+          "w": 42.19,
+          "h": 50.97
+        },
+        "coveragePct": 10,
+        "swatchHex": "#8c7454"
+      }
+    ]
+  }
+}

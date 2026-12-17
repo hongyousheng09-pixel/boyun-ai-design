@@ -397,10 +397,50 @@ function renderSoftMaskFromRegion(
   return mask;
 }
 
+interface ManifestLayerEntry {
+  width: number;
+  height: number;
+  layers: RealDecomposedLayer[];
+}
+
+let cachedPixelManifestPromise: Promise<Record<string, ManifestLayerEntry>> | null = null;
+
+async function loadPixelLayerManifest(): Promise<Record<string, ManifestLayerEntry>> {
+  if (!cachedPixelManifestPromise) {
+    cachedPixelManifestPromise = fetch('/assets/layers/manifest.json')
+      .then((res) => (res.ok ? res.json() : {}))
+      .catch(() => ({}));
+  }
+  return cachedPixelManifestPromise;
+}
+
+function normalizeAssetKey(url: string): string {
+  try {
+    const cleaned = url.split('?')[0].split('#')[0];
+    const idx = cleaned.indexOf('/assets/');
+    return idx >= 0 ? cleaned.slice(idx) : cleaned;
+  } catch {
+    return url;
+  }
+}
+
+async function lookupPrecomputedLayers(url: string): Promise<{ layers: RealDecomposedLayer[]; width: number; height: number } | null> {
+  const manifest = await loadPixelLayerManifest();
+  const key = normalizeAssetKey(url);
+  const hit = manifest[key];
+  if (!hit || !Array.isArray(hit.layers) || hit.layers.length === 0) return null;
+  // Return fresh deep-cloned layer objects so toggling/recoloring one tab NEVER mutates cache!
+  return {
+    width: hit.width,
+    height: hit.height,
+    layers: hit.layers.map((l) => ({ ...l, bbox: { ...l.bbox } })),
+  };
+}
+
 /**
  * Builds 100%-SOLID, HOLE-FREE, OBJECT-BY-OBJECT physical layers for the 5 museum studies!
- * Every physical object (teapot, left cup, right cup, gift box, brooch, incense holder, each jade drop, etc.)
- * is its OWN complete solid transparent PNG layer — NEVER Swiss-cheese pixel-diff holes!
+ * Prefers pre-computed OpenCV GrabCut pixel-exact transparent WebP stacks (zero oval/table artifacts),
+ * with smooth fallback for any unindexed image.
  */
 export async function buildStudyPhysicalLayers(options: {
   slug: string;
@@ -414,6 +454,10 @@ export async function buildStudyPhysicalLayers(options: {
   accentSwatchHex: string;
   motifName: string;
 }): Promise<{ layers: RealDecomposedLayer[]; width: number; height: number }> {
+  const precomputed = await lookupPrecomputedLayers(options.mainUrl);
+  if (precomputed) {
+    return precomputed;
+  }
   const [mainImg, accentImg] = await Promise.all([loadImage(options.mainUrl), loadImage(options.accentUrl)]);
   const maxDim = 960;
   const scale = Math.min(1, maxDim / Math.max(mainImg.naturalWidth || maxDim, mainImg.naturalHeight || maxDim));
@@ -445,10 +489,12 @@ export async function buildStudyPhysicalLayers(options: {
 
   for (const def of objectDefs) {
     const objMask = renderSoftMaskFromRegion(w, h, def);
-    // Subtract object from background layer so hiding background genuinely leaves ONLY solid objects!
+    // Only carve background strictly inside the 100%-opaque core (objMask >= 248) so feathered edges
+    // overlap cleanly over the background -> ZERO 1px alpha-compositing halo seam when all layers are visible,
+    // while hiding the background layer still reveals crisp transparent checkerboard around every solid object!
     for (let i = 0; i < n; i++) {
-      if (objMask[i] > 20) {
-        bgMask[i] = Math.max(0, 255 - objMask[i]);
+      if (objMask[i] >= 248) {
+        bgMask[i] = 0;
       }
     }
     const built = buildMaskedPngDataUrl(bd, w, h, objMask);
@@ -526,9 +572,9 @@ function splitSeparatedComponentsIntoLayers(
   labelPrefix: string
 ): RealDecomposedLayer[] {
   const n = w * h;
-  // Dilate mask slightly (radius = ~1.1% of maxDim, e.g. 7px) so strokes of the SAME cup/teapot bridge cleanly,
-  // while the white gap between two separate cups or teapot stays cleanly separated!
-  const rad = Math.max(4, Math.min(9, Math.round(Math.max(w, h) * 0.011)));
+  // Dilate mask slightly for lineart (3px = 6px bridge) so strokes of the SAME cup/teapot bridge cleanly
+  // while keeping two adjacent teacups 100% SEPARATED into individual layers!
+  const rad = mode === 'contour' ? 3 : 2;
   const dilH = new Uint8Array(n);
   for (let y = 0; y < h; y++) {
     const row = y * w;
@@ -671,6 +717,12 @@ export async function decomposeImageIntoRealLayers(
   imageUrl: string,
   options?: { isLineart?: boolean; maxDim?: number }
 ): Promise<{ layers: RealDecomposedLayer[]; width: number; height: number }> {
+  // 0. FAST PATH: Instant pixel-exact OpenCV GrabCut transparent WebP layer stack when available!
+  if (!options?.isLineart) {
+    const precomputed = await lookupPrecomputedLayers(imageUrl);
+    if (precomputed) return precomputed;
+  }
+
   const img = await loadImage(imageUrl);
   const maxDim = options?.maxDim || 760;
   const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || maxDim, img.naturalHeight || maxDim));
@@ -784,12 +836,36 @@ export async function decomposeImageIntoRealLayers(
   const queue = new Int32Array(totalPixels);
   let qHead = 0;
   let qTail = 0;
-  const BG_THRESH_SQ = 760;
-  const STEP_THRESH_SQ = 240;
+
+  // Detect pure-white studio backdrop (e.g. multiview porcelain sheets on #FFFFFF where cream-white ceramics sit close to white!)
+  const lum1 = 0.299 * bgC1[0] + 0.587 * bgC1[1] + 0.114 * bgC1[2];
+  const lum2 = 0.299 * bgC2[0] + 0.587 * bgC2[1] + 0.114 * bgC2[2];
+  const sat1 = Math.max(bgC1[0], bgC1[1], bgC1[2]) - Math.min(bgC1[0], bgC1[1], bgC1[2]);
+  const sat2 = Math.max(bgC2[0], bgC2[1], bgC2[2]) - Math.min(bgC2[0], bgC2[1], bgC2[2]);
+  const isPureWhiteBackdrop = lum1 > 244 && lum2 > 240 && sat1 < 10 && sat2 < 12;
+
+  const BG_THRESH_SQ = isPureWhiteBackdrop ? 64 : 760; // Ultra-tight ~8 RGB tolerance on pure-white porcelain sheets!
+  const STEP_THRESH_SQ = isPureWhiteBackdrop ? 28 : 240;
+
+  const isPixelPureWhiteBg = (r: number, g: number, b: number) => {
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+    const warmth = r - b;
+    // Strip pure white AND pale neutral gray drop-shadows while preserving warm cream porcelain!
+    return (lum >= 247 && chroma <= 6) || (lum >= 222 && chroma <= 6 && Math.abs(warmth) <= 5);
+  };
 
   const seedPixel = (idx: number) => {
     if (visited[idx]) return;
     const p = idx * 4;
+    if (isPureWhiteBackdrop) {
+      if (isPixelPureWhiteBg(d[p], d[p + 1], d[p + 2])) {
+        visited[idx] = 1;
+        isBg[idx] = 1;
+        queue[qTail++] = idx;
+      }
+      return;
+    }
     const dist = Math.min(
       colorDistSq(d[p], d[p + 1], d[p + 2], bgC1[0], bgC1[1], bgC1[2]),
       colorDistSq(d[p], d[p + 1], d[p + 2], bgC2[0], bgC2[1], bgC2[2])
@@ -817,6 +893,14 @@ export async function decomposeImageIntoRealLayers(
     for (const nb of neighbors) {
       if (nb < 0 || visited[nb]) continue;
       const np = nb * 4;
+      if (isPureWhiteBackdrop) {
+        if (isPixelPureWhiteBg(d[np], d[np + 1], d[np + 2])) {
+          visited[nb] = 1;
+          isBg[nb] = 1;
+          queue[qTail++] = nb;
+        }
+        continue;
+      }
       const distToPalette = Math.min(
         colorDistSq(d[np], d[np + 1], d[np + 2], bgC1[0], bgC1[1], bgC1[2]),
         colorDistSq(d[np], d[np + 1], d[np + 2], bgC2[0], bgC2[1], bgC2[2])
@@ -852,7 +936,7 @@ export async function decomposeImageIntoRealLayers(
         if (y > 0 && isBg[i - w]) bgNeighbors++;
         if (y < h - 1 && isBg[i + w]) bgNeighbors++;
         fgAlpha[i] = bgNeighbors > 0 ? Math.max(150, 255 - bgNeighbors * 26) : 255;
-        bgAlpha[i] = bgNeighbors > 0 ? 105 : 0;
+        bgAlpha[i] = bgNeighbors > 0 ? 255 : 0;
       }
     }
   }

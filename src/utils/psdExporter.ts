@@ -9,45 +9,62 @@ export async function buildPsdFromRealLayers(options: {
   sizePx?: number;
   dpi?: number;
 }): Promise<{ buffer: ArrayBuffer; layerCount: number; width: number; height: number }> {
-  const size = options.sizePx || 1536;
+  const maxSize = options.sizePx || 1536;
   const dpi = options.dpi || 300;
   const children: Layer[] = [];
 
+  // Preserve native aspect ratio of the artboard (no forced square letterboxing!)
+  let outW = maxSize;
+  let outH = maxSize;
+  const loadedImgs: { rl: RealDecomposedLayer; img: HTMLImageElement }[] = [];
   for (const rl of options.layers) {
     if (!rl.dataUrl) continue;
     try {
       const img = await loadImg(rl.dataUrl);
-      const cvs = document.createElement('canvas');
-      cvs.width = size;
-      cvs.height = size;
-      const ctx = cvs.getContext('2d')!;
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      const sc = Math.min(size / (img.naturalWidth || size), size / (img.naturalHeight || size));
-      const dw = (img.naturalWidth || size) * sc;
-      const dh = (img.naturalHeight || size) * sc;
-      ctx.drawImage(img, (size - dw) / 2, (size - dh) / 2, dw, dh);
-      children.push({
-        name: rl.name,
-        canvas: cvs,
-        left: 0,
-        top: 0,
-        opacity: rl.opacity,
-        blendMode: rl.blendMode,
-        hidden: !rl.visible,
-      });
+      loadedImgs.push({ rl, img });
     } catch {
       // skip
     }
   }
+  if (loadedImgs.length > 0) {
+    const ref = loadedImgs[0].img;
+    const nw = ref.naturalWidth || maxSize;
+    const nh = ref.naturalHeight || maxSize;
+    if (nw >= nh) {
+      outW = maxSize;
+      outH = Math.max(256, Math.round((nh / nw) * maxSize));
+    } else {
+      outH = maxSize;
+      outW = Math.max(256, Math.round((nw / nh) * maxSize));
+    }
+  }
+
+  for (const { rl, img } of loadedImgs) {
+    const cvs = document.createElement('canvas');
+    cvs.width = outW;
+    cvs.height = outH;
+    const ctx = cvs.getContext('2d')!;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, outW, outH);
+    children.push({
+      name: rl.name,
+      canvas: cvs,
+      left: 0,
+      top: 0,
+      opacity: rl.opacity,
+      blendMode: rl.blendMode,
+      hidden: !rl.visible,
+    });
+  }
 
   // Render composite thumbnail strictly from visible real layers
   const composite = document.createElement('canvas');
-  composite.width = size;
-  composite.height = size;
+  composite.width = outW;
+  composite.height = outH;
   const cctx = composite.getContext('2d')!;
   cctx.fillStyle = '#FFFFFF';
-  cctx.fillRect(0, 0, size, size);
+  cctx.fillRect(0, 0, outW, outH);
   for (const ch of children) {
     if (!ch.hidden && ch.canvas) {
       cctx.save();
@@ -59,8 +76,8 @@ export async function buildPsdFromRealLayers(options: {
   }
 
   const psd: Psd = {
-    width: size,
-    height: size,
+    width: outW,
+    height: outH,
     channels: 3,
     bitsPerChannel: 8,
     colorMode: 3,
@@ -80,8 +97,8 @@ export async function buildPsdFromRealLayers(options: {
   return {
     buffer: writePsd(psd, { generateThumbnail: true }),
     layerCount: children.length,
-    width: size,
-    height: size,
+    width: outW,
+    height: outH,
   };
 }
 

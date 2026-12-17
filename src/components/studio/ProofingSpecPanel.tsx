@@ -37,6 +37,9 @@ interface ProofingSpecPanelProps {
 const HEX_TO_PANTONE_HINTS: [string, string][] = [
   ['#7FA59B', 'Pantone 5565 C（龙泉粉青）'],
   ['#59B4A0', 'Pantone 563 C（碧青釉）'],
+  ['#285E6B', 'Pantone 5473 C（矿物石青釉）'],
+  ['#4B8370', 'Pantone 5555 C（松烟石绿釉）'],
+  ['#C7A052', 'Pantone 871 C（泥金描线）'],
   ['#1E8EB5', 'Pantone 7690 C（石青亮釉）'],
   ['#146365', 'Pantone 5473 C（孔雀青）'],
   ['#B89352', 'Pantone 872 C（仿古鎏金）'],
@@ -50,7 +53,9 @@ function inferPantone(hex: string, name: string): string {
   const exact = HEX_TO_PANTONE_HINTS.find(([h]) => h === upper);
   if (exact) return exact[1];
   if (/金|铜|黄/.test(name)) return 'Pantone 871 C（仿古金属金）';
-  if (/青|绿|翠/.test(name)) return 'Pantone 5565 C（青瓷釉色）';
+  if (/石青|天青|孔雀/.test(name)) return 'Pantone 5473 C（矿物石青釉）';
+  if (/松烟|石绿|碧|翠|绿/.test(name)) return 'Pantone 5555 C（松烟石绿釉）';
+  if (/青|瓷/.test(name)) return 'Pantone 5565 C（青瓷釉色）';
   if (/蓝|靛|黛/.test(name)) return 'Pantone 5405 C（黛蓝专色）';
   if (/红|朱|胭/.test(name)) return 'Pantone 7420 C（故宫朱红）';
   if (/白|米|宣/.test(name)) return 'Pantone Warm Gray 1 C（暖白）';

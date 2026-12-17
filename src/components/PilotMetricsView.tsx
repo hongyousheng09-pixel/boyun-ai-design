@@ -626,7 +626,11 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                     <span className="text-[14.5px] font-semibold text-[#1A1816]">{m.name}</span>
                     <span className="inline-flex items-center gap-1 text-[10px] font-mono text-[#7A756D]">
                       <span className={`w-1.5 h-1.5 rounded-full ${m.enabled ? 'bg-emerald-500' : 'bg-stone-400'}`} />
-                      {m.apiConfig.lastLatencyMs ?? 150}ms
+                      {m.apiConfig.lastLatencyMs && m.apiConfig.lastLatencyMs > 0
+                        ? `${m.apiConfig.lastLatencyMs}ms`
+                        : hasPersonalKey || hasCompanyKey
+                          ? '已连通'
+                          : '待接 Key'}
                     </span>
                   </div>
 
@@ -857,7 +861,7 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                     ? '个人 Key'
                     : log.key_source === 'company'
                       ? '公司池'
-                      : '本地引擎';
+                      : '标准通道';
                 const timeStr = (log.created_at || '').slice(11, 16) || '刚刚';
                 const latencyLabel =
                   log.latency_ms >= 1000

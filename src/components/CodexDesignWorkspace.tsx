@@ -559,6 +559,32 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   const [exportingPsd, setExportingPsd] = useState(false);
   const [exportingZip, setExportingZip] = useState(false);
 
+  // Close open drawers/popovers cleanly with Escape key
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (showContextDrawer) setShowContextDrawer(false);
+      else if (showRevisionsDrawer) setShowRevisionsDrawer(false);
+      else if (showExportModal) setShowExportModal(false);
+      else if (showQuickArchiveModal) setShowQuickArchiveModal(false);
+      else if (showArchiveKnowledgeModal) setShowArchiveKnowledgeModal(false);
+      else if (selectedLayerId) {
+        setSelectedLayerId(null);
+        setSelectionRect(null);
+        setSelectMode(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    showContextDrawer,
+    showRevisionsDrawer,
+    showExportModal,
+    showQuickArchiveModal,
+    showArchiveKnowledgeModal,
+    selectedLayerId,
+  ]);
+
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const inlineInputRef = useRef<HTMLInputElement | null>(null);
@@ -914,10 +940,15 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   };
 
   // ==================== REAL CANVAS BOX SELECTION & LAYER CLICK ====================
+  // Clicking a layer highlights its EXACT physical pixel contour (NO ugly box rectangle, NO dark selectMode bar!)
   const handleSelectLayerForEdit = (layer: RealDecomposedLayer) => {
+    if (selectedLayerId === layer.id && !selectMode) {
+      setSelectedLayerId(null);
+      return;
+    }
     setSelectedLayerId(layer.id);
-    setSelectMode(true);
-    setSelectionRect({ ...layer.bbox });
+    setSelectMode(false);
+    setSelectionRect(null);
     setCompareBefore(false);
     setTimeout(() => inlineInputRef.current?.focus(), 40);
   };
@@ -1858,7 +1889,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
   // ==================== RENDER ====================
   return (
-    <div className="h-[calc(100vh-1px)] flex flex-col bg-[#FFFFFF] text-[#171717] overflow-hidden select-none">
+    <div className="h-[100dvh] max-h-[100dvh] flex flex-col bg-[#FFFFFF] text-[#171717] overflow-hidden select-none">
       {/* ==================== TOP SLIM STUDIO HEADER ==================== */}
       <header className="h-12 shrink-0 px-4 bg-[#FFFFFF] border-b border-black/[0.07] flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -2180,7 +2211,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           </div>
 
           {/* ==================== ULTRA-CLEAN CODEX COMPOSER ==================== */}
-          <div className="shrink-0 bg-white pt-2 pb-4">
+          <div className="shrink-0 bg-white pt-1.5 pb-3">
             <div className={`w-full mx-auto ${hasRightPane ? 'px-4' : 'max-w-[920px] px-8'}`}>
               <div className="relative rounded-2xl border border-black/[0.11] bg-white shadow-[0_2px_12px_rgba(0,0,0,0.03)] focus-within:border-black/[0.24] transition-colors">
                 {attachedImage && (
@@ -2692,8 +2723,8 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
                 {/* CENTER ARTBOARD + RIGHT REAL LAYERS INSPECTOR */}
                 <div className="flex-1 min-h-0 flex overflow-hidden">
-                  {/* ARTBOARD STAGE — Generous Figma/Photoshop proportion filling ~88% of viewport! */}
-                  <div className="flex-1 min-w-0 relative overflow-auto flex items-center justify-center p-4 md:p-5 bg-[#F7F7F8]">
+                  {/* ARTBOARD STAGE — Exact aspect-ratio fit (ZERO top/bottom letterbox gaps, ZERO coordinate drift!) */}
+                  <div className="flex-1 min-w-0 relative overflow-auto flex items-center justify-center p-4 md:p-6 bg-[#F7F7F8]">
                     <div
                       ref={canvasFrameRef}
                       onMouseDown={handleCanvasMouseDown}
@@ -2701,12 +2732,11 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                       onMouseUp={handleCanvasMouseUp}
                       onMouseLeave={handleCanvasMouseUp}
                       style={{
-                        height: `calc(min(78vh, 760px) * ${zoom / 100})`,
-                        maxWidth: zoom <= 100 ? '96%' : 'none',
+                        width: `calc(min(92%, ${Math.round((activeTab.canvasWidth / Math.max(1, activeTab.canvasHeight)) * 72)}vh) * ${zoom / 100})`,
                         aspectRatio: `${activeTab.canvasWidth} / ${activeTab.canvasHeight}`,
                         ...CHECKERBOARD_STYLE,
                       }}
-                      className={`relative rounded-xl border border-black/[0.08] shadow-[0_4px_28px_rgba(0,0,0,0.07)] overflow-visible ${
+                      className={`relative shrink-0 rounded-xl border border-black/[0.08] shadow-[0_4px_28px_rgba(0,0,0,0.07)] overflow-visible ${
                         (selectMode || pinMode) && !compareBefore ? 'cursor-crosshair' : 'cursor-pointer'
                       }`}
                     >
@@ -2747,8 +2777,9 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                         ) : activeTab.layers.length > 0 ? (
                           activeTab.layers.map((layer) => {
                             if (!layer.visible) return null;
+                            const isSelected = selectedLayerId === layer.id;
                             const isDimmedBySelection =
-                              Boolean(selectedLayerId) && selectedLayerId !== layer.id;
+                              Boolean(selectedLayerId) && !isSelected && !selectionRect;
                             return (
                               <img
                                 key={layer.id}
@@ -2756,10 +2787,14 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                                 alt={layer.name}
                                 draggable={false}
                                 style={{
-                                  opacity: isDimmedBySelection ? layer.opacity * 0.42 : layer.opacity,
+                                  opacity: isDimmedBySelection ? layer.opacity * 0.45 : layer.opacity,
                                   mixBlendMode: layer.blendMode === 'multiply' ? 'multiply' : 'normal',
+                                  filter:
+                                    isSelected && !selectionRect && layer.kind !== 'background'
+                                      ? 'drop-shadow(0 0 1.8px #2563EB) drop-shadow(0 0 6px rgba(37,99,235,0.45))'
+                                      : undefined,
                                 }}
-                                className="absolute inset-0 w-full h-full object-contain transition-opacity duration-200 pointer-events-none"
+                                className="absolute inset-0 w-full h-full object-fill transition-all duration-200 pointer-events-none"
                               />
                             );
                           })
@@ -2768,7 +2803,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                             src={activeTab.imageUrl}
                             alt={activeTab.title}
                             draggable={false}
-                            className="w-full h-full object-contain pointer-events-none"
+                            className="w-full h-full object-fill pointer-events-none"
                           />
                         )}
                       </div>
@@ -2814,7 +2849,94 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                         </>
                       )}
 
-                      {/* CODEX BLUE DASHED SELECTION BOX + TOP-RIGHT BLUE DOT + INLINE FLOATING PROMPT */}
+                      {/* 1) LAYER-CLICK INLINE MODIFICATION BUBBLE (NO ugly rectangle — anchored cleanly next to the glowing silhouette!) */}
+                      {selectedLayerObj && !selectionRect && !compareBefore && (
+                        <div
+                          data-inline-bubble="true"
+                          style={{
+                            top:
+                              selectedLayerObj.bbox.y + selectedLayerObj.bbox.h > 64
+                                ? `${Math.max(4, selectedLayerObj.bbox.y - 3)}%`
+                                : `${Math.min(86, selectedLayerObj.bbox.y + selectedLayerObj.bbox.h + 2)}%`,
+                            left: `${Math.min(54, Math.max(4, selectedLayerObj.bbox.x))}%`,
+                            transform:
+                              selectedLayerObj.bbox.y + selectedLayerObj.bbox.h > 64
+                                ? 'translateY(-100%)'
+                                : undefined,
+                          }}
+                          className="pointer-events-auto absolute z-30 w-[316px] rounded-2xl bg-white/98 backdrop-blur-md border border-black/[0.1] shadow-[0_12px_36px_rgba(0,0,0,0.14)] p-2.5 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2 px-1">
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#2563EB] truncate">
+                              <span
+                                className="w-2.5 h-2.5 rounded-full border border-black/[0.15] shrink-0"
+                                style={{ backgroundColor: selectedLayerObj.swatchHex }}
+                              />
+                              已选中图层：{selectedLayerObj.name}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedLayerId(null)}
+                              className="text-[#9CA3AF] hover:text-[#171717] cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              ref={inlineInputRef}
+                              type="text"
+                              value={inlineComment}
+                              onChange={(e) => setInlineComment(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleSubmitInlineLayerEdit();
+                                } else if (e.key === 'Escape') {
+                                  setSelectedLayerId(null);
+                                }
+                              }}
+                              placeholder={`针对「${selectedLayerObj.name}」提出修改要求`}
+                              className="flex-1 text-[12.5px] text-[#171717] placeholder:text-[#9CA3AF] bg-[#F7F7F8] px-3 py-1.5 rounded-xl outline-none focus:bg-white focus:ring-1 focus:ring-[#2563EB]/40"
+                            />
+                            <button
+                              type="button"
+                              disabled={!inlineComment.trim() || isThinking}
+                              onClick={handleSubmitInlineLayerEdit}
+                              className="w-7 h-7 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-[#D1D5DB] text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <input
+                            type="text"
+                            value={inlineKeepText}
+                            onChange={(e) => setInlineKeepText(e.target.value)}
+                            placeholder="保持不变（选填，默认锁定其余图层与主轮廓）"
+                            className="w-full text-[11px] text-[#4B5563] placeholder:text-[#9CA3AF] bg-[#FAFAFB] px-2.5 py-1 rounded-lg border border-black/[0.06] outline-none focus:bg-white"
+                          />
+
+                          <div className="flex flex-wrap gap-1 px-0.5">
+                            {(activeTab.isLineart
+                              ? ['擦除该处杂线', '简化局部细节', '加粗轮廓线条', '变细柔和过渡']
+                              : ['改成汝窑天青釉', '边缘加鎏金勾线', '提亮该层质感', '色调加深沉稳']
+                            ).map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => setInlineComment(preset)}
+                                className="text-[10.5px] text-[#6B7280] hover:text-[#171717] bg-[#F4F4F5] hover:bg-[#E5E7EB] px-2 py-0.5 rounded-md transition-colors cursor-pointer"
+                              >
+                                {preset}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* 2) MANUAL DRAG-BOX SELECTION (ONLY shown when user explicitly clicked 提出修改要求 and dragged a box!) */}
                       {selectionRect && !compareBefore && (
                         <div
                           style={{
@@ -2919,12 +3041,12 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                       )}
                     </div>
 
-                    {/* Codex Signature Dark Bottom Floating Bar when Select Mode is Active */}
+                    {/* Codex Signature Dark Bottom Floating Bar ONLY when actively in manual drag-box mode — stays cleanly inside stage! */}
                     {selectMode && !compareBefore && (
-                      <div className="fixed bottom-6 z-30 inline-flex items-center gap-3 px-4 py-2 rounded-full bg-[#1F1F23] text-white text-[12px] shadow-[0_8px_24px_rgba(0,0,0,0.22)]">
+                      <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-3 px-4 py-2 rounded-full bg-[#1F1F23] text-white text-[12px] shadow-[0_8px_24px_rgba(0,0,0,0.22)] whitespace-nowrap">
                         <span className="inline-flex items-center gap-1.5">
                           <SquareDashedMousePointer className="w-3.5 h-3.5 text-[#60A5FA]" />
-                          框选画面区域或点击右侧图层以提出修改要求
+                          在画布上拖拽框选局部区域以提出修改要求
                         </span>
                         <button
                           type="button"
@@ -3045,8 +3167,8 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                         )}
                       </div>
 
-                      {/* Selected Layer Colleague-Style Highlight-Preserving Recolor Swatches + Opacity + Undo */}
-                      <div className="p-3 border-t border-black/[0.06] bg-[#FAFAFB] space-y-2.5">
+                      {/* Selected Layer Highlight-Preserving Recolor Swatches + Opacity + Undo (compact so NEVER clipped at bottom!) */}
+                      <div className="p-2.5 border-t border-black/[0.06] bg-[#FAFAFB] space-y-2 shrink-0">
                         {selectedLayerObj ? (
                           <div className="space-y-2.5">
                             <div className="flex items-center justify-between gap-2">
