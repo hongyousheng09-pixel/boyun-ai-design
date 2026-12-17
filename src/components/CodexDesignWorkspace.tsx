@@ -62,6 +62,7 @@ import { ExplodedBomPanel } from './studio/ExplodedBomPanel';
 import { Jewelry3DPreviewPanel } from './studio/Jewelry3DPreviewPanel';
 import { ProductVideoPanel } from './studio/ProductVideoPanel';
 import { ProofingSpecPanel } from './studio/ProofingSpecPanel';
+import { AbComparePanel } from './studio/AbComparePanel';
 import { KnowledgePickerDrawer, type KnowledgeImportMode } from './studio/KnowledgePickerDrawer';
 import { swatches as CULTURAL_SWATCHES } from '../utils/bookmarkEdits';
 import { studyFor, studyImages } from '../utils/designStudies';
@@ -114,7 +115,7 @@ interface CanvasTab {
   id: string;
   title: string;
   tag: string;
-  kind: 'image' | 'proofing' | '3d' | 'video' | 'lighting' | 'typography' | 'bom';
+  kind: 'image' | 'ab' | 'proofing' | '3d' | 'video' | 'lighting' | 'typography' | 'bom';
   imageUrl: string;
   beforeUrl?: string;
   isLineart?: boolean;
@@ -747,9 +748,12 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   const [lockedMasterUrl, setLockedMasterUrl] = useState<string>(
     () => task.concepts?.find((c) => c.isMaster)?.image || ''
   );
+  const [abAutoRunNonce, setAbAutoRunNonce] = useState<number>(0);
+  const [abTheme, setAbTheme] = useState<string>('');
   useEffect(() => {
     setLockedMasterUrl(task.concepts?.find((c) => c.isMaster)?.image || '');
     setSelectedPartName('');
+    setAbTheme('');
   }, [task.id]);
 
   // Secondary drawers & modals
@@ -1242,6 +1246,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
   const openSpecialTab = (kind: Exclude<CanvasTab['kind'], 'image'>) => {
     const titleMap: Record<Exclude<CanvasTab['kind'], 'image'>, string> = {
+      ab: 'A/B/C 多方案同屏',
       proofing: '打样工艺单与样品反馈',
       '3d': '3D 建模预演',
       video: '动态视频展示',
@@ -1257,7 +1262,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         {
           id,
           title: titleMap[kind],
-          tag: kind === 'proofing' ? '打样与样品' : '专业工坊',
+          tag: kind === 'ab' ? '多方案比稿' : kind === 'proofing' ? '打样与样品' : '专业工坊',
           kind,
           imageUrl: masterConcept?.image || task.artifactImage,
           layers: [],
@@ -1834,6 +1839,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     explicitIntent?:
       | 'lineart'
       | 'concept'
+      | 'ab_compare'
       | 'inpaint'
       | 'multiview'
       | 'exploded'
@@ -2042,6 +2048,8 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
       if (!intent) {
         if (opts.region || opts.targetLayer || opts.targetPartName || /修改|改色|局部|换釉|变细|加粗|重绘|去掉|替换|提亮|加深|做矮|做宽|改一下/.test(text)) {
           intent = 'inpaint';
+        } else if (/a\s*\/?\s*b\s*\/?\s*c|多方案|三个方案|3个方案|比稿|不同方向对比/i.test(text)) {
+          intent = 'ab_compare';
         } else if (/识别|选中|分图层|拆层|拆部件/.test(text)) {
           intent = 'detect_parts';
         } else if (/一键套图|全套深化/.test(text)) {
@@ -2180,7 +2188,28 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
       updateTurn({ modelUsed: `${routed.label} · ${routed.effort}` });
 
-      if (intent === 'detect_parts') {
+      if (intent === 'ab_compare') {
+        const cleanedTheme = text
+          .replace(/^(请|帮我)?(生成|出|做|打开)?(一下)?(a\s*\/?\s*b\s*\/?\s*c|多方案|三个方案|3个方案|同屏|比稿|对比)[：:\s，,]*/i, '')
+          .trim();
+        setAbTheme(cleanedTheme);
+        openSpecialTab('ab');
+        setAbAutoRunNonce((n) => n + 1);
+        updateTurn({
+          timestamp: '刚刚',
+          thinkingSteps:
+            aiAgentThoughts.length > 0
+              ? aiAgentThoughts.map((label, i) => ({ id: `ab-${i}`, label, status: 'done' }))
+              : [
+                  { id: 'ab-1', label: `锚定文物原图「${task.artifactName}」像素特征`, status: 'done' },
+                  { id: 'ab-2', label: '在右侧打开 A/B/C 多方案同屏比稿台并启动 3 方向并行生图', status: 'done' },
+                ],
+          thinkingCollapsed: true,
+          text:
+            aiAgentReply ||
+            `已在右侧打开「A/B/C 多方案同屏比稿台」，正在以文物原图像素为基准并行生成 **方案 A（典藏复刻）/ 方案 B（新中式雅致）/ 方案 C（当代轻奢）**。出图后可左右滑块对照原图、单独重出某一个方向，或一键选定主基准进入三视图与包装深化。`,
+        });
+      } else if (intent === 'detect_parts') {
         const parts = (await handleDetectPartsOnCanvas(aiSegmentHint || text)) || [];
         updateTurn({
           timestamp: '刚刚',
@@ -3762,6 +3791,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                             深化与专业工坊
                           </div>
                           {[
+                            { label: 'A/B/C 多方案同屏比稿', kind: 'ab' as const, icon: <Columns2 className="w-3.5 h-3.5 text-[#135B56]" /> },
                             { label: '打样工艺单与样品对照', kind: 'proofing' as const, icon: <ClipboardCheck className="w-3.5 h-3.5 text-[#2563EB]" /> },
                             { label: '国风艺术字', kind: 'typography' as const, icon: <Type className="w-3.5 h-3.5" /> },
                             { label: '多图融图打光', kind: 'lighting' as const, icon: <Sun className="w-3.5 h-3.5" /> },
@@ -3944,6 +3974,14 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                 </button>
                 {showTabPicker && (
                   <div className="absolute left-0 top-9 z-50 w-[230px] rounded-xl bg-white border border-black/[0.09] shadow-[0_10px_30px_rgba(0,0,0,0.12)] p-1.5 space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => openSpecialTab('ab')}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-[12px] font-medium text-[#135B56] bg-[#E9F3F1]/60 hover:bg-[#E9F3F1] cursor-pointer text-left mb-1"
+                    >
+                      <Columns2 className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate flex-1">A/B/C 多方案同屏比稿</span>
+                    </button>
                     <div className="px-2.5 py-1 text-[10.5px] font-medium text-[#9CA3AF]">
                       项目图稿
                     </div>
@@ -4131,6 +4169,13 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                               `基于文物原图「${task.artifactName}」设计高端「${task.title}」正式文创产品棚拍主方案`,
                             explicitIntent: 'concept',
                           }),
+                      },
+                      {
+                        label: 'A/B/C 多方案',
+                        run: () => {
+                          openSpecialTab('ab');
+                          setAbAutoRunNonce((n) => n + 1);
+                        },
                       },
                       {
                         label: '同源三视图',
@@ -4998,6 +5043,94 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
               /* SPECIALIZED STUDIO TOOL EMBEDDED IN TAB */
               <div className="flex-1 min-h-0 overflow-y-auto p-4 xl:p-5 bg-[#F7F7F8]">
                 <div className="max-w-[1360px] mx-auto">
+                  {activeTab.kind === 'ab' && (
+                    <AbComparePanel
+                      task={task}
+                      modelId={selectedModelId}
+                      modelVersion={selectedSubModelName || undefined}
+                      referenceImageUrl={task.artifactImage || masterConcept?.image || ''}
+                      styleRefImageUrl={importedKnowledgeRef?.image}
+                      lockedMasterUrl={lockedMasterUrl}
+                      reviewOnlyMode={reviewOnlyMode}
+                      autoRunNonce={abAutoRunNonce}
+                      customTheme={abTheme}
+                      onSelectMaster={(chosen) => {
+                        setLockedMasterUrl(chosen.image);
+                        const exists = (task.concepts || []).some((c) => c.image === chosen.image);
+                        const nextConcepts = exists
+                          ? task.concepts.map((c) => ({ ...c, isMaster: c.image === chosen.image }))
+                          : [{ ...chosen, isMaster: true }, ...(task.concepts || []).map((c) => ({ ...c, isMaster: false }))];
+                        onUpdateTask({ ...task, stage: 'concept', concepts: nextConcepts });
+                        openImageInRightPane({
+                          id: `master-${chosen.id}`,
+                          title: chosen.title,
+                          tag: '主基准',
+                          imageUrl: chosen.image,
+                          beforeUrl: task.artifactImage,
+                          prompt: chosen.prompt,
+                        });
+                        setTurns((prev) => [
+                          ...prev,
+                          {
+                            id: `ab-pick-${Date.now()}`,
+                            role: 'assistant',
+                            timestamp: '刚刚',
+                            text: `已选定「${chosen.title}」并锁定为本项目视觉主基准！现在可直接点击画布上方「同源三视图」「拆分组合图」「配套包装图」或「一键套图(3合1)」，所有深化图都将强制锚定此方案像素。`,
+                          },
+                        ]);
+                        onNotify(`已锁定「${chosen.title}」为主基准图并切回主画布`);
+                      }}
+                      onSaveVariantsToTask={(newVariants) => {
+                        const existingImgs = new Set((task.concepts || []).map((c) => c.image));
+                        const fresh = newVariants.filter((v) => !existingImgs.has(v.image));
+                        if (fresh.length === 0) return;
+                        const snaps = fresh.map((v, idx) => ({
+                          id: `v-ab-${Date.now()}-${idx}`,
+                          version: `v${(task.versions?.length || 0) + idx + 1}.0`,
+                          stage: 'concept' as DesignStage,
+                          title: v.title,
+                          image: v.image,
+                          modelId: v.modelId,
+                          author: currentUserName,
+                          timestamp: '刚刚',
+                          note: v.notes || 'A/B/C 多方案比稿',
+                        }));
+                        onUpdateTask({
+                          ...task,
+                          stage: 'concept',
+                          concepts: [...fresh, ...(task.concepts || [])],
+                          versions: [...snaps, ...(task.versions || [])],
+                        });
+                      }}
+                      onArchiveVariant={(variant) => {
+                        onArchiveToKnowledge({
+                          id: `ka-${Date.now()}`,
+                          type: 'case',
+                          title: variant.title,
+                          museum: task.museum,
+                          dynasty: task.dynasty,
+                          category: task.category,
+                          image: variant.image,
+                          prompt: variant.prompt,
+                          designPhilosophy: variant.notes || `${task.artifactName} · ${variant.styleTag}`,
+                          modelId: variant.modelId,
+                          author: currentUserName,
+                          department: '设计部',
+                          scope: 'department',
+                          tags: [task.dynasty, task.category, variant.styleTag].filter(Boolean),
+                          reuseCount: 0,
+                          createdAt: new Date().toISOString().slice(0, 10),
+                        });
+                        onNotify(`已将「${variant.title}」沉淀至设计知识库`);
+                      }}
+                      onSupervisorRecommend={(_slot, badge, comment) => {
+                        addSupervisorReviewNote(comment, badge);
+                      }}
+                      onOpenLightbox={(src, title) => setLightboxImage({ src, title })}
+                      onNotify={onNotify}
+                      onAiCallCompleted={onAiCallCompleted}
+                    />
+                  )}
                   {activeTab.kind === 'lighting' && (
                     <MultiImageLightingPanel
                       task={task}

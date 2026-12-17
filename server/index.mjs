@@ -1711,7 +1711,8 @@ app.post('/api/ai/orchestrate', requireAuth, async (req, res) => {
     `1. "chat"：设计师在提问、探讨思路、让你点评画布配色/比例/造型/工艺、询问建议，或者还没决定画图时——**必须选 chat，绝对不要瞎出图**！结合你亲眼看到的画布图稿直接给出专业、具体、说人话的回复。\n` +
     `2. "detect_parts"：设计师想让你识别/选中画面中的文物部件或各个独立器物以便局部修改（如“帮我识别一下部件”“把每个壶选出来”“选中底座”“识别可改区域”）时选此项。\n` +
     `3. "lineart"：设计师明确要提取/重绘黑白轮廓线稿、白描稿、矢量描线图时选此项。\n` +
-    `4. "concept"：设计师明确要生成全新的文创产品正式效果图/主方案（或换大风格重新出图）时选此项。\n` +
+    `4. "concept"：设计师明确要生成单个文创产品正式效果图/主方案时选此项。\n` +
+    `4.5. "ab_compare"：设计师希望同时出 A/B/C 三个差异化方向对比选稿（如“出 A/B/C 方案”“多方案同屏比选”“给我出三个不同风格对比一下”）时选此项。\n` +
     `5. "multiview"：设计师明确要生成正视图/侧视图/背视图/俯视图/三视图时选此项（将强制锚定主基准图像素）。\n` +
     `6. "exploded"：设计师明确要生成拆分组合图、结构拆解图、爆炸分解图（展示各部件装配结构）时选此项（强制锚定主基准图像素）。\n` +
     `7. "packaging"：设计师明确要生成配套礼盒包装图、天地盖/内托效果图时选此项（强制锚定主基准图像素，盒内器物必须与主方案完全一致）。\n` +
@@ -1722,7 +1723,7 @@ app.post('/api/ai/orchestrate', requireAuth, async (req, res) => {
     `- 具体描述画面视觉细节、材质质感、构图布光，且**明确强调与参考图保持造型、纹样、比例、色卡高度一致**；\n` +
     `- 严禁包含“走全流程”“确认”“步骤”等流程词，严禁生成任何 UI 界面、流程图、海报文字或按钮！\n` +
     `\n请**仅输出一个合法 JSON 对象**（不要 Markdown 代码块或任何多余说明）：\n` +
-    `{"thought":["1. 观察与意图理解...","2. 一致性与执行决策..."],"reply":"直接给设计师看的专业自然回复(60-180字，若将出图请简洁说明你要怎么画/怎么保持一致)","action":"chat|detect_parts|lineart|concept|multiview|exploded|packaging|batch_suite|inpaint|review|proofing","imagePrompt":"仅出图/改图时填写高质量中文视觉提示词","keepPrompt":"必须保持不变的核心器型/纹样/配色","referenceRole":"artifact|master|active|knowledge_ref","segmentHint":"仅detect_parts时填写识别重点"}`;
+    `{"thought":["1. 观察与意图理解...","2. 一致性与执行决策..."],"reply":"直接给设计师看的专业自然回复(60-180字，若将出图请简洁说明你要怎么画/怎么保持一致)","action":"chat|detect_parts|lineart|concept|ab_compare|multiview|exploded|packaging|batch_suite|inpaint|review|proofing","imagePrompt":"仅出图/改图时填写高质量中文视觉提示词","keepPrompt":"必须保持不变的核心器型/纹样/配色","referenceRole":"artifact|master|active|knowledge_ref","segmentHint":"仅detect_parts时填写识别重点"}`;
 
   try {
     const out = await executeLiveAgentOrchestrate({

@@ -450,6 +450,7 @@ export const api = {
           | 'detect_parts'
           | 'lineart'
           | 'concept'
+          | 'ab_compare'
           | 'multiview'
           | 'exploded'
           | 'packaging'
