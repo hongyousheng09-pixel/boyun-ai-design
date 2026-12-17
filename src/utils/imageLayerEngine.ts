@@ -144,14 +144,175 @@ function buildMaskedPngDataUrl(
 }
 
 /**
- * Decomposes an image into genuine, pixel-separated transparent RGBA layers.
+ * Builds RAZOR-SHARP, ZERO-SPECKLE physical part layers for any study-backed project
+ * using colleague's pixel-exact lossless pair (`main.webp` vs `accent.webp`)!
+ *
+ * Output layers (bottom to top):
+ *  1. `产品原稿底层（{protect} 锁定）`: Crisp untouched base artwork
+ *  2. `{target} 独立部件层（原色：{colors[0]}）`: Exact isolated pixels of ONLY the physical target part!
+ *     Clicking this layer snaps the selection box tightly to that physical part, and applying ANY swatch
+ *     recolors ONLY that part while preserving 100% of original specular highlights & shading!
+ *  3. `{target} · {colors[1]} 调色层`: Exact transparent diff overlay from `accent.webp` (toggle eye to compare!)
+ *  4. `{motif} 独立纹样层` (hidden by default): Transparent knocked-out motif vector/drawing
+ */
+export async function buildStudyPhysicalLayers(options: {
+  mainUrl: string;
+  accentUrl: string;
+  motifUrl?: string;
+  targetName: string;
+  protectLabel: string;
+  baseColorLabel: string;
+  accentColorLabel: string;
+  accentSwatchHex: string;
+  motifName: string;
+}): Promise<{ layers: RealDecomposedLayer[]; width: number; height: number }> {
+  const [mainImg, accentImg] = await Promise.all([loadImage(options.mainUrl), loadImage(options.accentUrl)]);
+  const maxDim = 960;
+  const scale = Math.min(1, maxDim / Math.max(mainImg.naturalWidth || maxDim, mainImg.naturalHeight || maxDim));
+  const w = Math.max(128, Math.round((mainImg.naturalWidth || maxDim) * scale));
+  const h = Math.max(128, Math.round((mainImg.naturalHeight || maxDim) * scale));
+
+  const drawTo = (img: HTMLImageElement) => {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d')!;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, w, h);
+    return { canvas: c, ctx, data: ctx.getImageData(0, 0, w, h) };
+  };
+
+  const base = drawTo(mainImg);
+  const acc = drawTo(accentImg);
+  const bd = base.data.data;
+  const ad = acc.data.data;
+  const n = w * h;
+
+  // Build exact transparent pixel mask where `accent` genuinely differs from `main`!
+  const partMask = new Uint8Array(n);
+  let diffCount = 0;
+  for (let i = 0; i < n; i++) {
+    const p = i * 4;
+    const dr = Math.abs(ad[p] - bd[p]);
+    const dg = Math.abs(ad[p + 1] - bd[p + 1]);
+    const db = Math.abs(ad[p + 2] - bd[p + 2]);
+    const maxDiff = Math.max(dr, dg, db);
+    const sumDiff = dr + dg + db;
+    if (maxDiff >= 6 || sumDiff >= 12) {
+      // Smooth anti-aliased edge ramp for soft, zero-jaggy transition
+      partMask[i] = maxDiff >= 16 ? 255 : Math.min(255, Math.round((maxDiff - 4) * 21));
+      diffCount++;
+    }
+  }
+
+  // Fallback if pair has subtle diffs: widen sensitivity slightly
+  if (diffCount < n * 0.004) {
+    for (let i = 0; i < n; i++) {
+      const p = i * 4;
+      const sumDiff = Math.abs(ad[p] - bd[p]) + Math.abs(ad[p + 1] - bd[p + 1]) + Math.abs(ad[p + 2] - bd[p + 2]);
+      if (sumDiff >= 6) partMask[i] = Math.min(255, sumDiff * 18);
+    }
+  }
+
+  const partBaseBuilt = buildMaskedPngDataUrl(bd, w, h, partMask);
+  const partAccentBuilt = buildMaskedPngDataUrl(ad, w, h, partMask);
+
+  const layers: RealDecomposedLayer[] = [
+    {
+      id: 'study-base',
+      name: `产品原稿底层（${options.protectLabel}锁定）`,
+      kind: 'background',
+      visible: true,
+      opacity: 1,
+      blendMode: 'normal',
+      dataUrl: base.canvas.toDataURL('image/png'),
+      bbox: { x: 0, y: 0, w: 100, h: 100 },
+      coveragePct: 100,
+      swatchHex: '#E8E3D9',
+    },
+    {
+      id: 'study-part-base',
+      name: `${options.targetName} · 独立部件层（${options.baseColorLabel}）`,
+      kind: 'object',
+      visible: true,
+      opacity: 1,
+      blendMode: 'normal',
+      dataUrl: partBaseBuilt.dataUrl,
+      bbox: partBaseBuilt.bbox,
+      coveragePct: Math.max(1, Math.round((partBaseBuilt.count / n) * 100)),
+      swatchHex: rgbToHex(...partBaseBuilt.avgRgb),
+    },
+    {
+      id: 'study-part-accent',
+      name: `${options.targetName} · ${options.accentColorLabel}调色层`,
+      kind: 'adjustment',
+      visible: false, // Toggle eye on to switch cleanly to the accent finish!
+      opacity: 1,
+      blendMode: 'normal',
+      dataUrl: partAccentBuilt.dataUrl,
+      bbox: partAccentBuilt.bbox,
+      coveragePct: Math.max(1, Math.round((partAccentBuilt.count / n) * 100)),
+      swatchHex: options.accentSwatchHex,
+    },
+  ];
+
+  // Optional clean transparent knocked-out motif layer (hidden by default)
+  if (options.motifUrl) {
+    try {
+      const mImg = await loadImage(options.motifUrl);
+      const mCvs = document.createElement('canvas');
+      mCvs.width = w;
+      mCvs.height = h;
+      const mCtx = mCvs.getContext('2d')!;
+      const mScale = Math.min((w * 0.6) / (mImg.naturalWidth || w), (h * 0.6) / (mImg.naturalHeight || h));
+      const mw = (mImg.naturalWidth || w) * mScale;
+      const mh = (mImg.naturalHeight || h) * mScale;
+      mCtx.drawImage(mImg, (w - mw) / 2, (h - mh) / 2, mw, mh);
+      const mData = mCtx.getImageData(0, 0, w, h);
+      const md = mData.data;
+      const mMask = new Uint8Array(n);
+      for (let i = 0; i < n; i++) {
+        const p = i * 4;
+        const lum = 0.299 * md[p] + 0.587 * md[p + 1] + 0.114 * md[p + 2];
+        if (md[p + 3] > 20 && lum < 236) {
+          mMask[i] = Math.min(255, Math.round((245 - lum) * 1.8));
+        }
+      }
+      const motifBuilt = buildMaskedPngDataUrl(md, w, h, mMask);
+      if (motifBuilt.count > 80) {
+        layers.push({
+          id: 'study-motif',
+          name: `${options.motifName}（透明纹样参考）`,
+          kind: 'contour',
+          visible: false,
+          opacity: 0.8,
+          blendMode: 'multiply',
+          dataUrl: motifBuilt.dataUrl,
+          bbox: motifBuilt.bbox,
+          coveragePct: Math.max(1, Math.round((motifBuilt.count / n) * 100)),
+          swatchHex: '#262626',
+        });
+      }
+    } catch {
+      // skip optional motif if unavailable
+    }
+  }
+
+  return { layers, width: w, height: h };
+}
+
+/**
+ * Clean Photoshop-grade decomposition for ANY arbitrary uploaded photo or lineart (ZERO K-Means speckled confetti!).
+ * - Lineart images => `纯白纸面背景` + `透明抠底主线稿`
+ * - Product/Artifact photos => `干净背景与展台层` + `完整产品主体层` (soft feathered matte, NEVER shredded into color blobs!)
  */
 export async function decomposeImageIntoRealLayers(
   imageUrl: string,
   options?: { isLineart?: boolean; maxDim?: number }
 ): Promise<{ layers: RealDecomposedLayer[]; width: number; height: number }> {
   const img = await loadImage(imageUrl);
-  const maxDim = options?.maxDim || 640;
+  const maxDim = options?.maxDim || 720;
   const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || maxDim, img.naturalHeight || maxDim));
   const w = Math.max(64, Math.round((img.naturalWidth || maxDim) * scale));
   const h = Math.max(64, Math.round((img.naturalHeight || maxDim) * scale));
@@ -167,19 +328,21 @@ export async function decomposeImageIntoRealLayers(
 
   // Special fast path for Lineart images: pure paper background + pure transparent ink strokes!
   if (options?.isLineart) {
-    const bgMask = new Uint8Array(totalPixels);
+    const bgCanvas = document.createElement('canvas');
+    bgCanvas.width = w;
+    bgCanvas.height = h;
+    const bctx = bgCanvas.getContext('2d')!;
+    bctx.fillStyle = '#FFFFFF';
+    bctx.fillRect(0, 0, w, h);
+
     const inkMask = new Uint8Array(totalPixels);
     for (let i = 0; i < totalPixels; i++) {
       const p = i * 4;
       const lum = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
-      if (lum > 228) {
-        bgMask[i] = 255;
-      } else {
-        inkMask[i] = Math.min(255, Math.round((242 - lum) * 1.55));
-        bgMask[i] = 255;
+      if (lum < 232) {
+        inkMask[i] = Math.min(255, Math.round((242 - lum) * 1.65));
       }
     }
-    const bgRes = buildMaskedPngDataUrl(d, w, h, bgMask);
     const inkRes = buildMaskedPngDataUrl(d, w, h, inkMask, 'contour');
     return {
       width: w,
@@ -192,7 +355,7 @@ export async function decomposeImageIntoRealLayers(
           visible: true,
           opacity: 1,
           blendMode: 'normal',
-          dataUrl: bgRes.dataUrl,
+          dataUrl: bgCanvas.toDataURL('image/png'),
           bbox: { x: 0, y: 0, w: 100, h: 100 },
           coveragePct: 100,
           swatchHex: '#FFFFFF',
@@ -213,8 +376,7 @@ export async function decomposeImageIntoRealLayers(
     };
   }
 
-  // 1. REAL BORDER FLOOD-FILL BACKGROUND SEGMENTATION
-  // Build background reference palette from 4 borders (top/bottom/left/right strips)
+  // 1. Clean Border Flood-Fill Background Matte (separates studio backdrop smoothly without shredding subject!)
   const borderSamples: [number, number, number][] = [];
   const step = Math.max(2, Math.floor(Math.min(w, h) / 40));
   for (let x = 0; x < w; x += step) {
@@ -230,12 +392,11 @@ export async function decomposeImageIntoRealLayers(
     }
   }
 
-  // 2-center clustering on border samples (handles studio tabletop + backdrop wall!)
   let bgC1: [number, number, number] = borderSamples[0] || [220, 215, 205];
   let bgC2: [number, number, number] = borderSamples[Math.floor(borderSamples.length / 2)] || [180, 175, 165];
   for (let iter = 0; iter < 5; iter++) {
-    let s1 = [0, 0, 0, 0];
-    let s2 = [0, 0, 0, 0];
+    const s1 = [0, 0, 0, 0];
+    const s2 = [0, 0, 0, 0];
     for (const s of borderSamples) {
       const d1 = colorDistSq(s[0], s[1], s[2], bgC1[0], bgC1[1], bgC1[2]);
       const d2 = colorDistSq(s[0], s[1], s[2], bgC2[0], bgC2[1], bgC2[2]);
@@ -249,46 +410,33 @@ export async function decomposeImageIntoRealLayers(
     if (s2[3] > 0) bgC2 = [s2[0] / s2[3], s2[1] / s2[3], s2[2] / s2[3]];
   }
 
-  // BFS flood-fill from image borders to mark true connected background pixels
   const isBg = new Uint8Array(totalPixels);
   const visited = new Uint8Array(totalPixels);
   const queue = new Int32Array(totalPixels);
   let qHead = 0;
   let qTail = 0;
-
-  const BG_THRESH_SQ = 1050; // ~32 RGB perceptual distance
-  const STEP_THRESH_SQ = 380; // local smooth gradient tolerance
+  const BG_THRESH_SQ = 820;
+  const STEP_THRESH_SQ = 260;
 
   const seedPixel = (idx: number) => {
     if (visited[idx]) return;
     const p = idx * 4;
     const d1 = colorDistSq(d[p], d[p + 1], d[p + 2], bgC1[0], bgC1[1], bgC1[2]);
     const d2 = colorDistSq(d[p], d[p + 1], d[p + 2], bgC2[0], bgC2[1], bgC2[2]);
-    if (Math.min(d1, d2) < BG_THRESH_SQ * 1.4) {
+    if (Math.min(d1, d2) < BG_THRESH_SQ * 1.3) {
       visited[idx] = 1;
       isBg[idx] = 1;
       queue[qTail++] = idx;
     }
   };
-
-  for (let x = 0; x < w; x++) {
-    seedPixel(x);
-    seedPixel((h - 1) * w + x);
-  }
-  for (let y = 0; y < h; y++) {
-    seedPixel(y * w);
-    seedPixel(y * w + (w - 1));
-  }
+  for (let x = 0; x < w; x++) { seedPixel(x); seedPixel((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { seedPixel(y * w); seedPixel(y * w + (w - 1)); }
 
   while (qHead < qTail) {
     const cur = queue[qHead++];
     const cx = cur % w;
     const cy = (cur - cx) / w;
     const cp = cur * 4;
-    const cr = d[cp];
-    const cg = d[cp + 1];
-    const cb = d[cp + 2];
-
     const neighbors = [
       cx > 0 ? cur - 1 : -1,
       cx < w - 1 ? cur + 1 : -1,
@@ -298,15 +446,12 @@ export async function decomposeImageIntoRealLayers(
     for (const nb of neighbors) {
       if (nb < 0 || visited[nb]) continue;
       const np = nb * 4;
-      const nr = d[np];
-      const ng = d[np + 1];
-      const nbv = d[np + 2];
       const distToPalette = Math.min(
-        colorDistSq(nr, ng, nbv, bgC1[0], bgC1[1], bgC1[2]),
-        colorDistSq(nr, ng, nbv, bgC2[0], bgC2[1], bgC2[2])
+        colorDistSq(d[np], d[np + 1], d[np + 2], bgC1[0], bgC1[1], bgC1[2]),
+        colorDistSq(d[np], d[np + 1], d[np + 2], bgC2[0], bgC2[1], bgC2[2])
       );
-      const distToNeighbor = colorDistSq(nr, ng, nbv, cr, cg, cb);
-      if (distToPalette < BG_THRESH_SQ || (distToNeighbor < STEP_THRESH_SQ && distToPalette < BG_THRESH_SQ * 2.1)) {
+      const distToNeighbor = colorDistSq(d[np], d[np + 1], d[np + 2], d[cp], d[cp + 1], d[cp + 2]);
+      if (distToPalette < BG_THRESH_SQ || (distToNeighbor < STEP_THRESH_SQ && distToPalette < BG_THRESH_SQ * 1.85)) {
         visited[nb] = 1;
         isBg[nb] = 1;
         queue[qTail++] = nb;
@@ -314,113 +459,38 @@ export async function decomposeImageIntoRealLayers(
     }
   }
 
-  // Fallback if image is full-bleed artwork (e.g. Song painting with no solid border)
   let bgPixelCount = 0;
   for (let i = 0; i < totalPixels; i++) if (isBg[i]) bgPixelCount++;
   const bgRatio = bgPixelCount / totalPixels;
   const hasDistinctBg = bgRatio >= 0.08 && bgRatio <= 0.88;
 
-  // 2. FOREGROUND PIXEL CLUSTERING (K-Means into distinct real material/object layers!)
-  // Collect foreground pixels (or all pixels if full-bleed painting)
-  const fgIndices: number[] = [];
-  for (let i = 0; i < totalPixels; i++) {
-    if (!hasDistinctBg || !isBg[i]) fgIndices.push(i);
-  }
-
-  // Run K-Means (K=3) on foreground features: [R, G, B, SpatialX*0.35, SpatialY*0.35]
-  // Combining color + gentle spatial weighting naturally separates distinct objects (e.g. blue gift box vs cream teapot vs green mountain motif)!
-  const K = 3;
-  const centroids: [number, number, number, number, number][] = [];
-  for (let k = 0; k < K; k++) {
-    const sampleIdx = fgIndices[Math.floor(((k + 0.5) / K) * fgIndices.length)] ?? 0;
-    const sp = sampleIdx * 4;
-    const sx = ((sampleIdx % w) / w) * 90;
-    const sy = (Math.floor(sampleIdx / w) / h) * 90;
-    centroids.push([d[sp], d[sp + 1], d[sp + 2], sx, sy]);
-  }
-
-  const fgStep = Math.max(1, Math.floor(fgIndices.length / 6000));
-  for (let iter = 0; iter < 8; iter++) {
-    const sums = Array.from({ length: K }, () => [0, 0, 0, 0, 0, 0]);
-    for (let j = 0; j < fgIndices.length; j += fgStep) {
-      const idx = fgIndices[j];
-      const p = idx * 4;
-      const fx = ((idx % w) / w) * 90;
-      const fy = (Math.floor(idx / w) / h) * 90;
-      let bestK = 0;
-      let bestD = Infinity;
-      for (let k = 0; k < K; k++) {
-        const c = centroids[k];
-        const dist =
-          colorDistSq(d[p], d[p + 1], d[p + 2], c[0], c[1], c[2]) +
-          (fx - c[3]) * (fx - c[3]) * 0.45 +
-          (fy - c[4]) * (fy - c[4]) * 0.45;
-        if (dist < bestD) {
-          bestD = dist;
-          bestK = k;
-        }
-      }
-      const s = sums[bestK];
-      s[0] += d[p]; s[1] += d[p + 1]; s[2] += d[p + 2]; s[3] += fx; s[4] += fy; s[5]++;
-    }
-    for (let k = 0; k < K; k++) {
-      const s = sums[k];
-      if (s[5] > 0) {
-        centroids[k] = [s[0] / s[5], s[1] / s[5], s[2] / s[5], s[3] / s[5], s[4] / s[5]];
+  // Soft 1px feathering on the foreground/background boundary so cutouts are smooth & anti-aliased!
+  const fgAlpha = new Uint8Array(totalPixels);
+  const bgAlpha = new Uint8Array(totalPixels);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const i = row + x;
+      if (!hasDistinctBg) {
+        fgAlpha[i] = 255;
+      } else if (isBg[i]) {
+        bgAlpha[i] = 255;
+      } else {
+        // Check if on boundary for smooth anti-aliased edge
+        let bgNeighbors = 0;
+        if (x > 0 && isBg[i - 1]) bgNeighbors++;
+        if (x < w - 1 && isBg[i + 1]) bgNeighbors++;
+        if (y > 0 && isBg[i - w]) bgNeighbors++;
+        if (y < h - 1 && isBg[i + w]) bgNeighbors++;
+        fgAlpha[i] = bgNeighbors > 0 ? Math.max(145, 255 - bgNeighbors * 28) : 255;
+        bgAlpha[i] = bgNeighbors > 0 ? 110 : 0;
       }
     }
   }
 
-  // Assign every foreground pixel cleanly to its winning cluster mask
-  const clusterMasks = Array.from({ length: K }, () => new Uint8Array(totalPixels));
-  for (let j = 0; j < fgIndices.length; j++) {
-    const idx = fgIndices[j];
-    const p = idx * 4;
-    const fx = ((idx % w) / w) * 90;
-    const fy = (Math.floor(idx / w) / h) * 90;
-    let bestK = 0;
-    let bestD = Infinity;
-    for (let k = 0; k < K; k++) {
-      const c = centroids[k];
-      const dist =
-        colorDistSq(d[p], d[p + 1], d[p + 2], c[0], c[1], c[2]) +
-        (fx - c[3]) * (fx - c[3]) * 0.45 +
-        (fy - c[4]) * (fy - c[4]) * 0.45;
-      if (dist < bestD) {
-        bestD = dist;
-        bestK = k;
-      }
-    }
-    clusterMasks[bestK][idx] = 255;
-  }
-
-  // 3. REAL CONTOUR / LINEART LAYER FROM THIS EXACT IMAGE'S OWN PIXELS
-  const gray = new Float32Array(totalPixels);
-  for (let i = 0; i < totalPixels; i++) {
-    const p = i * 4;
-    gray[i] = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
-  }
-  const contourMask = new Uint8Array(totalPixels);
-  for (let y = 1; y < h - 1; y++) {
-    for (let x = 1; x < w - 1; x++) {
-      const i = y * w + x;
-      if (hasDistinctBg && isBg[i]) continue;
-      const gx = -gray[i - w - 1] + gray[i - w + 1] - 2 * gray[i - 1] + 2 * gray[i + 1] - gray[i + w - 1] + gray[i + w + 1];
-      const gy = -gray[i - w - 1] - 2 * gray[i - w] - gray[i - w + 1] + gray[i + w - 1] + 2 * gray[i + w] + gray[i + w + 1];
-      const mag = Math.sqrt(gx * gx + gy * gy);
-      if (mag > 42) {
-        contourMask[i] = Math.min(255, Math.round((mag - 42) * 2.2));
-      }
-    }
-  }
-
-  // Assemble genuine, non-overlapping bottom-to-top layers!
   const resultLayers: RealDecomposedLayer[] = [];
-
   if (hasDistinctBg) {
-    const bgMaskAlpha = new Uint8Array(totalPixels);
-    for (let i = 0; i < totalPixels; i++) if (isBg[i]) bgMaskAlpha[i] = 255;
-    const bgBuilt = buildMaskedPngDataUrl(d, w, h, bgMaskAlpha);
+    const bgBuilt = buildMaskedPngDataUrl(d, w, h, bgAlpha);
     resultLayers.push({
       id: 'real-layer-bg',
       name: `背景与展台层（${describeHue(...bgBuilt.avgRgb)}）`,
@@ -429,50 +499,28 @@ export async function decomposeImageIntoRealLayers(
       opacity: 1,
       blendMode: 'normal',
       dataUrl: bgBuilt.dataUrl,
-      bbox: bgBuilt.bbox,
+      bbox: { x: 0, y: 0, w: 100, h: 100 },
       coveragePct: Math.max(1, Math.round((bgBuilt.count / totalPixels) * 100)),
       swatchHex: rgbToHex(...bgBuilt.avgRgb),
     });
   }
 
-  // Sort foreground clusters by pixel area (largest base body -> medium object -> fine highlight/motif)
-  const builtClusters = clusterMasks
-    .map((mask, k) => ({ k, ...buildMaskedPngDataUrl(d, w, h, mask) }))
-    .filter((c) => c.count > totalPixels * 0.015)
-    .sort((a, b) => b.count - a.count);
-
-  const roleLabels = ['主体大面层', '独立结构层', '纹样细节层'];
-  builtClusters.forEach((cl, idx) => {
-    const hueName = describeHue(...cl.avgRgb);
-    resultLayers.push({
-      id: `real-layer-fg-${idx}`,
-      name: `${roleLabels[idx] || `区域层 ${idx + 1}`}（${hueName}）`,
-      kind: idx === builtClusters.length - 1 ? 'detail' : 'object',
-      visible: true,
-      opacity: 1,
-      blendMode: 'normal',
-      dataUrl: cl.dataUrl,
-      bbox: cl.bbox,
-      coveragePct: Math.max(1, Math.round((cl.count / totalPixels) * 100)),
-      swatchHex: rgbToHex(...cl.avgRgb),
-    });
+  // ONE intact, clean, smooth-edged subject layer — NEVER shredded into speckled K-Means blobs!
+  const fgBuilt = buildMaskedPngDataUrl(d, w, h, fgAlpha);
+  resultLayers.push({
+    id: 'real-layer-subject',
+    name: hasDistinctBg
+      ? `完整产品主体层（${describeHue(...fgBuilt.avgRgb)}）`
+      : `完整画幅主图层（${describeHue(...fgBuilt.avgRgb)}）`,
+    kind: 'object',
+    visible: true,
+    opacity: 1,
+    blendMode: 'normal',
+    dataUrl: fgBuilt.dataUrl,
+    bbox: fgBuilt.bbox,
+    coveragePct: Math.max(1, Math.round((fgBuilt.count / totalPixels) * 100)),
+    swatchHex: rgbToHex(...fgBuilt.avgRgb),
   });
-
-  const contourBuilt = buildMaskedPngDataUrl(d, w, h, contourMask, 'contour');
-  if (contourBuilt.count > 40) {
-    resultLayers.push({
-      id: 'real-layer-contour',
-      name: '主体轮廓线稿层（透明提取）',
-      kind: 'contour',
-      visible: false, // Hidden by default so original artwork stays crisp; toggle eye to inspect or edit contour!
-      opacity: 0.7,
-      blendMode: 'multiply',
-      dataUrl: contourBuilt.dataUrl,
-      bbox: contourBuilt.bbox,
-      coveragePct: Math.max(1, Math.round((contourBuilt.count / totalPixels) * 100)),
-      swatchHex: '#18181B',
-    });
-  }
 
   return { layers: resultLayers, width: w, height: h };
 }

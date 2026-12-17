@@ -57,11 +57,12 @@ import { ProductVideoPanel } from './studio/ProductVideoPanel';
 import { BookmarkWalkthrough } from './BookmarkWalkthrough';
 import { DesignStudy } from './DesignStudy';
 import { swatches as CULTURAL_SWATCHES } from '../utils/bookmarkEdits';
-import { studyFor } from '../utils/designStudies';
+import { studyFor, studyImages } from '../utils/designStudies';
 import { buildPsdFromRealLayers, buildSingleImagePsdBuffer } from '../utils/psdExporter';
 import { buildZipBlob, fetchImageAsBytes, triggerBlobDownload } from '../utils/zipBuilder';
 import {
   applyRealLayerEdit,
+  buildStudyPhysicalLayers,
   decomposeImageIntoRealLayers,
   extractRealLineart,
   flattenRealLayersToDataUrl,
@@ -243,7 +244,9 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     [task.concepts, task.consistency.masterConceptId]
   );
 
-  // Build project artwork catalog (always consistent with current project)
+  const matchedStudy = useMemo(() => studyFor(task), [task]);
+
+  // Build project artwork catalog (always consistent with current project; for the 5 museum studies use lossless main.webp!)
   const projectGallery = useMemo<ChatOutputCard[]>(() => {
     const list: ChatOutputCard[] = [];
     const seen = new Set<string>();
@@ -252,7 +255,17 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
       seen.add(item.imageUrl);
       list.push(item);
     };
-    if (masterConcept) {
+    if (matchedStudy) {
+      const sImgs = studyImages(matchedStudy, 'main');
+      add({
+        id: 'study-main',
+        title: `${matchedStudy.name}（真部件分层）`,
+        tag: '主方案',
+        imageUrl: sImgs.main,
+        beforeUrl: matchedStudy.original,
+        prompt: matchedStudy.prompt,
+      });
+    } else if (masterConcept) {
       add({
         id: `c-${masterConcept.id}`,
         title: masterConcept.title,
@@ -359,7 +372,6 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     return preferred ? `tab-${preferred.id}` : '';
   });
 
-  const matchedStudy = useMemo(() => studyFor(task), [task]);
   const [wordStep, setWordStep] = useState<WordFlowStep>(() => {
     if (initialStage === 'lineart') return 'lineart';
     if (initialStage === 'concept') return 'concept';
@@ -376,50 +388,74 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   const [regeneratingLineart, setRegeneratingLineart] = useState(false);
   const [exportingSvg, setExportingSvg] = useState(false);
 
-  // Trigger real pixel-level layer decomposition whenever an image tab needs it
-  const decomposeTabIfNeeded = useCallback(async (tabId: string, imageUrl: string, isLineart?: boolean) => {
-    if (!imageUrl) return;
-    const cacheKey = `${imageUrl}::${isLineart ? 'line' : 'img'}`;
-    const cached = layerCacheRef.current.get(cacheKey);
-    if (cached) {
-      setTabs((prev) =>
-        prev.map((t) =>
-          t.id === tabId
-            ? {
-                ...t,
-                layers: cached.layers.map((l) => ({ ...l })),
-                canvasWidth: cached.width,
-                canvasHeight: cached.height,
-                decomposing: false,
-              }
-            : t
-        )
-      );
-      return;
-    }
-    try {
-      const decomposed = await decomposeImageIntoRealLayers(imageUrl, {
-        isLineart,
-        maxDim: 680,
-      });
-      layerCacheRef.current.set(cacheKey, decomposed);
-      setTabs((prev) =>
-        prev.map((t) =>
-          t.id === tabId
-            ? {
-                ...t,
-                layers: decomposed.layers.map((l) => ({ ...l })),
-                canvasWidth: decomposed.width,
-                canvasHeight: decomposed.height,
-                decomposing: false,
-              }
-            : t
-        )
-      );
-    } catch {
-      setTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, decomposing: false } : t)));
-    }
-  }, []);
+  // Trigger REAL zero-speckle layer decomposition:
+  // - For any of the 5 museum study main artworks -> build razor-sharp physical part layers from lossless main/accent diff!
+  // - For lineart / uploaded photos -> clean soft-feathered background + intact subject (ZERO K-Means confetti!)
+  const decomposeTabIfNeeded = useCallback(
+    async (tabId: string, imageUrl: string, isLineart?: boolean) => {
+      if (!imageUrl) return;
+      const isStudyMain =
+        Boolean(matchedStudy) &&
+        !isLineart &&
+        (tabId === 'tab-study-main' || imageUrl === (matchedStudy ? studyImages(matchedStudy, 'main').main : ''));
+      const cacheKey = isStudyMain
+        ? `study::${matchedStudy!.slug}`
+        : `${imageUrl}::${isLineart ? 'line' : 'img'}`;
+      const cached = layerCacheRef.current.get(cacheKey);
+      if (cached) {
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.id === tabId
+              ? {
+                  ...t,
+                  layers: cached.layers.map((l) => ({ ...l })),
+                  canvasWidth: cached.width,
+                  canvasHeight: cached.height,
+                  decomposing: false,
+                }
+              : t
+          )
+        );
+        return;
+      }
+      try {
+        const decomposed =
+          isStudyMain && matchedStudy
+            ? await buildStudyPhysicalLayers({
+                mainUrl: studyImages(matchedStudy, 'main').main,
+                accentUrl: studyImages(matchedStudy, 'accent').accent,
+                motifUrl: studyImages(matchedStudy, 'main').motif,
+                targetName: matchedStudy.target,
+                protectLabel: matchedStudy.protect,
+                baseColorLabel: matchedStudy.colors[0],
+                accentColorLabel: matchedStudy.colors[1],
+                accentSwatchHex: matchedStudy.swatch,
+                motifName: matchedStudy.motif,
+              })
+            : await decomposeImageIntoRealLayers(imageUrl, {
+                isLineart,
+                maxDim: 720,
+              });
+        layerCacheRef.current.set(cacheKey, decomposed);
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.id === tabId
+              ? {
+                  ...t,
+                  layers: decomposed.layers.map((l) => ({ ...l })),
+                  canvasWidth: decomposed.width,
+                  canvasHeight: decomposed.height,
+                  decomposing: false,
+                }
+              : t
+          )
+        );
+      } catch {
+        setTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, decomposing: false } : t)));
+      }
+    },
+    [matchedStudy]
+  );
 
   // Decompose initial tab on mount
   useEffect(() => {
@@ -727,7 +763,14 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
       if (!hex) {
         // Restore original decomposed layer from cache
-        const cacheKey = `${activeTab.imageUrl}::${activeTab.isLineart ? 'line' : 'img'}`;
+        const isStudyMain =
+          Boolean(matchedStudy) &&
+          !activeTab.isLineart &&
+          (activeTab.id === 'tab-study-main' ||
+            activeTab.imageUrl === (matchedStudy ? studyImages(matchedStudy, 'main').main : ''));
+        const cacheKey = isStudyMain
+          ? `study::${matchedStudy!.slug}`
+          : `${activeTab.imageUrl}::${activeTab.isLineart ? 'line' : 'img'}`;
         const cached = layerCacheRef.current.get(cacheKey);
         const origLayer = cached?.layers.find((l) => l.id === target.id);
         if (origLayer) {
