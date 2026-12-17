@@ -854,27 +854,71 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     const preset = INTENT_PRESETS[intent] || INTENT_PRESETS.concept;
     const stage = stageForIntent(intent);
     const rule = routingRules.find((r) => r.id === stage);
-    // Respect admin routing rule if configured for lineart/concept/deepen; keep ChatGPT for review/proofing/chat
-    const pid: ModelId =
+    const hasKey = (m?: AIModelConfig) =>
+      Boolean(m && m.enabled && (m.apiConfig.apiKey?.trim() || m.apiConfig.personalApiKey?.trim()));
+    const configuredModels = models.filter((m) => hasKey(m));
+    const isVisualIntent = ['lineart', 'concept', 'multiview', 'inpaint', 'packaging'].includes(intent);
+
+    // Preferred provider from Model Center routing rule or stage preset
+    const preferredPid: ModelId =
       intent === 'review' || intent === 'proofing' || intent === 'chat'
         ? preset.defaultPid
         : (rule?.primaryModelId as ModelId) || preset.defaultPid;
-    const m = models.find((x) => x.id === pid) || models[0];
-    const resolvedPid = (m?.id || pid) as ModelId;
-    const matchesPresetProvider = resolvedPid === preset.defaultPid;
-    const resolvedVersion = matchesPresetProvider
-      ? preset.version
-      : m?.apiConfig?.modelVersion || preset.version;
-    const resolvedLabel = matchesPresetProvider
-      ? preset.label
-      : m?.name || m?.apiConfig?.modelVersion || preset.label;
 
-    // Live-sync the bottom-left WorkbenchModelSwitcher pill so the designer sees the exact model switched!
+    let chosenModel = models.find((x) => x.id === preferredPid && x.enabled) || models[0];
+    let fallbackReasonSuffix = '';
+
+    // Key-aware smart fallback: if user connected 1 (or a subset of) real API keys and the ideal specialist has NO key,
+    // automatically route to the best AVAILABLE key-configured provider instead of switching to an unconfigured one!
+    if (configuredModels.length > 0 && !hasKey(chosenModel)) {
+      if (configuredModels.length === 1) {
+        chosenModel = configuredModels[0];
+        fallbackReasonSuffix = '（自动复用唯一已接 Key）';
+      } else {
+        const visualOrder: ModelId[] = ['liblib', 'jimeng', 'doubao', 'chatgpt', 'roco'];
+        const textOrder: ModelId[] = ['chatgpt', 'doubao', 'jimeng', 'liblib', 'roco'];
+        const order = isVisualIntent ? visualOrder : textOrder;
+        const picked =
+          order
+            .map((id) => configuredModels.find((m) => m.id === id))
+            .find(Boolean) || configuredModels[0];
+        chosenModel = picked;
+        fallbackReasonSuffix = '（自动匹配已接 Key 引擎）';
+      }
+    }
+
+    const resolvedPid = (chosenModel?.id || preferredPid) as ModelId;
+    // Smart sub-model selection inside the chosen provider (e.g. if user ONLY connected ChatGPT,
+    // visual steps auto-use GPT Image 1 while review/proofing auto-use GPT-6.3 Astra!)
+    let resolvedVersion = chosenModel?.apiConfig?.modelVersion || preset.version;
+    let resolvedLabel = chosenModel?.name || resolvedVersion || preset.label;
+
+    if (resolvedPid === preset.defaultPid) {
+      resolvedVersion = preset.version;
+      resolvedLabel = preset.label;
+    } else if (resolvedPid === 'chatgpt') {
+      resolvedVersion = isVisualIntent ? 'gpt-image-1' : 'gpt-6.3-astra';
+      resolvedLabel = isVisualIntent ? 'GPT Image 1' : 'GPT-6.3 Astra';
+    } else if (resolvedPid === 'liblib') {
+      resolvedVersion = intent === 'lineart' ? 'liblib-lineart-v2' : 'liblib-flux-pro';
+      resolvedLabel = intent === 'lineart' ? 'Liblib Lineart' : 'Liblib Flux';
+    } else if (resolvedPid === 'jimeng') {
+      resolvedVersion = 'doubao-seedream-4-5';
+      resolvedLabel = '即梦 Seedream 4.5';
+    } else if (resolvedPid === 'doubao') {
+      resolvedVersion = isVisualIntent ? 'doubao-seed-2-0' : 'doubao-pro';
+      resolvedLabel = isVisualIntent ? '豆包 Seed 2.0' : '豆包 Pro';
+    } else if (resolvedPid === 'roco') {
+      resolvedVersion = 'roco-jewelry-3d-v2';
+      resolvedLabel = 'Roco-AI 3D';
+    }
+
+    // Live-sync the bottom-left WorkbenchModelSwitcher pill so the designer sees the exact model & effort switched!
     setSelectedModelId(resolvedPid);
     setSelectedSubModelName(resolvedVersion);
     setSelectedDisplayLabel(resolvedLabel);
     setThinkingEffort(preset.effort);
-    setAutoRouteReason(preset.reason);
+    setAutoRouteReason(`${preset.reason}${fallbackReasonSuffix}`);
     if (forceAuto && !autoRouteEnabled) {
       setAutoRouteEnabled(true);
     }
@@ -884,7 +928,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
       modelVersion: resolvedVersion,
       label: resolvedLabel,
       effort: preset.effort,
-      reason: preset.reason,
+      reason: `${preset.reason}${fallbackReasonSuffix}`,
     };
   };
 
