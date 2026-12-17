@@ -38,7 +38,15 @@ interface WorkbenchViewProps {
   currentUserId?: string;
   currentUserName?: string;
   existingKnowledge: KnowledgeAsset[];
-  reusedPromptBanner: { title: string; prompt: string; modelId?: ModelId } | null;
+  reusedPromptBanner: {
+    title: string;
+    prompt: string;
+    modelId?: ModelId;
+    image?: string;
+    museum?: string;
+    category?: string;
+    tags?: string[];
+  } | null;
   onClearReusedBanner: () => void;
   onEnterProject: (taskId: string, stage?: DesignStage) => void;
   onBackToHub: () => void;
@@ -68,6 +76,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   designers,
   currentUserId,
   currentUserName,
+  existingKnowledge,
   reusedPromptBanner,
   onClearReusedBanner,
   onEnterProject,
@@ -425,6 +434,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       routingRules={routingRules}
       assignee={assignee}
       currentUserName={currentUserName || assignee.name}
+      existingKnowledge={existingKnowledge}
       reusedPromptBanner={reusedPromptBanner}
       onClearReusedBanner={onClearReusedBanner}
       onBackToHub={() => {

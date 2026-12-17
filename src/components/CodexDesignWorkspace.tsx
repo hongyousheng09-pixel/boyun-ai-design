@@ -3,6 +3,7 @@ import {
   Archive,
   ArrowLeft,
   ArrowUp,
+  BookOpen,
   BookmarkPlus,
   Box,
   Check,
@@ -61,6 +62,7 @@ import { ExplodedBomPanel } from './studio/ExplodedBomPanel';
 import { Jewelry3DPreviewPanel } from './studio/Jewelry3DPreviewPanel';
 import { ProductVideoPanel } from './studio/ProductVideoPanel';
 import { ProofingSpecPanel } from './studio/ProofingSpecPanel';
+import { KnowledgePickerDrawer, type KnowledgeImportMode } from './studio/KnowledgePickerDrawer';
 import { swatches as CULTURAL_SWATCHES } from '../utils/bookmarkEdits';
 import { studyFor, studyImages } from '../utils/designStudies';
 import { buildPsdFromRealLayers, buildSingleImagePsdBuffer } from '../utils/psdExporter';
@@ -85,7 +87,16 @@ interface CodexDesignWorkspaceProps {
   routingRules: StageRoutingRule[];
   assignee: PilotDesigner;
   currentUserName: string;
-  reusedPromptBanner: { title: string; prompt: string; modelId?: ModelId } | null;
+  existingKnowledge?: KnowledgeAsset[];
+  reusedPromptBanner: {
+    title: string;
+    prompt: string;
+    modelId?: ModelId;
+    image?: string;
+    museum?: string;
+    category?: string;
+    tags?: string[];
+  } | null;
   onClearReusedBanner: () => void;
   onBackToHub: () => void;
   onChangeStage: (stage: DesignStage) => void;
@@ -352,6 +363,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   routingRules,
   assignee: _assignee,
   currentUserName,
+  existingKnowledge = [],
   reusedPromptBanner,
   onClearReusedBanner,
   onBackToHub,
@@ -698,6 +710,14 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   // Secondary drawers & modals
   const [showRevisionsDrawer, setShowRevisionsDrawer] = useState(false);
   const [showContextDrawer, setShowContextDrawer] = useState(false);
+  const [showKnowledgeDrawer, setShowKnowledgeDrawer] = useState(false);
+  const [importedKnowledgeRef, setImportedKnowledgeRef] = useState<{
+    title: string;
+    prompt: string;
+    image?: string;
+    museum?: string;
+    tags?: string[];
+  } | null>(null);
   const [showExportModal, setShowExportModal] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<{ src: string; title: string } | null>(null);
   const [showQuickArchiveModal, setShowQuickArchiveModal] = useState(false);
@@ -750,17 +770,96 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     });
   }, [turns.length, isThinking]);
 
+  const applyImportedKnowledgeToTask = useCallback(
+    (
+      payload: {
+        title: string;
+        prompt?: string;
+        image?: string;
+        modelId?: ModelId;
+        museum?: string;
+        category?: string;
+        tags?: string[];
+      },
+      mode: KnowledgeImportMode = 'all',
+      persistIntoTask = true
+    ) => {
+      const includeImage = mode === 'all' || mode === 'image_only';
+      const includePrompt = mode === 'all' || mode === 'prompt_only';
+
+      if (includeImage && payload.image) {
+        setAttachedImage({ url: payload.image, label: `知识库 · ${payload.title}` });
+        if (persistIntoTask) {
+          const already = (task.concepts || []).some(
+            (c) => c.image === payload.image && c.styleTag === '知识库引入'
+          );
+          if (!already) {
+            const kbConcept: ConceptVariant = {
+              id: `c-kb-${Date.now()}`,
+              title: `知识库引入 · ${payload.title}`,
+              styleTag: '知识库引入',
+              image: payload.image,
+              modelId: payload.modelId || 'liblib',
+              prompt: payload.prompt || `参考知识库资产「${payload.title}」`,
+              seed: Math.floor(10000000 + Math.random() * 89999999),
+              aspectRatio: '1:1',
+              createdAt: '刚刚',
+              isMaster: false,
+              notes: `来自设计知识库（${payload.museum || '馆藏'}）`,
+            };
+            onUpdateTask({
+              ...task,
+              customRefImage: { name: `知识库·${payload.title}`, url: payload.image },
+              concepts: [...task.concepts, kbConcept],
+            });
+          }
+        }
+        const refCard: ChatOutputCard = {
+          id: `kb-ref-${Date.now()}`,
+          title: `知识库参考 · ${payload.title}`,
+          tag: '知识库引入',
+          imageUrl: payload.image,
+          prompt: payload.prompt,
+        };
+        openImageInRightPane(refCard);
+      }
+
+      if (includePrompt && payload.prompt) {
+        setImportedKnowledgeRef({
+          title: payload.title,
+          prompt: payload.prompt,
+          image: includeImage ? payload.image : undefined,
+          museum: payload.museum,
+          tags: payload.tags,
+        });
+      } else if (includeImage && payload.image) {
+        setImportedKnowledgeRef({
+          title: payload.title,
+          prompt: '',
+          image: payload.image,
+          museum: payload.museum,
+          tags: payload.tags,
+        });
+      }
+
+      const modeLabel =
+        mode === 'all'
+          ? '成品图、参考图与提示词'
+          : mode === 'image_only'
+            ? '参考图（已加入素材池并展开画布）'
+            : '提示词参考胶囊';
+      onNotify(`已将「${payload.title}」的${modeLabel}引入当前设计任务`);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [task, onUpdateTask, onNotify]
+  );
+
   useEffect(() => {
     if (reusedPromptBanner) {
-      setComposerText(reusedPromptBanner.prompt);
-      if (reusedPromptBanner.modelId) {
-        setSelectedModelId(reusedPromptBanner.modelId);
-        setAutoRouteEnabled(false);
-      }
+      applyImportedKnowledgeToTask(reusedPromptBanner, 'all', false);
       onClearReusedBanner();
-      onNotify(`已将知识库提示词「${reusedPromptBanner.title}」填入对话框`);
     }
-  }, [reusedPromptBanner, onClearReusedBanner, onNotify]);
+  }, [reusedPromptBanner, onClearReusedBanner, applyImportedKnowledgeToTask]);
 
   // Close popovers on outside click
   useEffect(() => {
@@ -2563,6 +2662,14 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setShowKnowledgeDrawer(true)}
+            className="inline-flex items-center gap-1.5 text-[12px] text-[#4B5563] hover:text-[#135B56] hover:bg-[#E9F3F1]/70 px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            引入知识库
+          </button>
+          <button
+            type="button"
             onClick={() => setShowContextDrawer(true)}
             className="inline-flex items-center gap-1.5 text-[12px] text-[#4B5563] hover:text-[#171717] hover:bg-black/[0.04] px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
           >
@@ -2858,6 +2965,70 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                  </div>
+                )}
+
+                {/* Imported FR-05 Knowledge Asset Reference Card (Structured instead of dumping raw text into composer!) */}
+                {importedKnowledgeRef && (
+                  <div className="px-3.5 py-2 border-b border-black/[0.06] bg-[#F7FAF9] flex items-start justify-between gap-2 text-[11px]">
+                    <div className="flex items-start gap-2 min-w-0">
+                      {importedKnowledgeRef.image && (
+                        <img
+                          src={importedKnowledgeRef.image}
+                          alt={importedKnowledgeRef.title}
+                          className="w-9 h-9 rounded-lg object-cover border border-black/[0.08] shrink-0 mt-0.5"
+                        />
+                      )}
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="font-semibold text-[#135B56] truncate">
+                          已引入知识库：{importedKnowledgeRef.title}
+                        </div>
+                        {importedKnowledgeRef.prompt && (
+                          <div className="text-[#525252] line-clamp-1">
+                            {importedKnowledgeRef.prompt}
+                          </div>
+                        )}
+                        <div className="flex items-center gap-1.5 pt-0.5 flex-wrap">
+                          <button
+                            type="button"
+                            disabled={isThinking}
+                            onClick={() => {
+                              const p = importedKnowledgeRef.prompt
+                                ? `结合当前项目「${task.title}」文物元素，参考引入的知识库成品与工艺提示词生成新方案：${importedKnowledgeRef.prompt}`
+                                : `参考已引入的知识库成品「${importedKnowledgeRef.title}」工艺风格，为当前项目「${task.title}」生成新文创方案`;
+                              const img = importedKnowledgeRef.image
+                                ? { url: importedKnowledgeRef.image, label: `知识库 · ${importedKnowledgeRef.title}` }
+                                : attachedImage;
+                              setImportedKnowledgeRef(null);
+                              setAttachedImage(null);
+                              void executeDesignPrompt({ prompt: p, explicitIntent: 'concept', attached: img });
+                            }}
+                            className="px-2 py-0.5 rounded-md bg-[#135B56] hover:bg-[#0B4A47] text-white text-[10.5px] font-medium cursor-pointer disabled:opacity-50"
+                          >
+                            融合本项目出图
+                          </button>
+                          {importedKnowledgeRef.prompt && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setComposerText(importedKnowledgeRef.prompt);
+                                setImportedKnowledgeRef(null);
+                              }}
+                              className="px-2 py-0.5 rounded-md bg-white border border-black/[0.08] hover:border-[#135B56]/40 text-[#374151] text-[10.5px] font-medium cursor-pointer"
+                            >
+                              填入输入框改写
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setImportedKnowledgeRef(null)}
+                      className="p-0.5 text-[#9CA3AF] hover:text-[#171717] cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 )}
 
@@ -4438,6 +4609,33 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           </div>
         </div>
       )}
+
+      {/* ==================== FR-05 IN-WORKSPACE KNOWLEDGE PICKER DRAWER ==================== */}
+      <KnowledgePickerDrawer
+        open={showKnowledgeDrawer}
+        assets={existingKnowledge}
+        currentTaskTitle={task.title}
+        currentCanvasImage={activeTab?.kind === 'image' ? activeTab.imageUrl : masterConcept?.image || task.artifactImage}
+        onClose={() => setShowKnowledgeDrawer(false)}
+        onImport={(asset, mode) => {
+          applyImportedKnowledgeToTask(
+            {
+              title: asset.title,
+              prompt: asset.prompt || `参考「${asset.title}」：${asset.designPhilosophy}`,
+              image: asset.image,
+              modelId: asset.modelId,
+              museum: asset.museum,
+              category: asset.category,
+              tags: asset.tags,
+            },
+            mode,
+            true
+          );
+          api.reuseKnowledge(asset.id).catch(() => {});
+          setShowKnowledgeDrawer(false);
+        }}
+        onOpenFullKnowledge={onJumpToKnowledge}
+      />
 
       {/* ==================== PROJECT ARCHIVE & SAMPLES DRAWER ==================== */}
       <ProjectAssetDrawer

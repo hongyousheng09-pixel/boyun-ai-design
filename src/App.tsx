@@ -147,6 +147,9 @@ export function App() {
     prompt: string;
     modelId?: ModelId;
     image?: string;
+    museum?: string;
+    category?: string;
+    tags?: string[];
   } | null>(null);
 
   const [toast, setToast] = useState<string | null>(null);
@@ -246,15 +249,37 @@ export function App() {
       prompt: asset.prompt || `参考「${asset.title}」：${asset.designPhilosophy}`,
       modelId: asset.modelId,
       image: asset.image,
+      museum: asset.museum,
+      category: asset.category,
+      tags: asset.tags,
     });
     const targetId = visibleTasks.some((t) => t.id === activeTaskId)
       ? activeTaskId
       : visibleTasks[0]?.id;
     const targetTask = tasks.find((t) => t.id === targetId);
     if (targetTask) {
+      const alreadyImported = (targetTask.concepts || []).some(
+        (c) => c.image === asset.image && c.styleTag === '知识库引入'
+      );
+      const importedConcept = {
+        id: `c-kb-${Date.now()}`,
+        title: `知识库引入 · ${asset.title}`,
+        styleTag: '知识库引入',
+        image: asset.image,
+        modelId: asset.modelId || 'liblib',
+        prompt: asset.prompt || `参考「${asset.title}」：${asset.designPhilosophy}`,
+        seed: Math.floor(10000000 + Math.random() * 89999999),
+        aspectRatio: '1:1' as const,
+        createdAt: '刚刚',
+        isMaster: false,
+        notes: `来自设计知识库（${asset.museum} · ${asset.category}）`,
+      };
       const nextTask: DesignTask = {
         ...targetTask,
         customRefImage: { name: `知识库·${asset.title}`, url: asset.image },
+        concepts: alreadyImported
+          ? targetTask.concepts
+          : [...targetTask.concepts, importedConcept],
       };
       setTasks((prev) => prev.map((t) => (t.id === targetTask.id ? nextTask : t)));
       api.updateTask(nextTask).catch(() => {});
@@ -262,7 +287,7 @@ export function App() {
     setActiveStage('concept');
     setWorkbenchViewMode('editor');
     setActiveTab('workbench');
-    notify(`已将「${asset.title}」的参考图与提示词导入工作台`);
+    notify(`已将「${asset.title}」的成品图、参考图与提示词正式引入当前设计任务`);
   };
 
   const handleToggleModel = async (modelId: ModelId) => {

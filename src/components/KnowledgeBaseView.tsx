@@ -446,7 +446,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                     }}
                     className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-white/95 text-[#1A1816] text-xs font-semibold shadow-lg hover:bg-[#135B56] hover:text-white transition-colors cursor-pointer"
                   >
-                    一键复用 <ArrowUpRight className="w-3.5 h-3.5" />
+                    引入当前任务 <ArrowUpRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
@@ -709,7 +709,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                       className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#0F5F5B] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer transition-colors"
                     >
                       <Sparkles className="w-4 h-4" />
-                      一键复用至 AI 设计工作台
+                      引入当前设计任务（成品图 + 参考图 + 提示词）
                     </button>
                   </>
                 )}
