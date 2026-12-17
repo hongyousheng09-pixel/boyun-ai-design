@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ArrowRight,
   Box,
@@ -7,8 +7,10 @@ import {
   Pencil,
   Sun,
   Type,
+  Upload,
   Zap,
 } from 'lucide-react';
+import { api } from '../api';
 import type {
   AIModelConfig,
   DesignStage,
@@ -80,6 +82,8 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
 }) => {
   const [quickTask, setQuickTask] = useState<DesignTask | null>(null);
   const [quickInitialTool, setQuickInitialTool] = useState<StudioToolMode | undefined>(undefined);
+  const [uploadingQuick, setUploadingQuick] = useState(false);
+  const quickUploadInputRef = useRef<HTMLInputElement | null>(null);
   const isQuickMode = Boolean(quickTask);
 
   const task =
@@ -116,6 +120,70 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       setQuickTask(updated);
     } else {
       onUpdateTaskProp(updated);
+    }
+  };
+
+  const handleDirectUploadAndStart = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingQuick(true);
+    try {
+      let imageUrl = '';
+      try {
+        const uploaded = await api.uploadFile(file);
+        imageUrl = uploaded.url;
+      } catch {
+        imageUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('读取本地图片失败'));
+          reader.readAsDataURL(file);
+        });
+      }
+      const baseName = file.name.replace(/\.[^.]+$/, '') || '自定义文创图稿';
+      const baseQuick = createQuickStudioTask(
+        currentUserId || designers[0]?.id || 'd-00',
+        currentUserName || designers[0]?.name || '设计师'
+      );
+      const uploadedTask: DesignTask = {
+        ...baseQuick,
+        title: `${baseName} · 自由创作`,
+        artifactName: baseName,
+        artifactImage: imageUrl,
+        lineartImage: '',
+        multiviewImage: '',
+        packagingImage: '',
+        inpaintBeforeImage: '',
+        inpaintAfterImage: '',
+        concepts: [
+          {
+            id: `c-upload-${Date.now()}`,
+            title: `${baseName}（上传原图）`,
+            image: imageUrl,
+            modelId: 'liblib',
+            prompt: `基于本地上传图片「${baseName}」开展文创深化设计`,
+            seed: Math.floor(10000000 + Math.random() * 89999999),
+            aspectRatio: '1:1',
+            isMaster: true,
+            createdAt: '刚刚',
+            styleTag: '本地上传原图',
+          },
+        ],
+        consistency: {
+          ...baseQuick.consistency,
+          masterConceptId: `c-upload-${Date.now()}`,
+        },
+      };
+      // Ensure masterConceptId matches concept id exactly
+      uploadedTask.consistency.masterConceptId = uploadedTask.concepts[0].id;
+      setQuickTask(uploadedTask);
+      setQuickInitialTool(undefined);
+      onNotify(`已载入「${baseName}」，可直接点击右侧图层改图或输入「走全流程」逐步推进`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '上传图片失败，请重试');
+    } finally {
+      setUploadingQuick(false);
     }
   };
 
@@ -186,9 +254,27 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
               进入任意文创项目即可在同一块大画布中连续完成提线稿、生概念、涂抹改图、三视图、包装与独立 PSD 导出
             </p>
           </div>
-          <div className="inline-flex items-center gap-2 text-xs text-[#5C5954] bg-white/90 border border-[#1C1917]/[0.08] px-4 py-2 rounded-xl shadow-[0_2px_8px_rgba(28,25,23,0.03)] self-start sm:self-auto">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#135B56]" />
-            共 {tasks.length} 个项目画布 · 支持拖入本地图直接续画
+          <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+            <input
+              ref={quickUploadInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="hidden"
+              onChange={handleDirectUploadAndStart}
+            />
+            <button
+              type="button"
+              disabled={uploadingQuick}
+              onClick={() => quickUploadInputRef.current?.click()}
+              className="studio-btn-primary inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-60"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              {uploadingQuick ? '正在载入画布...' : '上传图片直接开始创作'}
+            </button>
+            <div className="inline-flex items-center gap-2 text-xs text-[#5C5954] bg-white/90 border border-[#1C1917]/[0.08] px-3.5 py-2 rounded-xl shadow-[0_2px_8px_rgba(28,25,23,0.03)]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#135B56]" />
+              共 {tasks.length} 个项目画布
+            </div>
           </div>
         </div>
 

@@ -173,7 +173,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
     setMaterials('仿古镀金锌合金、半透冷珐琅');
     setConstraints('外径 68mm，保留核心纹样比例；需输出 Ai 矢量线稿与 PS 分层稿');
     setBrief('');
-    setAssigneeId(defaultAssigneeId);
+    setAssigneeId(isLead ? defaultAssigneeId : currentDesignerId || defaultAssigneeId);
     setPriority('高');
     setAuthScope('project_only');
     setDueDate('2026-12-22');
@@ -370,15 +370,13 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
               </button>
             )}
 
-          {isLead && (
-            <button
-              onClick={openCreateModal}
-              className="studio-btn-primary inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-medium cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              新建项目并派发
-            </button>
-          )}
+          <button
+            onClick={openCreateModal}
+            className="studio-btn-primary inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-medium cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            {isLead ? '新建项目并派发' : '自建项目直接开画'}
+          </button>
         </div>
       </div>
 
@@ -1066,18 +1064,26 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
 
                 <div className="grid grid-cols-3 gap-3 pt-2 border-t border-black/[0.06]">
                   <div>
-                    <label className="block text-xs font-medium text-[#111318] mb-1.5">指派设计师</label>
-                    <StudioSelect
-                      value={assigneeId}
-                      onChange={(val) => setAssigneeId(val)}
-                      className="w-full"
-                      options={assignableDesigners.map((d) => ({
-                        value: d.id,
-                        label: d.name,
-                        sublabel: d.group,
-                        avatar: d.avatarInitials,
-                      }))}
-                    />
+                    <label className="block text-xs font-medium text-[#111318] mb-1.5">
+                      {isLead ? '指派设计师' : '负责设计师'}
+                    </label>
+                    {isLead ? (
+                      <StudioSelect
+                        value={assigneeId}
+                        onChange={(val) => setAssigneeId(val)}
+                        className="w-full"
+                        options={assignableDesigners.map((d) => ({
+                          value: d.id,
+                          label: d.name,
+                          sublabel: d.group,
+                          avatar: d.avatarInitials,
+                        }))}
+                      />
+                    ) : (
+                      <div className="h-[38px] px-3 rounded-xl border border-black/[0.08] bg-[#F5F5F4] text-xs text-[#57534E] flex items-center">
+                        {getDesigner(currentDesignerId || assigneeId).name}（本人自建）
+                      </div>
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-[#111318] mb-1.5">优先级</label>

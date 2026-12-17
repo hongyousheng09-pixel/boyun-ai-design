@@ -430,9 +430,16 @@ export async function executeLiveChat({ resolved, systemPrompt, messages }) {
     if (!resp.ok) {
       throw new Error(data?.error?.message || `模型接口返回 HTTP ${resp.status}`);
     }
-    const reply = data?.choices?.[0]?.message?.content?.trim();
-    if (!reply) throw new Error('模型未返回有效文本');
-    return reply;
+    const msg = data?.choices?.[0]?.message || {};
+    const reply = typeof msg.content === 'string' ? msg.content.trim() : '';
+    const reasoning =
+      typeof msg.reasoning_content === 'string'
+        ? msg.reasoning_content.trim()
+        : typeof msg.reasoning === 'string'
+          ? msg.reasoning.trim()
+          : '';
+    if (!reply && !reasoning) throw new Error('模型未返回有效文本');
+    return { reply: reply || reasoning, reasoning };
   } finally {
     clearTimeout(timer);
   }

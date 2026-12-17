@@ -608,22 +608,25 @@ app.get('/api/tasks', requireAuth, (req, res) => {
   res.json({ tasks: rows.map((r) => JSON.parse(r.payload_json)) });
 });
 
-app.post('/api/tasks', requireAuth, requireLead, (req, res) => {
+app.post('/api/tasks', requireAuth, (req, res) => {
   const task = req.body;
   if (!task?.id || !task?.title) {
     return res.status(400).json({ error: '缺少必要项目字段' });
   }
-  const assignee = db.prepare('SELECT id, status FROM users WHERE id = ?').get(task.assigneeId);
+  // Designers can self-initiate their own projects (strictly assigned to themselves); only leads can dispatch to others.
+  const effectiveAssigneeId =
+    req.user?.role === 'lead' ? task.assigneeId : req.user.id;
+  const assignee = db.prepare('SELECT id, status FROM users WHERE id = ?').get(effectiveAssigneeId);
   if (!assignee || assignee.status !== 'active') {
     return res.status(400).json({ error: '所选负责设计师不存在或已被停用' });
   }
-  const status = VALID_TASK_STATUSES.has(task.status) ? task.status : 'pending';
+  const status = VALID_TASK_STATUSES.has(task.status) ? task.status : 'in_progress';
   const stage = VALID_TASK_STAGES.has(task.stage) ? task.stage : 'lineart';
   const exists = db.prepare('SELECT id FROM tasks WHERE id = ?').get(task.id);
   if (exists) {
     return res.status(409).json({ error: '项目编号已存在，请刷新后重试' });
   }
-  const cleanTask = { ...task, status, stage, _rev: 1 };
+  const cleanTask = { ...task, assigneeId: effectiveAssigneeId, status, stage, _rev: 1 };
   db.prepare(
     `INSERT INTO tasks (id, assignee_id, status, stage, payload_json, updated_at)
      VALUES (?, ?, ?, ?, ?, datetime('now', 'localtime'))`
@@ -1350,7 +1353,18 @@ app.post('/api/models/:id/test', requireAuth, async (req, res) => {
 
 // 1. Cultural Creative Chat & Prompt Assistant (ChatGPT / Doubao)
 app.post('/api/ai/chat', requireAuth, async (req, res) => {
-  const { taskId, taskTitle, museum, artifactName, dynasty, category, messages = [], modelId = 'chatgpt', modelVersion } = req.body || {};
+  const {
+    taskId,
+    taskTitle,
+    museum,
+    artifactName,
+    dynasty,
+    category,
+    messages = [],
+    modelId = 'chatgpt',
+    modelVersion,
+    systemInstruction,
+  } = req.body || {};
   const safeMessages = Array.isArray(messages)
     ? messages.filter((m) => m && typeof m === 'object' && typeof m.content === 'string')
     : [];
@@ -1359,32 +1373,41 @@ app.post('/api/ai/chat', requireAuth, async (req, res) => {
   const guardErr = enforceModelEnabledAndQuota(req, baseResolved);
   if (guardErr) return res.status(guardErr.status).json({ error: guardErr.error });
   const resolved = baseResolved && modelVersion ? { ...baseResolved, modelVersion } : baseResolved;
-  const systemPrompt = `你是博韵文化博物馆文创设计总监 AI 助手。当前项目：${taskTitle || '文创产品'}（博物馆：${museum || '博物馆'}，年代：${dynasty || ''}，文物原型：${artifactName || ''}，品类：${category || ''}）。请结合中国传统工艺（冷珐琅、古法鎏金、花丝镶嵌、青瓷釉色、特种纸烫金）给出专业、可落地的文创设计建议，并在回复末尾给出一条可直接用于 AI 生图的中文提示词，用「提示词：」开头。`;
+  const systemPrompt =
+    systemInstruction ||
+    `你是博韵文化博物馆文创设计总监 AI 助手。当前项目：${taskTitle || '文创产品'}（博物馆：${museum || '博物馆'}，年代：${dynasty || ''}，文物原型：${artifactName || ''}，品类：${category || ''}）。请结合中国传统工艺（冷珐琅、古法鎏金、花丝镶嵌、青瓷釉色、特种纸烫金）直接、简洁、专业地回应设计师的具体诉求，不要说空洞套话。`;
 
   let reply = '';
+  let reasoning = '';
   let executionMode = 'local_engine';
   let keySource = resolved?.keySource || 'local_fallback';
   let errorMsg = '';
 
   try {
-    const liveReply = await executeLiveChat({ resolved, systemPrompt, messages: safeMessages });
-    if (liveReply) {
-      reply = liveReply;
+    const liveResult = await executeLiveChat({ resolved, systemPrompt, messages: safeMessages });
+    if (liveResult?.reply) {
+      reply = liveResult.reply;
+      reasoning = liveResult.reasoning || '';
       executionMode = 'live';
     }
   } catch (err) {
     errorMsg = err?.message || '云端模型调用失败';
   }
 
+  // If the user HAS configured a real API key and the call failed, NEVER fabricate fake canned dialogue — surface the honest API error!
+  if (!reply && resolved?.activeKey) {
+    reply = `云端模型（${resolved.modelVersion || modelId}）调用失败：${errorMsg || '未返回有效内容'}。请检查模型名称、接口地址或余额配额后重试。`;
+    executionMode = 'live_error';
+  }
+
   if (!reply) {
     const lastQ = safeMessages[safeMessages.length - 1]?.content || '';
     reply =
-      `结合「${artifactName || taskTitle}」的${dynasty || '传统'}工艺特征，针对您的问题「${lastQ.slice(0, 40)}」给出 3 个可落地方向：\n\n` +
+      `结合「${artifactName || taskTitle}」的${dynasty || '传统'}工艺特征，针对「${lastQ.slice(0, 40)}」建议方向：\n\n` +
       `1. **核心纹样转译**：保留器物最具辨识度的浮雕层次与收口曲线，将局部轮廓简化为 1.2mm 金属压铸边界，方便 Illustrator 矢量出图与开模。\n` +
-      `2. **现代材质对比**：采用半透冷珐琅（低饱和矿物釉色）搭配 18K 哑光拉丝仿古金边，规避廉价高亮反光，兼顾案头把玩与日常佩戴质感。\n` +
-      `3. **礼盒延展建议**：配套青瓷色细纹特种纸天地盖，封面仅用极细烫金线稿与朱砂小印压住视觉重心。\n\n` +
-      `提示词：${dynasty || '宋韵'}${artifactName || '文创'}灵感${category || '文创产品'}，保留核心传统浮雕纹样，半透明玉质冷珐琅釉面搭配细腻哑光仿古金描边，博物馆级高端文创产品棚拍，暖米白石材展台，柔光箱漫反射主光，8K超清细节` +
-      (errorMsg ? `\n\n> 注：远端云接口暂未连通（${errorMsg}），已自动使用本地文创策略引擎响应；在「模型中心」填入有效 API Key 后即自动切换云端模型。` : '');
+      `2. **现代材质对比**：采用半透冷珐琅（低饱和矿物釉色）搭配 18K 哑光拉丝仿古金边，规避廉价高亮反光。\n` +
+      `3. **礼盒延展建议**：配套细纹特种纸天地盖，封面仅用极细烫金线稿压住视觉重心。\n\n` +
+      `> 当前引擎尚未配置 API Key，以上为基础工艺参考；在「模型中心」接入真实 Key 后将实时返回云端模型原生对话。`;
   }
 
   const latencyMs = Date.now() - started;
@@ -1393,17 +1416,17 @@ app.post('/api/ai/chat', requireAuth, async (req, res) => {
     userName: req.user.name,
     taskId,
     taskTitle,
-    action: '创意灵感与提示词转译',
+    action: '云端实时对话与工艺分析',
     modelId,
     keySource,
     executionMode,
-    status: 'success',
+    status: executionMode === 'live_error' ? 'error' : 'success',
     latencyMs,
     promptSummary: safeMessages[safeMessages.length - 1]?.content || '',
     errorMessage: errorMsg,
   });
 
-  res.json({ reply, executionMode, keySource, latencyMs });
+  res.json({ reply, reasoning, executionMode, keySource, latencyMs, errorMessage: errorMsg || undefined });
 });
 
 // 2. Stage 02 Real Concept Image Generation

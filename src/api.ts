@@ -368,12 +368,17 @@ export const api = {
     category?: string;
     modelId?: ModelId;
     modelVersion?: string;
+    systemInstruction?: string;
     messages: { role: 'user' | 'assistant'; content: string }[];
   }) =>
-    apiFetch<{ reply: string; executionMode: string; keySource: string; latencyMs: number }>(
-      '/api/ai/chat',
-      { method: 'POST', body: JSON.stringify(payload) }
-    ),
+    apiFetch<{
+      reply: string;
+      reasoning?: string;
+      executionMode: string;
+      keySource: string;
+      latencyMs: number;
+      errorMessage?: string;
+    }>('/api/ai/chat', { method: 'POST', body: JSON.stringify(payload) }),
 
   aiGenerate: (payload: {
     taskId: string;

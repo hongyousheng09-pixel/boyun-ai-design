@@ -1620,13 +1620,12 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     const buildGuidedFooter = (baseText: string): { text: string; quickActions?: ChatQuickAction[] } => {
       if (guidedStepMeta && nextGuidedStepMeta) {
         return {
-          text: `【第 ${activeGuidedStep! + 1}/6 步 · ${guidedStepMeta.fullTitle}】已完成。\n${baseText}\n你可以直接在右侧画布点选图层修改或提意见；如果觉得满意，回复「下一步」（或直接说「可以 / 没问题 / 接着来」）即可进入第 ${activeGuidedStep! + 2}/6 步：${nextGuidedStepMeta.shortTitle}。`,
+          text: `${baseText}\n\n【全流程 ${activeGuidedStep! + 1}/6 · ${guidedStepMeta.shortTitle}】确认满意后，回复「可以 / 没问题 / 下一步」进入第 ${activeGuidedStep! + 2}/6 步：${nextGuidedStepMeta.shortTitle}。`,
           quickActions: [
             { label: guidedStepMeta.nextButtonLabel, action: 'workflow_next', primary: true },
           ],
         };
       }
-      // If user performed a manual tweak WHILE inside a paused guided workflow step, gently remind them they can still proceed!
       if (
         activeGuidedStep === null &&
         workflowStepIndexRef.current !== null &&
@@ -1635,13 +1634,87 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         const curStep = GUIDED_WORKFLOW_STEPS[workflowStepIndexRef.current];
         const nxtStep = GUIDED_WORKFLOW_STEPS[workflowStepIndexRef.current + 1];
         return {
-          text: `${baseText}\n当前仍停留在第 ${workflowStepIndexRef.current + 1}/6 步「${curStep.shortTitle}」，调满意后说「可以 / 下一步」即可继续进入「${nxtStep.shortTitle}」。`,
+          text: `${baseText}\n\n（当前停留在全流程第 ${workflowStepIndexRef.current + 1}/6 步「${curStep.shortTitle}」，满意后说「可以 / 下一步」继续进入「${nxtStep.shortTitle}」）`,
           quickActions: [
             { label: curStep.nextButtonLabel, action: 'workflow_next', primary: true },
           ],
         };
       }
       return { text: baseText };
+    };
+
+    // Real multi-turn history for live LLM calls
+    const recentChatHistory: { role: 'user' | 'assistant'; content: string }[] = turns
+      .slice(-8)
+      .filter((t) => t.text && t.id !== 'init-1')
+      .map((t) => ({ role: t.role, content: t.text.slice(0, 1200) }));
+
+    // Find a configured live key provider (prefer routed provider, else any enabled provider with a real API key)
+    const liveKeyProvider =
+      models.find(
+        (m) =>
+          m.id === routed.pid &&
+          m.enabled &&
+          Boolean(m.apiConfig.apiKey?.trim() || m.apiConfig.personalApiKey?.trim())
+      ) ||
+      models.find(
+        (m) =>
+          m.enabled &&
+          Boolean(m.apiConfig.apiKey?.trim() || m.apiConfig.personalApiKey?.trim())
+      ) ||
+      null;
+
+    /**
+     * When a real API key is connected, ALWAYS generate the assistant dialogue & reasoning live from the user's real model —
+     * NEVER print hardcoded fake template sentences!
+     */
+    const requestLiveDialogue = async (
+      fallbackText: string,
+      actionContext: string
+    ): Promise<{ text: string; steps: ThinkingStep[] }> => {
+      const doneSteps = initialSteps.map((s) => ({ ...s, status: 'done' as const }));
+      if (!liveKeyProvider) {
+        return { text: fallbackText, steps: doneSteps };
+      }
+      try {
+        const chatRes = await api.aiChat({
+          taskId: task.id,
+          taskTitle: task.title,
+          museum: task.museum,
+          artifactName: task.artifactName,
+          dynasty: task.dynasty,
+          category: task.category,
+          modelId: liveKeyProvider.id,
+          modelVersion:
+            liveKeyProvider.id === routed.pid
+              ? routed.modelVersion || selectedSubModelName || undefined
+              : liveKeyProvider.apiConfig.modelVersion || undefined,
+          systemInstruction:
+            `你是博韵云创博物馆文创 AI 设计助手（当前项目：${task.title}，博物馆：${task.museum}，文物原型：${task.artifactName}，核心色卡：${task.consistency.colorPalette.map((c) => `${c.name}(${c.hex})`).join('、') || '原器主色'}）。` +
+            `设计师刚执行了画布操作：${actionContext}。请直接以专业文创设计总监口吻回应设计师本次操作，给出具体、有针对性的工艺/视觉反馈与下一步建议（120~260字，自然精炼，严禁套用模板废话）。`,
+          messages: [
+            ...recentChatHistory,
+            {
+              role: 'user',
+              content: targetBadge ? `[选中图层：${targetBadge}] ${text}` : text,
+            },
+          ],
+        });
+        if (chatRes.reply && (chatRes.executionMode === 'live' || chatRes.executionMode === 'live_error')) {
+          const realSteps: ThinkingStep[] = chatRes.reasoning
+            ? chatRes.reasoning
+                .split(/\n+/)
+                .map((l) => l.trim())
+                .filter(Boolean)
+                .slice(0, 6)
+                .map((l, idx) => ({ id: `r-${idx}`, label: l, status: 'done' as const }))
+            : doneSteps;
+          return { text: chatRes.reply, steps: realSteps };
+        }
+      } catch {
+        // fallback below only if network call itself failed
+      }
+      return { text: fallbackText, steps: doneSteps };
     };
 
     const targetBadge = opts.targetLayer
@@ -1780,10 +1853,14 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           execMode === 'live'
             ? `${resNotice || '已完成 AI 语义白描线稿重绘'}。右侧已拆分为独立透明线稿图层，支持原图对照、去背景与一键导出透明 PNG / 矢量 SVG / 分层 PSD。`
             : '已提取高闭合轮廓白描线稿并在右侧拆分为独立透明部件层（茶壶/杯具/纹样带相互独立），支持去背景、简化细节及导出透明 PNG / 矢量 SVG / 分层 PSD。';
-        const formatted = buildGuidedFooter(baseLineMsg);
+        const liveLine = await requestLiveDialogue(
+          baseLineMsg,
+          `提取轮廓线稿（${execMode === 'live' ? '云端真实生图完成' : '画布已提取透明分层线稿'}）`
+        );
+        const formatted = buildGuidedFooter(liveLine.text);
         updateTurn({
           timestamp: '刚刚',
-          thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
+          thinkingSteps: liveLine.steps,
           thinkingCollapsed: true,
           text: formatted.text,
           quickActions: formatted.quickActions,
@@ -1896,12 +1973,14 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           prompt: text,
         };
 
-        const formattedInp = buildGuidedFooter(
-          `已严格针对${targetBadge ? `「${targetBadge}」` : '所选区域'}完成修改，其余图层像素保持完整未动。点击右侧图层眼睛可逐层核对，满意后可直接导出真分层 PSD。`
+        const liveInp = await requestLiveDialogue(
+          `已严格针对${targetBadge ? `「${targetBadge}」` : '所选区域'}完成修改，其余图层像素保持完整未动。点击右侧图层眼睛可逐层核对，满意后可直接导出真分层 PSD。`,
+          `对${targetBadge ? `图层「${targetBadge}」` : '所选局部'}执行「${text}」（${isCloudReturnedNew ? '云端模型已直接重绘像素' : '画布已同步本地图层调色预演；若接入的是纯文本推理模型，请同时给出具体工艺与生图重绘参数建议'}）`
         );
+        const formattedInp = buildGuidedFooter(liveInp.text);
         updateTurn({
           timestamp: '刚刚',
-          thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
+          thinkingSteps: liveInp.steps,
           thinkingCollapsed: true,
           text: formattedInp.text,
           quickActions: formattedInp.quickActions,
@@ -1943,12 +2022,14 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           beforeUrl: masterConcept?.image,
           prompt: text,
         };
-        const formattedMv = buildGuidedFooter(
-          '已锁定当前主方案器型与釉色比例生成同源三视图，并在右侧实时拆解为逐件独立透明图层（隐藏纯白背景即可核对每一件器物）。'
+        const liveMv = await requestLiveDialogue(
+          '已锁定当前主方案器型与釉色比例生成同源三视图，并在右侧实时拆解为逐件独立透明图层（隐藏纯白背景即可核对每一件器物）。',
+          `生成同源多视角三视图（${res.executionMode === 'live' ? '云端真实生图' : '已展开本项目多视角逐件分层图稿'}）`
         );
+        const formattedMv = buildGuidedFooter(liveMv.text);
         updateTurn({
           timestamp: '刚刚',
-          thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
+          thinkingSteps: liveMv.steps,
           thinkingCollapsed: true,
           text: formattedMv.text,
           quickActions: formattedMv.quickActions,
@@ -1986,12 +2067,14 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           beforeUrl: masterConcept?.image,
           prompt: text,
         };
-        const formattedPkg = buildGuidedFooter(
-          '已生成配套包装礼盒方案，盒盖、开放内托与内置器物已在右侧拆为独立透明图层，可逐层显隐核对或点选改色。'
+        const livePkg = await requestLiveDialogue(
+          '已生成配套包装礼盒方案，盒盖、开放内托与内置器物已在右侧拆为独立透明图层，可逐层显隐核对或点选改色。',
+          `延展配套包装礼盒方案（${res.executionMode === 'live' ? '云端真实生图' : '已展开盒盖/内托/器物独立分层包装图'}）`
         );
+        const formattedPkg = buildGuidedFooter(livePkg.text);
         updateTurn({
           timestamp: '刚刚',
-          thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
+          thinkingSteps: livePkg.steps,
           thinkingCollapsed: true,
           text: formattedPkg.text,
           quickActions: formattedPkg.quickActions,
@@ -2052,12 +2135,14 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           beforeUrl: task.artifactImage,
           prompt: effectivePrompt,
         };
-        const formattedGen = buildGuidedFooter(
-          `已由 ${routed.label} 生成概念主方案并在右侧完成逐件像素级透明分层。你可以直接点击任意茶壶、茶杯或礼盒图层一键换色或提出局部修改。`
+        const liveGen = await requestLiveDialogue(
+          `已由 ${routed.label} 生成概念主方案并在右侧完成逐件像素级透明分层。你可以直接点击任意茶壶、茶杯或礼盒图层一键换色或提出局部修改。`,
+          `生成概念主方案（${res.executionMode === 'live' ? '云端真实生图' : '已展开本项目概念主方案逐件分层画布'}）`
         );
+        const formattedGen = buildGuidedFooter(liveGen.text);
         updateTurn({
           timestamp: '刚刚',
-          thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
+          thinkingSteps: liveGen.steps,
           thinkingCollapsed: true,
           text: formattedGen.text,
           quickActions: formattedGen.quickActions,
@@ -2066,14 +2151,18 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         openImageInRightPane(card);
       } else if (intent === 'review') {
         onUpdateTask({ ...task, stage: 'archive' });
-        const summaryLines = [
-          `已自动汇总「${task.title}」本轮 4 项核心图稿（文物原型、轮廓线稿、概念主方案、同源三视图、配套包装礼盒）以及锁定色卡（${task.consistency.colorPalette.map((c) => c.name).join('、') || '原器主色'}）。`,
-          '你可以立即点击下方按钮打开「审核批注」登记公司初审/二审/博物馆意见，或一键导出 A4 打印版送审资料包；若有修改意见仍可直接在右侧画布点图层改稿。',
+        const fallbackRev = [
+          `已自动汇总「${task.title}」本轮核心图稿（文物原型、轮廓线稿、概念主方案、同源三视图、配套包装礼盒）以及锁定色卡（${task.consistency.colorPalette.map((c) => c.name).join('、') || '原器主色'}）。`,
+          '你可以直接点下方按钮登记公司初审/二审/博物馆意见，或一键导出 A4 打印版送审资料包。',
         ].join('\n');
-        const formattedRev = buildGuidedFooter(summaryLines);
+        const liveRev = await requestLiveDialogue(
+          fallbackRev,
+          '进入第 5 步「审核定稿与送审资料包」，请对本项目当前的器型、纹样还原度、釉色一致性与包装配套给出送审前核心自检意见（3条精炼要点）'
+        );
+        const formattedRev = buildGuidedFooter(liveRev.text);
         updateTurn({
           timestamp: '刚刚',
-          thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
+          thinkingSteps: liveRev.steps,
           thinkingCollapsed: true,
           text: formattedRev.text,
           quickActions: [
@@ -2086,14 +2175,19 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         openSpecialTab('proofing');
         onUpdateTask({ ...task, stage: 'archive' });
         setGuidedStep(null);
+        const fallbackProof =
+          activeGuidedStep !== null
+            ? '【第 6/6 步 · 打样工艺单与整包交付】全流程 6 步已全部走通！右侧已自动打开《打样工艺说明单（Tech Pack）》并带入本项目定稿版本、尺寸公差、材质工艺与潘通对色表。请在右侧勾选「5 项人工确认技术要求清单」后导出 A4 打样单。'
+            : '已在右侧打开《打样工艺说明单（Tech Pack）》，支持 AI 辅助生成打样说明、人工核对 5 项技术要求清单、关联首样/二样实物照片对照及导出 A4 打样单。';
+        const liveProof = await requestLiveDialogue(
+          fallbackProof,
+          '进入第 6 步「发厂打样工艺说明单（Tech Pack）」，右侧已打开打样单，请针对本项目材质、尺寸公差、潘通对色及首样验收给出关键防坑提醒'
+        );
         updateTurn({
           timestamp: '刚刚',
-          thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
+          thinkingSteps: liveProof.steps,
           thinkingCollapsed: true,
-          text:
-            activeGuidedStep !== null
-              ? `【第 6/6 步 · 打样工艺单与整包交付】全流程 6 步已全部走通！\n右侧已自动打开《打样工艺说明单（Tech Pack）》并带入本项目定稿版本、尺寸公差、材质工艺与潘通对色表。请在右侧勾选「5 项人工确认技术要求清单」后导出 A4 打样单，或直接一键导出 300DPI 分层 PSD / 打包全套交付件。`
-              : '已在右侧打开《打样工艺说明单（Tech Pack）》，支持 AI 辅助生成打样说明、人工核对 5 项技术要求清单、关联首样/二样实物照片对照及导出 A4 打样单。',
+          text: liveProof.text,
           quickActions: [
             { label: '打包全套交付件 (ZIP)', action: 'export_zip', primary: true },
             { label: '导出 300DPI 分层 PSD', action: 'export_psd' },
@@ -2102,6 +2196,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         });
       } else {
         let replyText = '';
+        let realThinkingSteps = initialSteps.map((s) => ({ ...s, status: 'done' as const }));
         try {
           const res = await api.aiChat({
             taskId: task.id,
@@ -2110,19 +2205,30 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
             artifactName: task.artifactName,
             dynasty: task.dynasty,
             category: task.category,
-            modelId: routed.pid,
-            modelVersion: selectedSubModelName || undefined,
-            messages: [{ role: 'user', content: text }],
+            modelId: liveKeyProvider?.id || routed.pid,
+            modelVersion: routed.modelVersion || selectedSubModelName || undefined,
+            messages: [...recentChatHistory, { role: 'user', content: text }],
           });
           replyText = res.reply;
-        } catch {
-          replyText = `结合「${task.artifactName}」器物特征，建议保持主色卡（${task.consistency.colorPalette.map((c) => c.name).join('、') || '原器主色'}）与核心纹样比例不变；如需直接改图，点击右侧任意图层或点击「提出修改要求」框选局部即可执行。`;
+          if (res.reasoning) {
+            realThinkingSteps = res.reasoning
+              .split(/\n+/)
+              .map((l) => l.trim())
+              .filter(Boolean)
+              .slice(0, 6)
+              .map((l, idx) => ({ id: `rc-${idx}`, label: l, status: 'done' as const }));
+          }
+        } catch (err) {
+          replyText =
+            liveKeyProvider
+              ? `云端模型调用失败：${err instanceof Error ? err.message : '网络或接口异常'}，请检查模型 Key 与接口配置。`
+              : `结合「${task.artifactName}」器物特征，建议保持主色卡（${task.consistency.colorPalette.map((c) => c.name).join('、') || '原器主色'}）与核心纹样比例不变；如需直接改图，点击右侧任意图层或点击「提出修改要求」框选局部即可执行。`;
         }
         onAiCallCompleted?.();
         const formattedChat = buildGuidedFooter(replyText);
         updateTurn({
           timestamp: '刚刚',
-          thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
+          thinkingSteps: realThinkingSteps,
           thinkingCollapsed: true,
           text: formattedChat.text,
           quickActions: formattedChat.quickActions,
