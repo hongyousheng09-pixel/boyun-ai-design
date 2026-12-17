@@ -716,6 +716,9 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   const isReviewingOthersProject =
     currentUserRole === 'lead' && !isQuickMode && Boolean(currentUserId) && task.assigneeId !== currentUserId;
   const [reviewOnlyMode, setReviewOnlyMode] = useState<boolean>(isReviewingOthersProject);
+  useEffect(() => {
+    setReviewOnlyMode(isReviewingOthersProject);
+  }, [task.id, isReviewingOthersProject]);
   const [showRevisionsDrawer, setShowRevisionsDrawer] = useState(false);
   const [showContextDrawer, setShowContextDrawer] = useState(false);
   const [showKnowledgeDrawer, setShowKnowledgeDrawer] = useState(false);
@@ -863,6 +866,10 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     ) => {
       const includeImage = mode === 'all' || mode === 'image_only';
       const includePrompt = mode === 'all' || mode === 'prompt_only';
+      if (reviewOnlyMode && persistIntoTask) {
+        onNotify('当前为审阅防误改模式，已阻止写入设计师项目；如需亲自引入请先点顶部「审阅防误改 · 切换编辑」');
+        return;
+      }
 
       if (includeImage && payload.image) {
         setAttachedImage({ url: payload.image, label: `知识库 · ${payload.title}` });
@@ -1490,6 +1497,10 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
     // Element Pinning Mode on Artifact photo (Word Step 01!)
     if (pinMode && activeTab?.kind === 'image') {
+      if (reviewOnlyMode) {
+        onNotify('当前为审阅防误改模式，不会改动设计师的文物标注；如需编辑请先点顶部「切换编辑」');
+        return;
+      }
       const existingPins = task.elementPins || [];
       const nextNum = existingPins.length + 1;
       const defaultName = `核心纹样元素 #${nextNum}`;
@@ -1579,6 +1590,10 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     simplify?: number;
     removeBg?: boolean;
   }) => {
+    if (reviewOnlyMode) {
+      onNotify('当前为审阅防误改模式，已阻止重绘线稿；如需亲自修改请先点顶部「审阅防误改 · 切换编辑」');
+      return;
+    }
     if (!activeTab || activeTab.kind !== 'image' || regeneratingLineart) return;
     const style = override?.style ?? lineartStyle;
     const simplify = override?.simplify ?? lineartSimplify;
@@ -1704,6 +1719,10 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     attached?: { url: string; label: string } | null;
     guidedStepIdx?: number | null;
   }) => {
+    if (reviewOnlyMode) {
+      onNotify('当前为审阅防误改模式，已拦截直接生图/改稿操作；如需亲自代改，请先点顶部「审阅防误改 · 切换编辑」');
+      return;
+    }
     const text = opts.prompt.trim();
     if (!text || isThinking) return;
 
@@ -2570,6 +2589,11 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   };
 
   const handleUploadLocalImage = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (reviewOnlyMode) {
+      e.target.value = '';
+      onNotify('当前为审阅防误改模式，已阻止上传覆盖项目素材；如需亲自修改请先点顶部「切换编辑」');
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
@@ -2792,7 +2816,29 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           >
             <MessageSquare className="w-3.5 h-3.5" />
             批注与送审
-            {openRevisions.length > 0 && (
+            {/* Supervisor Review-Only Protection Banner */}
+          {reviewOnlyMode && (
+            <div className="px-4 py-2 bg-[#FEF3C7] border-b border-[#F59E0B]/30 flex items-center justify-between gap-2 text-[11.5px]">
+              <div className="flex items-center gap-1.5 text-[#92400E] font-medium truncate">
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-[#D97706]" />
+                <span className="truncate">
+                  审阅防误改已锁定：原图只读，画布点选或输入仅发修改意见
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setReviewOnlyMode(false);
+                  onNotify('已切换为「接管编辑」模式，改稿前系统仍会自动备份快照');
+                }}
+                className="px-2 py-0.5 rounded-md bg-white hover:bg-[#FFFBEB] text-[#92400E] border border-[#F59E0B]/40 text-[11px] font-medium shrink-0 cursor-pointer"
+              >
+                切为编辑
+              </button>
+            </div>
+          )}
+
+          {openRevisions.length > 0 && (
               <span className="px-1.5 py-0.2 rounded-full text-[10px] font-medium bg-[#EFF6FF] text-[#2563EB]">
                 {openRevisions.length}
               </span>
@@ -2837,6 +2883,28 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           }`}
         >
           {/* Unresolved Supervisor / Museum Review Feedback Banner */}
+          {/* Supervisor Review-Only Protection Banner */}
+          {reviewOnlyMode && (
+            <div className="px-4 py-2 bg-[#FEF3C7] border-b border-[#F59E0B]/30 flex items-center justify-between gap-2 text-[11.5px]">
+              <div className="flex items-center gap-1.5 text-[#92400E] font-medium truncate">
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-[#D97706]" />
+                <span className="truncate">
+                  审阅防误改已锁定：原图只读，画布点选或输入仅发修改意见
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setReviewOnlyMode(false);
+                  onNotify('已切换为「接管编辑」模式，改稿前系统仍会自动备份快照');
+                }}
+                className="px-2 py-0.5 rounded-md bg-white hover:bg-[#FFFBEB] text-[#92400E] border border-[#F59E0B]/40 text-[11px] font-medium shrink-0 cursor-pointer"
+              >
+                切为编辑
+              </button>
+            </div>
+          )}
+
           {openRevisions.length > 0 && (
             <div className="px-4 py-2 bg-[#FFFBEB] border-b border-[#F59E0B]/25 flex items-center justify-between gap-2 text-[11.5px]">
               <div className="flex items-center gap-1.5 text-[#B45309] font-medium truncate">
@@ -2956,9 +3024,21 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                       )}
 
                       {/* Proactive Post-Upload / Next-Step Action Chips */}
-                      {turn.quickActions && turn.quickActions.length > 0 && (
+                      {turn.quickActions && turn.quickActions.length > 0 && (() => {
+                        const EDIT_ONLY_ACTIONS = new Set([
+                          'dispatch_prompt_generate',
+                          'workflow_start',
+                          'workflow_next',
+                          'lineart',
+                          'concept',
+                        ]);
+                        const visibleActions = reviewOnlyMode
+                          ? turn.quickActions.filter((qa) => !EDIT_ONLY_ACTIONS.has(qa.action))
+                          : turn.quickActions;
+                        if (visibleActions.length === 0) return null;
+                        return (
                         <div className="flex flex-wrap gap-1.5 pt-1">
-                          {turn.quickActions.map((qa) => (
+                          {visibleActions.map((qa) => (
                             <button
                               key={qa.label}
                               type="button"
@@ -3013,7 +3093,8 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                             </button>
                           ))}
                         </div>
-                      )}
+                        );
+                      })()}
 
                       {/* Compact Refined Image Output Strip (matching Codex thumbnail aesthetics!) */}
                       {turn.outputs && turn.outputs.length > 0 && (
@@ -3250,12 +3331,20 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                     <div ref={plusMenuRef} className="relative">
                       <button
                         type="button"
-                        title="设计动作与专业工坊"
-                        onClick={() => setShowPlusMenu((v) => !v)}
+                        title={reviewOnlyMode ? '审阅防误改模式下已锁定生图菜单' : '设计动作与专业工坊'}
+                        onClick={() => {
+                          if (reviewOnlyMode) {
+                            onNotify('当前为审阅防误改模式，仅支持批注提意见；如需调用 AI 生图请先点顶部「切换编辑」');
+                            return;
+                          }
+                          setShowPlusMenu((v) => !v);
+                        }}
                         className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                          showPlusMenu
-                            ? 'bg-[#171717] text-white'
-                            : 'text-[#6B7280] hover:text-[#171717] hover:bg-black/[0.05]'
+                          reviewOnlyMode
+                            ? 'text-[#D1D5DB] cursor-not-allowed'
+                            : showPlusMenu
+                              ? 'bg-[#171717] text-white'
+                              : 'text-[#6B7280] hover:text-[#171717] hover:bg-black/[0.05]'
                         }`}
                       >
                         <Plus className="w-4 h-4" />
@@ -3378,9 +3467,19 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
                     <button
                       type="button"
-                      title="上传参考图"
-                      onClick={() => uploadInputRef.current?.click()}
-                      className="w-7 h-7 rounded-full flex items-center justify-center text-[#6B7280] hover:text-[#171717] hover:bg-black/[0.05] transition-colors cursor-pointer"
+                      title={reviewOnlyMode ? '审阅防误改模式下已锁定上传' : '上传参考图'}
+                      onClick={() => {
+                        if (reviewOnlyMode) {
+                          onNotify('当前为审阅防误改模式，已锁定上传；如需修改项目请先点顶部「切换编辑」');
+                          return;
+                        }
+                        uploadInputRef.current?.click();
+                      }}
+                      className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors ${
+                        reviewOnlyMode
+                          ? 'text-[#D1D5DB] cursor-not-allowed'
+                          : 'text-[#6B7280] hover:text-[#171717] hover:bg-black/[0.05] cursor-pointer'
+                      }`}
                     >
                       <Paperclip className="w-3.5 h-3.5" />
                     </button>
@@ -3526,13 +3625,17 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                         }
                       }}
                       className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
-                        selectMode
-                          ? 'bg-[#2563EB] text-white'
-                          : 'bg-[#EFF6FF] text-[#2563EB] hover:bg-[#DBEAFE]'
+                        reviewOnlyMode
+                          ? selectMode
+                            ? 'bg-[#D97706] text-white'
+                            : 'bg-[#FEF3C7] text-[#B45309] hover:bg-[#FDE68A]'
+                          : selectMode
+                            ? 'bg-[#2563EB] text-white'
+                            : 'bg-[#EFF6FF] text-[#2563EB] hover:bg-[#DBEAFE]'
                       }`}
                     >
                       <SquareDashedMousePointer className="w-3.5 h-3.5" />
-                      提出修改要求
+                      {reviewOnlyMode ? '定点批注提意见' : '提出修改要求'}
                     </button>
                     {activeTab.tag === '文物原图' && (
                       <button
@@ -4754,28 +4857,29 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                     <div className="flex items-center justify-end gap-2">
                       {!rev.resolved && (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (reviewOnlyMode) setReviewOnlyMode(false);
-                              setShowRevisionsDrawer(false);
-                              const matchedLayer =
-                                activeTab?.kind === 'image' && rev.boundRegion
-                                  ? activeTab.layers.find((l) => l.name === rev.boundRegion) || null
-                                  : null;
-                              void executeDesignPrompt({
-                                prompt: rev.boundRegion
-                                  ? `按审阅意见修改「${rev.boundRegion}」：${rev.content}`
-                                  : `按审阅意见修改：${rev.content}`,
-                                explicitIntent: 'inpaint',
-                                targetImageUrl: activeTab?.kind === 'image' ? activeTab.imageUrl : undefined,
-                                targetLayer: matchedLayer,
-                              });
-                            }}
-                            className="text-[11.5px] font-medium text-white bg-[#135B56] hover:bg-[#0B4A47] px-2.5 py-1 rounded-lg cursor-pointer"
-                          >
-                            一键让 AI 改稿
-                          </button>
+                          {!reviewOnlyMode && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowRevisionsDrawer(false);
+                                const matchedLayer =
+                                  activeTab?.kind === 'image' && rev.boundRegion
+                                    ? activeTab.layers.find((l) => l.name === rev.boundRegion) || null
+                                    : null;
+                                void executeDesignPrompt({
+                                  prompt: rev.boundRegion
+                                    ? `按审阅意见修改「${rev.boundRegion}」：${rev.content}`
+                                    : `按审阅意见修改：${rev.content}`,
+                                  explicitIntent: 'inpaint',
+                                  targetImageUrl: activeTab?.kind === 'image' ? activeTab.imageUrl : undefined,
+                                  targetLayer: matchedLayer,
+                                });
+                              }}
+                              className="text-[11.5px] font-medium text-white bg-[#135B56] hover:bg-[#0B4A47] px-2.5 py-1 rounded-lg cursor-pointer"
+                            >
+                              一键让 AI 改稿
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
