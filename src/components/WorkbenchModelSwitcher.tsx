@@ -256,8 +256,8 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
         }}
         title={
           isAutoRouted
-            ? `已按「${autoRouteReason || '当前环节'}」自动匹配最适模型（点击可临时切换）`
-            : '当前为手动指定模型，进入下一步将自动切回推荐模型'
+            ? `已按「${autoRouteReason || '当前环节'}」自动匹配最适模型（点击可手动指定并锁定）`
+            : '已锁定你手动选择的模型，后续不会自动切换（点此可更换或恢复自动）'
         }
         className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs transition-all cursor-pointer select-none ${
           open
@@ -281,9 +281,13 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
           {activeLabel}
         </span>
         <span className="text-[11px] text-[#8C877E] font-normal shrink-0">{thinkingEffort}</span>
-        {isAutoRouted && (
+        {isAutoRouted ? (
           <span className="px-1.5 py-0.2 rounded-full bg-[#E9F3F1] text-[#135B56] text-[9.5px] font-medium shrink-0">
             自动
+          </span>
+        ) : (
+          <span className="px-1.5 py-0.2 rounded-full bg-[#F4F4F5] text-[#525252] text-[9.5px] font-medium shrink-0">
+            已锁定
           </span>
         )}
         <ChevronDown

@@ -162,28 +162,32 @@ const GUIDED_WORKFLOW_STEPS: GuidedWorkflowStepDef[] = [
     shortTitle: '轮廓线稿提取',
     fullTitle: '特征锁定与轮廓线稿提取',
     nextButtonLabel: '满意，进入下一步：生成概念主方案',
-    autoPrompt: (t) => `结合「${t.artifactName}」提取干净闭合轮廓线稿，拆分为独立透明线稿图层`,
+    autoPrompt: (t) =>
+      `严格依据文物原图「${t.artifactName}」提取高精度黑白白描轮廓线稿与核心纹样线，纯白纸底、纯黑均匀闭合线条，无阴影、无色块、无渐变、无任何文字或界面边框`,
   },
   {
     id: 'concept',
     shortTitle: '概念主方案',
     fullTitle: '概念主方案生成与像素分层',
     nextButtonLabel: '满意，进入下一步：生成同源三视图',
-    autoPrompt: (t) => `基于上一步确认的轮廓线稿与主色卡，生成「${t.title}」概念主方案并拆出独立器物图层`,
+    autoPrompt: (t) =>
+      `基于「${t.artifactName}」经典器型轮廓与核心纹样，设计「${t.title}」高端博物馆文创成品棚拍主方案（品类：${t.category}，材质工艺：${t.materials?.join('、') || '传统精工材质'}），暖米白石材展台自然柔光产品摄影，8K高清真实材质质感，严禁出现任何文字、标签、UI界面或流程图表`,
   },
   {
     id: 'multiview',
     shortTitle: '同源多视角三视图',
     fullTitle: '同源多视角三视图（正/侧/俯/拆解）',
     nextButtonLabel: '满意，进入下一步：延展配套包装礼盒',
-    autoPrompt: (t) => `锁定已确认主方案的器型与釉色比例，输出「${t.title}」同源多视角三视图并逐件分层`,
+    autoPrompt: (t) =>
+      `严格锁定「${t.title}」主方案的器型比例、纹样与色卡，生成工业设计同源多视角三视图（正视图、侧视图、背视图及俯视细节），纯白无影棚拍背景，严禁出现任何文字排版、UI卡片或流程图`,
   },
   {
     id: 'packaging',
     shortTitle: '配套包装礼盒',
     fullTitle: '配套包装礼盒与内托方案',
     nextButtonLabel: '满意，进入下一步：审核定稿与送审',
-    autoPrompt: (t) => `延续主方案纹样与色卡，延展「${t.title}」配套特种纸烫金礼盒与内托方案`,
+    autoPrompt: (t) =>
+      `延续「${t.title}」主方案纹样与色卡，设计配套高端博物馆文创特种纸烫金天地盖礼盒包装与定制开槽内托实拍效果图，暖石台柔和商业棚拍光影，8K真实纸张与烫金工艺细节，严禁出现任何UI界面、按钮或信息图表`,
   },
   {
     id: 'review',
@@ -201,6 +205,9 @@ const GUIDED_WORKFLOW_STEPS: GuidedWorkflowStepDef[] = [
   },
 ];
 
+const IMAGE_ANTI_UI_SUFFIX =
+  '；严格输出纯产品设计实拍图或纯黑白白描线稿，画面中严禁出现任何网页UI界面、步骤流程图、文字说明卡片、按钮、信息图表或宣传海报排版';
+
 type WorkflowControlCommand = 'start' | 'next' | 'redo' | 'stop' | null;
 
 /**
@@ -217,8 +224,12 @@ function detectWorkflowControl(rawText: string, activeStepIndex: number | null):
     return 'stop';
   }
 
-  // 2. Explicit start full workflow from Step 1
-  if (/(走|开启|开始|启动|执行|跑|来一遍|帮我走).{0,6}(全流程|完整流程|全链路|全部流程|整套流程)|^(全流程|完整流程|一步一步来|按流程走|从头开始设计)[吧！!。]*$/.test(t)) {
+  // 2. Explicit start full workflow from Step 1 (covers "走全流程" / "按 6 步文创设计全流程从第 1 步开始..." / "开启6步全流程")
+  if (
+    /(走|按|开启|开始|启动|执行|跑|来一遍|帮我走|从头).{0,16}(全流程|完整流程|全链路|全部流程|整套流程|6\s*步|六步)|^(全流程|完整流程|一步一步来|按流程走|从头开始设计)[吧！!。]*$/i.test(
+      t
+    )
+  ) {
     return 'start';
   }
 
@@ -689,15 +700,32 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   const [showPlusMenu, setShowPlusMenu] = useState(false);
   const [showTabPicker, setShowTabPicker] = useState(false);
 
-  // Model & routing state
-  const [thinkingEffort, setThinkingEffort] = useState<ThinkingEffort>('High');
-  const [autoRouteEnabled, setAutoRouteEnabled] = useState(true);
+  // Model & routing state (persists user's manual model lock so auto-route NEVER overrides a manual pick!)
+  const savedManualPref = (() => {
+    try {
+      const raw = localStorage.getItem('boyun_manual_model_pref');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  })();
+  const [thinkingEffort, setThinkingEffort] = useState<ThinkingEffort>(
+    savedManualPref?.effort || 'High'
+  );
+  const [autoRouteEnabled, setAutoRouteEnabled] = useState<boolean>(!savedManualPref);
   const [selectedModelId, setSelectedModelId] = useState<ModelId>(() => {
+    if (savedManualPref?.providerId && models.some((m) => m.id === savedManualPref.providerId && m.enabled)) {
+      return savedManualPref.providerId as ModelId;
+    }
     const rule = routingRules.find((r) => r.id === initialStage);
     return rule?.primaryModelId || models[0]?.id || 'jimeng';
   });
-  const [selectedSubModelName, setSelectedSubModelName] = useState<string>('');
-  const [selectedDisplayLabel, setSelectedDisplayLabel] = useState<string>('');
+  const [selectedSubModelName, setSelectedSubModelName] = useState<string>(
+    savedManualPref?.modelVersion || ''
+  );
+  const [selectedDisplayLabel, setSelectedDisplayLabel] = useState<string>(
+    savedManualPref?.displayLabel || ''
+  );
 
   // Right canvas inspector state
   const [zoom, setZoom] = useState(100);
@@ -991,15 +1019,15 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
   const [autoRouteReason, setAutoRouteReason] = useState<string>('当前环节');
 
-  const routeModelForIntent = (intent: string, forceAuto = false) => {
-    if (!autoRouteEnabled && !forceAuto) {
+  const routeModelForIntent = (intent: string) => {
+    if (!autoRouteEnabled) {
       const m = models.find((x) => x.id === selectedModelId) || models[0];
       return {
         pid: (m?.id || 'jimeng') as ModelId,
         modelVersion: selectedSubModelName || m?.apiConfig?.modelVersion || '',
-        label: selectedDisplayLabel || selectedSubModelName || m?.apiConfig?.modelVersion || m?.name || '即梦 Seedream',
+        label: selectedDisplayLabel || selectedSubModelName || m?.apiConfig?.modelVersion || m?.name || '当前所选模型',
         effort: thinkingEffort,
-        reason: '手动指定模型',
+        reason: '已锁定手动模型',
       };
     }
 
@@ -1134,9 +1162,6 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     setSelectedDisplayLabel(resolvedLabel);
     setThinkingEffort(preset.effort);
     setAutoRouteReason(`${preset.reason}${fallbackReasonSuffix}`);
-    if (forceAuto && !autoRouteEnabled) {
-      setAutoRouteEnabled(true);
-    }
 
     return {
       pid: resolvedPid,
@@ -1756,7 +1781,11 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     let effectivePrompt = text;
     let intent = opts.explicitIntent;
 
-    if (!intent && !opts.region && !opts.targetLayer) {
+    if (activeGuidedStep !== null && GUIDED_WORKFLOW_STEPS[activeGuidedStep]) {
+      setGuidedStep(activeGuidedStep);
+      intent = intent || GUIDED_WORKFLOW_STEPS[activeGuidedStep].id;
+      effectivePrompt = GUIDED_WORKFLOW_STEPS[activeGuidedStep].autoPrompt(task);
+    } else if (!intent && !opts.region && !opts.targetLayer) {
       const cmd = detectWorkflowControl(text, workflowStepIndexRef.current);
       if (cmd === 'stop') {
         setGuidedStep(null);
@@ -1831,8 +1860,8 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
       }
     }
 
-    // When advancing to a new guided workflow step, automatically switch to that step's best-fit model!
-    const routed = routeModelForIntent(intent, activeGuidedStep !== null);
+    // Respect user's manual model choice; only auto-route when autoRouteEnabled is true!
+    const routed = routeModelForIntent(intent);
     const sourceUrl =
       opts.attached?.url ||
       opts.targetImageUrl ||
@@ -1927,12 +1956,18 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           modelVersion: chatModelVer,
           systemInstruction:
             `你是博韵云创博物馆文创 AI 设计助手（当前项目：${task.title}，博物馆：${task.museum}，文物原型：${task.artifactName}，核心色卡：${task.consistency.colorPalette.map((c) => `${c.name}(${c.hex})`).join('、') || '原器主色'}）。` +
-            `设计师刚执行了画布操作：${actionContext}。请直接以专业文创设计总监口吻回应设计师本次操作，给出具体、有针对性的工艺/视觉反馈与下一步建议（120~260字，自然精炼，严禁套用模板废话）。`,
+            (guidedStepMeta
+              ? `当前正在执行平台内置 6 步全流程的第 ${activeGuidedStep! + 1}/6 步「${guidedStepMeta.fullTitle}」，右侧画布已实时产出该步成果（${actionContext}）。请严格围绕这一步的实际画布成果给出简洁、专业的工艺/视觉点评（100~180字），绝对不要另起炉灶自创其他步骤编号或让用户选 A/B/C 方向。`
+              : `设计师刚执行了画布操作：${actionContext}。请直接以专业文创设计总监口吻回应设计师本次操作，给出具体、有针对性的工艺/视觉反馈与下一步建议（120~240字，自然精炼，严禁套用模板废话）。`),
           messages: [
             ...recentChatHistory,
             {
               role: 'user',
-              content: targetBadge ? `[选中图层：${targetBadge}] ${text}` : text,
+              content: guidedStepMeta
+                ? `请点评刚刚完成的第 ${activeGuidedStep! + 1}/6 步「${guidedStepMeta.fullTitle}」画布成果（需求：${effectivePrompt}）`
+                : targetBadge
+                  ? `[选中图层：${targetBadge}] ${text}`
+                  : text,
             },
           ],
         });
@@ -2000,7 +2035,9 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                 { id: 't1', label: `继承项目上下文（${task.museum} · 主色卡与参考约束）`, status: 'running' },
             {
               id: 't2',
-              label: `自动切换至 ${routed.label}（${routed.effort}）生成高清成果`,
+              label: autoRouteEnabled
+                ? `自动切换至 ${routed.label}（${routed.effort}）生成高清成果`
+                : `使用已锁定模型 ${routed.label}（${routed.effort}）生成高清成果`,
               status: 'running',
             },
                 { id: 't3', label: '实时执行像素级图像分层并更新右侧画布', status: 'running' },
@@ -2047,7 +2084,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         const res = await api.aiLineart({
           taskId: task.id,
           modelId: routed.pid,
-          modelVersion: selectedSubModelName || undefined,
+          modelVersion: routed.modelVersion || undefined,
           sourceImageUrl: sourceUrl,
           style: lineartStyle,
           denoise: lineartSimplify,
@@ -2167,7 +2204,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         const res = await api.aiInpaint({
           taskId: task.id,
           modelId: routed.pid,
-          modelVersion: selectedSubModelName || undefined,
+          modelVersion: routed.modelVersion || undefined,
           sourceImageUrl: sourceUrl,
           prompt: targetBadge ? `[${targetBadge}] ${text}` : text,
           keepPrompt: task.consistency.immutableElements.join('；') || '其余未选图层纹样与结构保持不变',
@@ -2228,11 +2265,12 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           isCloudReturnedNew ? undefined : { layers: updatedLayers, width: w, height: h }
         );
       } else if (intent === 'multiview') {
+        const mvPrompt = `${effectivePrompt}${IMAGE_ANTI_UI_SUFFIX}`;
         const res = await api.aiGenerate({
           taskId: task.id,
           modelId: routed.pid,
-          modelVersion: selectedSubModelName || undefined,
-          prompt: `同源多视角三视图（正视图、侧视图、背视图），锁定主方案器型与纹样：${text}`,
+          modelVersion: routed.modelVersion || undefined,
+          prompt: mvPrompt,
           styleTag: '同源三视图',
           fallbackImage: task.multiviewImage || masterConcept?.image || sourceUrl,
         });
@@ -2246,7 +2284,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           modelId: routed.pid,
           author: currentUserName,
           timestamp: '刚刚',
-          note: text,
+          note: effectivePrompt,
         };
         onUpdateTask({ ...task, multiviewImage: outUrl, versions: [snap, ...(task.versions || [])] });
         onAiCallCompleted?.();
@@ -2256,7 +2294,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           tag: '三视图',
           imageUrl: outUrl,
           beforeUrl: masterConcept?.image,
-          prompt: text,
+          prompt: effectivePrompt,
         };
         const liveMv = await requestLiveDialogue(
           '已锁定当前主方案器型与釉色比例生成同源三视图，并在右侧实时拆解为逐件独立透明图层（隐藏纯白背景即可核对每一件器物）。',
@@ -2273,11 +2311,12 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         });
         openImageInRightPane(card);
       } else if (intent === 'packaging') {
+        const pkgPrompt = `${effectivePrompt}${IMAGE_ANTI_UI_SUFFIX}`;
         const res = await api.aiGenerate({
           taskId: task.id,
           modelId: routed.pid,
-          modelVersion: selectedSubModelName || undefined,
-          prompt: `配套文创包装礼盒设计（延续主方案色卡与核心纹样）：${text}`,
+          modelVersion: routed.modelVersion || undefined,
+          prompt: pkgPrompt,
           styleTag: '包装礼盒',
           fallbackImage: task.packagingImage || masterConcept?.image || sourceUrl,
         });
@@ -2286,12 +2325,12 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           id: `v-pkg-${Date.now()}`,
           version: `v${(task.versions?.length || 0) + 1}.0`,
           stage: 'deepen' as DesignStage,
-          title: `包装方案 · ${text.slice(0, 10)}`,
+          title: `包装方案 · ${task.title.slice(0, 10)}`,
           image: outUrl,
           modelId: routed.pid,
           author: currentUserName,
           timestamp: '刚刚',
-          note: text,
+          note: effectivePrompt,
         };
         onUpdateTask({ ...task, packagingImage: outUrl, versions: [snap, ...(task.versions || [])] });
         onAiCallCompleted?.();
@@ -2301,7 +2340,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           tag: '包装',
           imageUrl: outUrl,
           beforeUrl: masterConcept?.image,
-          prompt: text,
+          prompt: effectivePrompt,
         };
         const livePkg = await requestLiveDialogue(
           '已生成配套包装礼盒方案，盒盖、开放内托与内置器物已在右侧拆为独立透明图层，可逐层显隐核对或点选改色。',
@@ -2319,11 +2358,16 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         openImageInRightPane(card);
       } else if (intent === 'concept') {
         const curatedStudyMain = matchedStudy ? studyImages(matchedStudy, 'main').main : '';
+        const isMetaOrShortPrompt =
+          effectivePrompt.length < 22 || /全流程|流程|下一步|确认|继续/.test(effectivePrompt);
+        const conceptVisualPrompt = isMetaOrShortPrompt
+          ? `${masterConcept?.prompt || `${task.dynasty || ''}「${task.artifactName}」灵感${task.category}文创产品棚拍设计，材质：${task.materials?.join('、') || '精工材质'}`}，用户补充要求：${effectivePrompt}${IMAGE_ANTI_UI_SUFFIX}`
+          : `${effectivePrompt}${IMAGE_ANTI_UI_SUFFIX}`;
         const res = await api.aiGenerate({
           taskId: task.id,
           modelId: routed.pid,
-          modelVersion: selectedSubModelName || undefined,
-          prompt: effectivePrompt,
+          modelVersion: routed.modelVersion || undefined,
+          prompt: conceptVisualPrompt,
           styleTag: task.category,
           fallbackImage: curatedStudyMain || masterConcept?.image || task.artifactImage,
         });
@@ -3057,7 +3101,9 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                                   });
                                 } else if (qa.action === 'workflow_start') {
                                   void executeDesignPrompt({
-                                    prompt: '按 6 步文创设计全流程从第 1 步开始，每步做完先给我确认',
+                                    prompt: '开启 6 步文创设计全流程（从第 1 步轮廓线稿提取开始，每步确认后再推进）',
+                                    explicitIntent: 'lineart',
+                                    guidedStepIdx: 0,
                                   });
                                 } else if (qa.action === 'workflow_next') {
                                   void executeDesignPrompt({ prompt: '可以，进入下一步' });
@@ -3363,7 +3409,9 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                               icon: <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />,
                               run: () =>
                                 void executeDesignPrompt({
-                                  prompt: '帮我走全流程，每一步做完停下来给我确认',
+                                  prompt: '开启 6 步文创设计全流程（从第 1 步轮廓线稿提取开始，每步确认后再推进）',
+                                  explicitIntent: 'lineart',
+                                  guidedStepIdx: 0,
                                 }),
                             },
                             {
@@ -3501,13 +3549,30 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                         thinkingEffort={thinkingEffort}
                         isAutoRouted={autoRouteEnabled}
                         autoRouteReason={autoRouteReason}
-                        onResetAutoRoute={() => setAutoRouteEnabled(true)}
+                        onResetAutoRoute={() => {
+                          setAutoRouteEnabled(true);
+                          try {
+                            localStorage.removeItem('boyun_manual_model_pref');
+                          } catch {
+                            // ignore
+                          }
+                          onNotify('已恢复按环节自动匹配推荐模型');
+                        }}
                         onSelectModel={(pid, mVer, dispLabel, eff) => {
                           setSelectedModelId(pid);
                           setSelectedSubModelName(mVer);
                           setSelectedDisplayLabel(dispLabel);
                           setThinkingEffort(eff);
                           setAutoRouteEnabled(false);
+                          try {
+                            localStorage.setItem(
+                              'boyun_manual_model_pref',
+                              JSON.stringify({ providerId: pid, modelVersion: mVer, displayLabel: dispLabel, effort: eff })
+                            );
+                          } catch {
+                            // ignore
+                          }
+                          onNotify(`已锁定使用「${dispLabel}（${eff}）」，后续环节不会自动切换`);
                         }}
                         onOpenModelCenter={() => onJumpToModels?.()}
                       />
