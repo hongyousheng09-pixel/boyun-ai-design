@@ -1,5 +1,89 @@
 import { writePsd, type Layer, type Psd } from 'ag-psd';
 import type { DesignTask } from '../types';
+import type { RealDecomposedLayer } from './imageLayerEngine';
+
+export async function buildPsdFromRealLayers(options: {
+  layers: RealDecomposedLayer[];
+  projectTitle: string;
+  task?: DesignTask;
+  sizePx?: number;
+  dpi?: number;
+}): Promise<{ buffer: ArrayBuffer; layerCount: number; width: number; height: number }> {
+  const size = options.sizePx || 1536;
+  const dpi = options.dpi || 300;
+  const children: Layer[] = [];
+
+  for (const rl of options.layers) {
+    if (!rl.dataUrl) continue;
+    try {
+      const img = await loadImg(rl.dataUrl);
+      const cvs = document.createElement('canvas');
+      cvs.width = size;
+      cvs.height = size;
+      const ctx = cvs.getContext('2d')!;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      const sc = Math.min(size / (img.naturalWidth || size), size / (img.naturalHeight || size));
+      const dw = (img.naturalWidth || size) * sc;
+      const dh = (img.naturalHeight || size) * sc;
+      ctx.drawImage(img, (size - dw) / 2, (size - dh) / 2, dw, dh);
+      children.push({
+        name: rl.name,
+        canvas: cvs,
+        left: 0,
+        top: 0,
+        opacity: rl.opacity,
+        blendMode: rl.blendMode,
+        hidden: !rl.visible,
+      });
+    } catch {
+      // skip
+    }
+  }
+
+  // Render composite thumbnail strictly from visible real layers
+  const composite = document.createElement('canvas');
+  composite.width = size;
+  composite.height = size;
+  const cctx = composite.getContext('2d')!;
+  cctx.fillStyle = '#FFFFFF';
+  cctx.fillRect(0, 0, size, size);
+  for (const ch of children) {
+    if (!ch.hidden && ch.canvas) {
+      cctx.save();
+      cctx.globalAlpha = ch.opacity ?? 1;
+      if (ch.blendMode === 'multiply') cctx.globalCompositeOperation = 'multiply';
+      cctx.drawImage(ch.canvas, 0, 0);
+      cctx.restore();
+    }
+  }
+
+  const psd: Psd = {
+    width: size,
+    height: size,
+    channels: 3,
+    bitsPerChannel: 8,
+    colorMode: 3,
+    canvas: composite,
+    imageResources: {
+      resolutionInfo: {
+        horizontalResolution: dpi,
+        horizontalResolutionUnit: 'PPI',
+        widthUnit: 'Inches',
+        verticalResolution: dpi,
+        verticalResolutionUnit: 'PPI',
+        heightUnit: 'Inches',
+      },
+    },
+    children,
+  };
+  return {
+    buffer: writePsd(psd, { generateThumbnail: true }),
+    layerCount: children.length,
+    width: size,
+    height: size,
+  };
+}
 
 export interface PsdLayerSelection {
   artifact: boolean;

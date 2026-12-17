@@ -639,7 +639,9 @@ app.put('/api/tasks/:id', requireAuth, (req, res) => {
   }
   const prevPayload = JSON.parse(existing.payload_json);
   const currentRev = Number(prevPayload._rev || 0);
-  if (req.body?._rev !== undefined && Number(req.body._rev) < currentRev) {
+  const isDifferentUser =
+    prevPayload._lastUpdatedBy && prevPayload._lastUpdatedBy !== req.user.id;
+  if (req.body?._rev !== undefined && Number(req.body._rev) < currentRev && isDifferentUser) {
     return res.status(409).json({
       error: '该项目刚刚已被其他同事更新，请刷新最新方案后再保存，避免覆盖他人改动',
       latestTask: prevPayload,
@@ -663,6 +665,7 @@ app.put('/api/tasks/:id', requireAuth, (req, res) => {
     status: nextStatus,
     stage: nextStage,
     _rev: currentRev + 1,
+    _lastUpdatedBy: req.user.id,
   };
   db.prepare(
     `UPDATE tasks
@@ -1613,23 +1616,88 @@ app.post('/api/ai/inpaint', requireAuth, async (req, res) => {
   });
 });
 
-// 4. Stage 01 Lineart extraction persistence + log
+// 4. Stage 01 REAL AI Semantic Lineart Extraction (calls live multimodal/img2img model first, local contour fallback only when no Key is configured)
 app.post('/api/ai/lineart', requireAuth, async (req, res) => {
-  const { taskId, style = 'vector', denoise = 68, localLineartDataUrl = '' } = req.body || {};
+  const {
+    taskId,
+    modelId = 'liblib',
+    modelVersion,
+    sourceImageUrl = '',
+    style = 'vector',
+    denoise = 68,
+    prompt = '',
+    localLineartDataUrl = '',
+  } = req.body || {};
   const started = Date.now();
   const taskRow = taskId ? db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId) : null;
   const taskAccessErr = assertTaskAccess(req, taskRow);
   if (taskAccessErr) return res.status(403).json({ error: taskAccessErr });
 
-  const resolved = resolveExecutionKey(req.user.id, 'liblib');
-  const guardErr = enforceModelEnabledAndQuota(req, resolved);
-  if (guardErr) return res.status(guardErr.status).json({ error: guardErr.error });
   const taskObj = taskRow ? JSON.parse(taskRow.payload_json) : null;
 
-  let resultUrl = '';
-  let executionMode = 'local_engine';
+  // Resolve requested model first, or auto-fallback to any enabled image model with a live API Key!
+  const candidateIds = [modelId, 'liblib', 'jimeng', 'chatgpt', 'doubao'].filter(
+    (v, i, arr) => Boolean(v) && arr.indexOf(v) === i
+  );
+  let resolved = resolveExecutionKey(req.user.id, modelId);
+  if (!resolved?.activeKey) {
+    for (const cid of candidateIds) {
+      const cand = resolveExecutionKey(req.user.id, cid);
+      if (cand?.model?.enabled && cand?.activeKey) {
+        resolved = cand;
+        break;
+      }
+    }
+  }
+  const guardErr = enforceModelEnabledAndQuota(req, resolved);
+  if (guardErr) return res.status(guardErr.status).json({ error: guardErr.error });
+  const execResolved = resolved && modelVersion ? { ...resolved, modelVersion } : resolved;
 
-  if (localLineartDataUrl) {
+  let resultUrl = '';
+  let executionMode = 'local_contour';
+  let errorMsg = '';
+
+  const stylePromptMap = {
+    vector: '标准文创白描矢量线稿：外轮廓线条加粗闭合、内部纹样结构线条清晰均匀、主次分明',
+    minimal: '极简文创压铸线稿：只保留完整闭合的主体轮廓与核心装饰大纹样，彻底简化琐碎肌理',
+    fine: '精细工笔白描线稿：完整还原器物外轮廓与全部雕刻/彩绘纹样细节，线条干净流畅',
+  };
+  const semanticLineartPrompt = [
+    '将参考文物/产品图语义重绘为专业博物馆文创黑白白描线稿（flat 2D black and white cultural-creative vector lineart illustration）。',
+    stylePromptMap[style] || stylePromptMap.vector,
+    '严格要求：1）纯白背景（#FFFFFF），彻底去除拍摄背景、桌面阴影、高光反光与明暗渐变；',
+    '2）外轮廓线必须 100% 完整闭合连续，绝不可因高光而断线；',
+    '3）内部纹样（如莲瓣、饕餮、山水、卷草等）按完整对称结构清晰勾勒，零杂点零噪点，可直接导入 Illustrator/Procreate 描线开模。',
+    prompt ? `补充要求：${prompt}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  // 1) Prioritize LIVE Cloud AI Image-to-Image Semantic Lineart whenever any API Key is configured!
+  if (execResolved?.activeKey) {
+    try {
+      const srcPath = sourceImageUrl || taskObj?.artifactImage || '';
+      const sourceBuf = srcPath ? readLocalAssetBuffer(srcPath) : null;
+      if (sourceBuf) {
+        const live = await executeLiveInpaint({
+          resolved: execResolved,
+          sourceBuffer: sourceBuf,
+          maskBuffer: null,
+          prompt: semanticLineartPrompt,
+          keepPrompt: '严格保持原器物轮廓比例与核心纹样布局不变，输出纯白底黑白闭合线稿',
+        });
+        if (live?.imageUrl) {
+          resultUrl = live.imageUrl;
+          executionMode = 'live';
+        }
+      }
+    } catch (err) {
+      errorMsg = err?.message || '云端 AI 线稿模型调用失败';
+    }
+  }
+
+  // 2) Fallback to local chroma-vector + closed-silhouette contour engine when no cloud key is available
+  if (!resultUrl && localLineartDataUrl) {
     const saved = saveDataUrlToUploads(localLineartDataUrl, 'lineart');
     if (saved) resultUrl = saved;
   }
@@ -1639,6 +1707,8 @@ app.post('/api/ai/lineart', requireAuth, async (req, res) => {
 
   if (taskObj) {
     taskObj.lineartImage = resultUrl;
+    taskObj._rev = Number(taskObj._rev || 0) + 1;
+    taskObj._lastUpdatedBy = req.user.id;
     db.prepare(
       `UPDATE tasks SET payload_json = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`
     ).run(JSON.stringify(taskObj), taskObj.id);
@@ -1650,17 +1720,29 @@ app.post('/api/ai/lineart', requireAuth, async (req, res) => {
     userName: req.user.name,
     taskId: taskObj?.id || '',
     taskTitle: taskObj?.title || '',
-    action: `线稿提取 (${style})`,
-    modelId: 'liblib',
-    keySource: resolved?.keySource || 'local_fallback',
+    action: `语义白描线稿 (${style})`,
+    modelId: execResolved?.model?.id || modelId,
+    keySource: execResolved?.keySource || 'local_fallback',
     executionMode,
     status: 'success',
     latencyMs,
-    promptSummary: `风格=${style} 去噪=${denoise}%`,
+    promptSummary: `风格=${style} 简化=${denoise}%`,
     resultUrl,
+    errorMessage: errorMsg,
   });
 
-  res.json({ resultUrl, task: taskObj, executionMode, latencyMs });
+  res.json({
+    resultUrl,
+    task: taskObj,
+    executionMode,
+    latencyMs,
+    notice:
+      executionMode === 'live'
+        ? `已由云端 ${execResolved?.model?.shortName || modelId} 完成语义级文创白描线稿重绘`
+        : errorMsg
+          ? `云端线稿模型暂未连通（${errorMsg}），已使用本地色度闭合轮廓算法预览；请检查模型中心 Key`
+          : '当前未配置云端图像模型 Key，已用本地色度+闭合轮廓算法生成基础线稿；前往「模型中心」填入即梦 / Liblib / GPT Key 后可由 AI 按文物语义重绘出完整闭合的专业文创白描线稿',
+  });
 });
 
 // Production SPA serving (for Baota Linux Panel / single-process deployment)

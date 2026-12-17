@@ -416,8 +416,12 @@ export const api = {
 
   aiLineart: (payload: {
     taskId: string;
+    modelId?: ModelId;
+    modelVersion?: string;
+    sourceImageUrl?: string;
     style: string;
     denoise: number;
+    prompt?: string;
     localLineartDataUrl?: string;
   }) =>
     apiFetch<{
@@ -425,5 +429,6 @@ export const api = {
       task: DesignTask | null;
       executionMode: string;
       latencyMs: number;
+      notice?: string;
     }>('/api/ai/lineart', { method: 'POST', body: JSON.stringify(payload) }),
 };
