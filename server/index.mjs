@@ -22,10 +22,12 @@ import {
   verifyPassword,
 } from './crypto.mjs';
 import {
+  executeLiveAgentOrchestrate,
   executeLiveArtifactVision,
   executeLiveChat,
   executeLiveImageGeneration,
   executeLiveInpaint,
+  executeLiveVisionDetectLayers,
   fetchProviderLiveModels,
   saveDataUrlToUploads,
   testProviderConnectivity,
@@ -1601,6 +1603,237 @@ app.post('/api/ai/analyze-artifact', requireAuth, async (req, res) => {
   }
 });
 
+// Helper: resolve an image-capable provider with a live API key (auto-borrows chatgpt/jimeng/liblib when user locked a text-only LLM like DeepSeek!)
+function resolveImageProvider(userId, preferredModelId, preferredModelVersion) {
+  const isTextOnlyModel = (res) => {
+    const ver = String(res?.modelVersion || '').toLowerCase();
+    const ep = String(res?.endpoint || '').toLowerCase();
+    return /deepseek/.test(ver) || /deepseek/.test(ep);
+  };
+  const first = resolveExecutionKey(userId, preferredModelId);
+  if (first?.activeKey && !isTextOnlyModel({ ...first, modelVersion: preferredModelVersion || first.modelVersion })) {
+    return preferredModelVersion ? { ...first, modelVersion: preferredModelVersion } : first;
+  }
+  const fallbackOrder = ['chatgpt', 'jimeng', 'liblib', 'doubao', 'roco'];
+  for (const pid of fallbackOrder) {
+    const cand = resolveExecutionKey(userId, pid);
+    if (cand?.model?.enabled && cand?.activeKey && !isTextOnlyModel(cand)) {
+      return pid === 'chatgpt' ? { ...cand, modelVersion: 'gpt-image-2.6' } : cand;
+    }
+  }
+  return first && preferredModelVersion ? { ...first, modelVersion: preferredModelVersion } : first;
+}
+
+// Helper: resolve a multimodal Vision-capable LLM provider (prefers chatgpt / gpt-6.3-astra)
+function resolveVisionLlmProvider(userId, preferredModelId, preferredModelVersion) {
+  const isNonVision = (ver, ep) => /deepseek|image|dall|flux|seedream/i.test(`${ver || ''} ${ep || ''}`);
+  const first = resolveExecutionKey(userId, preferredModelId);
+  const firstVer = preferredModelVersion || first?.modelVersion || '';
+  if (first?.activeKey && !isNonVision(firstVer, first.endpoint)) {
+    return { ...first, modelVersion: firstVer };
+  }
+  for (const pid of ['chatgpt', 'doubao', 'jimeng']) {
+    const cand = resolveExecutionKey(userId, pid);
+    if (cand?.model?.enabled && cand?.activeKey && !isNonVision(cand.modelVersion, cand.endpoint)) {
+      return pid === 'chatgpt' ? { ...cand, modelVersion: 'gpt-6.3-astra' } : cand;
+    }
+  }
+  if (first?.activeKey) return preferredModelVersion ? { ...first, modelVersion: preferredModelVersion } : first;
+  for (const pid of ['chatgpt', 'doubao', 'jimeng']) {
+    const cand = resolveExecutionKey(userId, pid);
+    if (cand?.model?.enabled && cand?.activeKey) return cand;
+  }
+  return first;
+}
+
+// 0.5 True Multimodal Design Agent Orchestrator (actually SEES canvas image & understands real human language!)
+app.post('/api/ai/orchestrate', requireAuth, async (req, res) => {
+  const {
+    taskId,
+    taskTitle = '',
+    museum = '',
+    artifactName = '',
+    dynasty = '',
+    category = '',
+    materials = [],
+    constraints = '',
+    colorPalette = [],
+    immutableElements = [],
+    activeImageUrl = '',
+    activeTabTitle = '',
+    hasMasterImage = false,
+    selectedPartName = '',
+    knowledgeRefTitle = '',
+    knowledgeRefPrompt = '',
+    workflowStepIndex = null,
+    messages = [],
+    modelId = 'chatgpt',
+    modelVersion,
+  } = req.body || {};
+
+  const started = Date.now();
+  const resolved = resolveVisionLlmProvider(req.user.id, modelId, modelVersion);
+  if (!resolved?.activeKey) {
+    return res.json({ executionMode: 'local_fallback', decision: null });
+  }
+  const guardErr = enforceModelEnabledAndQuota(req, resolved);
+  if (guardErr) return res.status(guardErr.status).json({ error: guardErr.error });
+
+  let activeImageBuffer = null;
+  let activeImageMime = 'image/jpeg';
+  if (activeImageUrl) {
+    try {
+      activeImageBuffer = readLocalAssetBuffer(activeImageUrl);
+      if (/\.png($|\?)/i.test(activeImageUrl)) activeImageMime = 'image/png';
+      else if (/\.webp($|\?)/i.test(activeImageUrl)) activeImageMime = 'image/webp';
+    } catch {
+      activeImageBuffer = null;
+    }
+  }
+
+  const paletteStr = Array.isArray(colorPalette)
+    ? colorPalette.map((c) => `${c.name}(${c.hex})`).join('、')
+    : '';
+  const systemPrompt =
+    `你是「博韵云创」博物馆文创 AI 设计总控智能体。你不仅能听懂设计师的自然中文表达，还能**亲眼看到当前画布上的图稿**并调用后台专业图像引擎执行真实操作。\n` +
+    `【当前项目上下文】\n` +
+    `- 项目名称：${taskTitle}\n` +
+    `- 馆藏与文物：${museum} · ${dynasty}「${artifactName}」\n` +
+    `- 品类与材质：${category} ｜ ${(materials || []).join('、')}\n` +
+    `- 工艺约束：${constraints || '保留文物核心造型与纹样神韵'}\n` +
+    `- 锁定色卡：${paletteStr || '原器主色'}\n` +
+    `- 不可变元素：${(immutableElements || []).join('；') || '核心器型轮廓与主纹样比例'}\n` +
+    `- 当前画布图稿：${activeTabTitle || '当前图稿'}${hasMasterImage ? '（项目已有锁定主基准图）' : ''}\n` +
+    (selectedPartName ? `- 设计师当前已选中局部/部件：「${selectedPartName}」\n` : '') +
+    (knowledgeRefTitle ? `- 已引入知识库参考：「${knowledgeRefTitle}」（${knowledgeRefPrompt.slice(0, 120)}）\n` : '') +
+    (workflowStepIndex !== null ? `- 当前处于引导步骤第 ${Number(workflowStepIndex) + 1} 步\n` : '') +
+    `\n【严格决策规则】请根据设计师最新一句话的真实意图，选择**最精准的一个 action**：\n` +
+    `1. "chat"：设计师在提问、探讨思路、让你点评画布配色/比例/造型/工艺、询问建议，或者还没决定画图时——**必须选 chat，绝对不要瞎出图**！结合你亲眼看到的画布图稿直接给出专业、具体、说人话的回复。\n` +
+    `2. "detect_parts"：设计师想让你识别/选中画面中的文物部件或各个独立器物以便局部修改（如“帮我识别一下部件”“把每个壶选出来”“选中底座”“识别可改区域”）时选此项。\n` +
+    `3. "lineart"：设计师明确要提取/重绘黑白轮廓线稿、白描稿、矢量描线图时选此项。\n` +
+    `4. "concept"：设计师明确要生成全新的文创产品正式效果图/主方案（或换大风格重新出图）时选此项。\n` +
+    `5. "multiview"：设计师明确要生成正视图/侧视图/背视图/俯视图/三视图时选此项（将强制锚定主基准图像素）。\n` +
+    `6. "exploded"：设计师明确要生成拆分组合图、结构拆解图、爆炸分解图（展示各部件装配结构）时选此项（强制锚定主基准图像素）。\n` +
+    `7. "packaging"：设计师明确要生成配套礼盒包装图、天地盖/内托效果图时选此项（强制锚定主基准图像素，盒内器物必须与主方案完全一致）。\n` +
+    `8. "batch_suite"：设计师明确要求“一键出套图”“把三视图、拆分图和包装一起出了”时选此项。\n` +
+    `9. "inpaint"：设计师要对当前画布图做**局部或整体改稿**（改颜色、换釉色、改器型比例、加金边、简化纹样、去杂物、修改已选中的某个部件等）时选此项——基于当前画布图执行像素级重绘。\n` +
+    `10. "review" / "proofing"：汇总送审资料包 / 生成打样工艺单（Tech Pack）。\n` +
+    `\n【出图提示词铁律】只要 action 需要生图/改图，你的 imagePrompt 必须：\n` +
+    `- 具体描述画面视觉细节、材质质感、构图布光，且**明确强调与参考图保持造型、纹样、比例、色卡高度一致**；\n` +
+    `- 严禁包含“走全流程”“确认”“步骤”等流程词，严禁生成任何 UI 界面、流程图、海报文字或按钮！\n` +
+    `\n请**仅输出一个合法 JSON 对象**（不要 Markdown 代码块或任何多余说明）：\n` +
+    `{"thought":["1. 观察与意图理解...","2. 一致性与执行决策..."],"reply":"直接给设计师看的专业自然回复(60-180字，若将出图请简洁说明你要怎么画/怎么保持一致)","action":"chat|detect_parts|lineart|concept|multiview|exploded|packaging|batch_suite|inpaint|review|proofing","imagePrompt":"仅出图/改图时填写高质量中文视觉提示词","keepPrompt":"必须保持不变的核心器型/纹样/配色","referenceRole":"artifact|master|active|knowledge_ref","segmentHint":"仅detect_parts时填写识别重点"}`;
+
+  try {
+    const out = await executeLiveAgentOrchestrate({
+      resolved,
+      systemPrompt,
+      messages,
+      activeImageBuffer,
+      activeImageMime,
+    });
+    const latencyMs = Date.now() - started;
+    recordAiCallLog({
+      userId: req.user.id,
+      userName: req.user.name,
+      taskId: taskId || '',
+      taskTitle,
+      action: `智能体决策(${out?.decision?.action || 'chat'})`,
+      modelId: resolved.model.id,
+      keySource: resolved.keySource || 'company',
+      executionMode: 'live',
+      status: 'success',
+      latencyMs,
+      promptSummary: messages[messages.length - 1]?.content || '',
+      errorMessage: '',
+    });
+    res.json({
+      executionMode: 'live',
+      modelUsed: out.modelUsed,
+      decision: out.decision,
+      latencyMs,
+    });
+  } catch (err) {
+    const latencyMs = Date.now() - started;
+    res.json({
+      executionMode: 'live_error',
+      errorMessage: err?.message || '智能体推理超时或失败',
+      decision: null,
+      latencyMs,
+    });
+  }
+});
+
+// 0.6 AI Vision Artifact / Object Part Detection for Click-to-Select Local Inpainting!
+app.post('/api/ai/detect-parts', requireAuth, async (req, res) => {
+  const { taskId, imageUrl = '', instruction = '', modelId = 'chatgpt', modelVersion } = req.body || {};
+  const started = Date.now();
+  if (!imageUrl) return res.status(400).json({ error: '缺少待识别图片地址' });
+
+  const resolved = resolveVisionLlmProvider(req.user.id, modelId, modelVersion);
+  if (!resolved?.activeKey) {
+    return res.status(400).json({ error: '请先在模型中心配置支持视觉识别的大模型 Key（如 GPT-6.3 Astra）' });
+  }
+  const guardErr = enforceModelEnabledAndQuota(req, resolved);
+  if (guardErr) return res.status(guardErr.status).json({ error: guardErr.error });
+
+  const imgBuf = readLocalAssetBuffer(imageUrl);
+  if (!imgBuf) return res.status(404).json({ error: '无法读取画布图片文件' });
+  const mime = /\.png($|\?)/i.test(imageUrl)
+    ? 'image/png'
+    : /\.webp($|\?)/i.test(imageUrl)
+      ? 'image/webp'
+      : 'image/jpeg';
+
+  try {
+    const detected = await executeLiveVisionDetectLayers({
+      resolved,
+      imageBuffer: imgBuf,
+      mimeType: mime,
+      instruction,
+    });
+    const parts = (detected?.objects || [])
+      .filter((o) => Array.isArray(o?.box) && o.box.length === 4)
+      .slice(0, 12)
+      .map((o, idx) => {
+        const x1 = Math.max(0, Math.min(98, Number(o.box[0]) / 10));
+        const y1 = Math.max(0, Math.min(98, Number(o.box[1]) / 10));
+        const x2 = Math.max(x1 + 3, Math.min(100, Number(o.box[2]) / 10));
+        const y2 = Math.max(y1 + 3, Math.min(100, Number(o.box[3]) / 10));
+        return {
+          id: `part-${Date.now()}-${idx}`,
+          name: String(o.name || `部件 ${idx + 1}`).trim(),
+          kind: o.kind === 'detail' ? 'detail' : 'object',
+          box: {
+            x: Number(x1.toFixed(2)),
+            y: Number(y1.toFixed(2)),
+            w: Number((x2 - x1).toFixed(2)),
+            h: Number((y2 - y1).toFixed(2)),
+          },
+        };
+      });
+
+    const latencyMs = Date.now() - started;
+    recordAiCallLog({
+      userId: req.user.id,
+      userName: req.user.name,
+      taskId: taskId || '',
+      taskTitle: 'AI 识别选中文物部件',
+      action: `AI 识别部件(${parts.length}处)`,
+      modelId: resolved.model.id,
+      keySource: resolved.keySource || 'company',
+      executionMode: 'live',
+      status: 'success',
+      latencyMs,
+      promptSummary: instruction || '识别画面独立器物与可修改部件',
+      errorMessage: '',
+    });
+    res.json({ ok: true, parts, modelUsed: detected?.modelUsed, latencyMs });
+  } catch (err) {
+    res.status(502).json({ error: err?.message || 'AI 部件识别失败，请稍后重试' });
+  }
+});
+
 // 1. Cultural Creative Chat & Prompt Assistant (ChatGPT / Doubao)
 app.post('/api/ai/chat', requireAuth, async (req, res) => {
   const {
@@ -1679,7 +1912,7 @@ app.post('/api/ai/chat', requireAuth, async (req, res) => {
   res.json({ reply, reasoning, executionMode, keySource, latencyMs, errorMessage: errorMsg || undefined });
 });
 
-// 2. Stage 02 Real Concept Image Generation
+// 2. Stage 02 Real Concept / Multiview / Exploded / Packaging Image Generation (with Pixel-Conditioned Reference Locking!)
 app.post('/api/ai/generate', requireAuth, async (req, res) => {
   const {
     taskId,
@@ -1690,6 +1923,8 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
     aspectRatio = '1:1',
     styleTag = 'AI 生成方案',
     fallbackImage = '',
+    referenceImageUrl = '',
+    styleRefImageUrl = '',
   } = req.body || {};
 
   const started = Date.now();
@@ -1697,24 +1932,68 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
   const taskAccessErr = assertTaskAccess(req, taskRow);
   if (taskAccessErr) return res.status(403).json({ error: taskAccessErr });
 
-  const baseResolved = resolveExecutionKey(req.user.id, modelId);
-  const guardErr = enforceModelEnabledAndQuota(req, baseResolved);
+  const resolved = resolveImageProvider(req.user.id, modelId, modelVersion);
+  const guardErr = enforceModelEnabledAndQuota(req, resolved);
   if (guardErr) return res.status(guardErr.status).json({ error: guardErr.error });
-  const resolved = baseResolved && modelVersion ? { ...baseResolved, modelVersion } : baseResolved;
   const taskObj = taskRow ? JSON.parse(taskRow.payload_json) : null;
 
   let resultUrl = '';
   let executionMode = 'local_engine';
+  let referenceConditioned = false;
   let errorMsg = '';
 
-  try {
-    const live = await executeLiveImageGeneration({ resolved, prompt, negativePrompt, aspectRatio });
-    if (live?.imageUrl) {
-      resultUrl = live.imageUrl;
-      executionMode = 'live';
+  const refBuf = referenceImageUrl ? readLocalAssetBuffer(referenceImageUrl) : null;
+  const styleBuf = styleRefImageUrl ? readLocalAssetBuffer(styleRefImageUrl) : null;
+
+  if (resolved?.activeKey) {
+    try {
+      const live = await executeLiveImageGeneration({
+        resolved,
+        prompt,
+        negativePrompt,
+        aspectRatio,
+        referenceBuffer: refBuf,
+        styleRefBuffer: styleBuf,
+      });
+      if (live?.imageUrl) {
+        resultUrl = live.imageUrl;
+        executionMode = 'live';
+        referenceConditioned = Boolean(live.referenceConditioned);
+      }
+    } catch (err) {
+      errorMsg = err?.message || '云端生图接口调用失败';
+      executionMode = 'live_error';
     }
-  } catch (err) {
-    errorMsg = err?.message || '第三方生图接口调用失败';
+  }
+
+  // If user configured a real API key and the call failed, report honestly instead of pretending the unchanged original photo is a new design!
+  if (executionMode === 'live_error') {
+    const latencyMs = Date.now() - started;
+    recordAiCallLog({
+      userId: req.user.id,
+      userName: req.user.name,
+      taskId: taskObj?.id || '',
+      taskTitle: taskObj?.title || '',
+      action: styleTag || '概念生图',
+      modelId: resolved?.model?.id || modelId,
+      keySource: resolved?.keySource || 'company',
+      executionMode: 'live_error',
+      status: 'error',
+      latencyMs,
+      promptSummary: prompt,
+      resultUrl: '',
+      errorMessage: errorMsg,
+    });
+    return res.json({
+      variant: null,
+      task: taskObj,
+      executionMode: 'live_error',
+      referenceConditioned: false,
+      keySource: resolved?.keySource || 'company',
+      latencyMs,
+      errorMessage: errorMsg,
+      notice: `云端生图失败：${errorMsg}`,
+    });
   }
 
   if (!resultUrl) {
@@ -1724,10 +2003,10 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
   const seed = Math.floor(10000000 + Math.random() * 89999999);
   const variant = {
     id: `c-${Date.now()}`,
-    title: `${resolved?.model?.shortName || modelId} · ${executionMode === 'live' ? '云端实出方案' : '本地预演方案'} #${(taskObj?.concepts?.length || 0) + 1}`,
+    title: `${styleTag} #${(taskObj?.concepts?.length || 0) + 1}`,
     styleTag,
     image: resultUrl,
-    modelId,
+    modelId: resolved?.model?.id || modelId,
     prompt,
     seed,
     aspectRatio,
@@ -1735,10 +2014,8 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
     isMaster: false,
     notes:
       executionMode === 'live'
-        ? `由 ${resolved?.model?.name}（${resolved?.keySource === 'personal' ? '个人 Key' : '公司池 Key'}）实时推理生成`
-        : errorMsg
-          ? `远端接口未连通（${errorMsg}），已生成本地预览方案；在模型中心配置有效 Key 后将真实生图`
-          : '当前引擎尚未配置 API Key，已生成本地预览方案；在模型中心填入 Key 后即可真实调用云端生图',
+        ? `${referenceConditioned ? '已锁定参考图像素一致生成 · ' : ''}由 ${resolved?.model?.name}（${resolved?.modelVersion || '生图引擎'}）实时生成`
+        : '当前引擎尚未配置 API Key，已展示本地预演方案；在模型中心填入 Key 后即可真实调用云端生图',
   };
 
   if (taskObj) {
@@ -1754,8 +2031,8 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
     userName: req.user.name,
     taskId: taskObj?.id || '',
     taskTitle: taskObj?.title || '',
-    action: '概念生图',
-    modelId,
+    action: `${styleTag || '概念生图'}${referenceConditioned ? '(图生图锁一致)' : ''}`,
+    modelId: resolved?.model?.id || modelId,
     keySource: resolved?.keySource || 'local_fallback',
     executionMode,
     status: 'success',
@@ -1769,9 +2046,15 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
     variant,
     task: taskObj,
     executionMode,
+    referenceConditioned,
     keySource: resolved?.keySource || 'local_fallback',
     latencyMs,
-    notice: errorMsg || (executionMode === 'live' ? '云端模型已实时生成' : '未配置该引擎 API Key，已生成本地预演结果'),
+    notice:
+      executionMode === 'live'
+        ? referenceConditioned
+          ? '已锚定参考图像素完成高一致性生图'
+          : '云端模型已实时生成'
+        : '未配置该引擎 API Key，已生成本地预演结果',
   });
 });
 
@@ -1794,10 +2077,9 @@ app.post('/api/ai/inpaint', requireAuth, async (req, res) => {
   const taskAccessErr = assertTaskAccess(req, taskRow);
   if (taskAccessErr) return res.status(403).json({ error: taskAccessErr });
 
-  const baseResolved = resolveExecutionKey(req.user.id, modelId);
-  const guardErr = enforceModelEnabledAndQuota(req, baseResolved);
+  const resolved = resolveImageProvider(req.user.id, modelId, modelVersion);
+  const guardErr = enforceModelEnabledAndQuota(req, resolved);
   if (guardErr) return res.status(guardErr.status).json({ error: guardErr.error });
-  const resolved = baseResolved && modelVersion ? { ...baseResolved, modelVersion } : baseResolved;
   const taskObj = taskRow ? JSON.parse(taskRow.payload_json) : null;
 
   let resultUrl = '';
@@ -1908,23 +2190,10 @@ app.post('/api/ai/lineart', requireAuth, async (req, res) => {
 
   const taskObj = taskRow ? JSON.parse(taskRow.payload_json) : null;
 
-  // Resolve requested model first, or auto-fallback to any enabled image model with a live API Key!
-  const candidateIds = [modelId, 'liblib', 'jimeng', 'chatgpt', 'doubao'].filter(
-    (v, i, arr) => Boolean(v) && arr.indexOf(v) === i
-  );
-  let resolved = resolveExecutionKey(req.user.id, modelId);
-  if (!resolved?.activeKey) {
-    for (const cid of candidateIds) {
-      const cand = resolveExecutionKey(req.user.id, cid);
-      if (cand?.model?.enabled && cand?.activeKey) {
-        resolved = cand;
-        break;
-      }
-    }
-  }
+  const resolved = resolveImageProvider(req.user.id, modelId, modelVersion);
   const guardErr = enforceModelEnabledAndQuota(req, resolved);
   if (guardErr) return res.status(guardErr.status).json({ error: guardErr.error });
-  const execResolved = resolved && modelVersion ? { ...resolved, modelVersion } : resolved;
+  const execResolved = resolved;
 
   let resultUrl = '';
   let executionMode = 'local_contour';

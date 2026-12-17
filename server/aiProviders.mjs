@@ -411,7 +411,7 @@ export async function executeLiveChat({ resolved, systemPrompt, messages }) {
     : [];
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), (timeoutSec || 30) * 1000);
+  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 65, 65) * 1000);
   const sendChatRequest = async (modelToUse) => {
     const resp = await fetch(chatUrl, {
       method: 'POST',
@@ -469,6 +469,194 @@ export async function executeLiveChat({ resolved, systemPrompt, messages }) {
           : '';
     if (!reply && !reasoning) throw new Error('模型未返回有效文本');
     return { reply: reply || reasoning, reasoning };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * True Multimodal Design Agent Orchestrator:
+ * Sees the active canvas image + full conversation + project context + selected layer/region,
+ * genuinely understands the designer's intent, and returns a structured action plan (chat,
+ * segment_layers, lineart, concept, multiview, exploded, packaging, inpaint, batch_suite, review, proofing).
+ */
+export async function executeLiveAgentOrchestrate({
+  resolved,
+  systemPrompt,
+  messages,
+  activeImageBuffer,
+  activeImageMime = 'image/jpeg',
+}) {
+  if (!resolved?.activeKey) return null;
+  const { endpoint, activeKey, modelVersion, timeoutSec } = resolved;
+  const chatUrl = await assertSafeOutboundUrlResolved(resolveCompatibleRoute(endpoint, '/chat/completions'));
+
+  let chosenModel =
+    modelVersion && !/image|dall/i.test(modelVersion)
+      ? modelVersion
+      : resolved.model?.id === 'chatgpt'
+        ? 'gpt-6.3-astra'
+        : modelVersion || 'gpt-6.3-astra';
+  if (chosenModel === 'deepseek-v4') chosenModel = 'deepseek-v4-pro';
+  if (chosenModel === 'deepseek-v4-1-flash') chosenModel = 'deepseek-flash';
+
+  const supportsVision = !/deepseek/i.test(chosenModel);
+
+  const safeHistory = Array.isArray(messages)
+    ? messages
+        .filter((m) => m && typeof m === 'object' && typeof m.content === 'string')
+        .slice(-14)
+        .map((m) => ({
+          role: m.role === 'assistant' ? 'assistant' : 'user',
+          content: m.content.slice(0, 2500),
+        }))
+    : [];
+
+  // Attach the active canvas image to the latest user message so the LLM ACTUALLY SEES what is on screen!
+  const apiMessages = [
+    { role: 'system', content: String(systemPrompt || '').slice(0, 5000) },
+    ...safeHistory,
+  ];
+  if (supportsVision && activeImageBuffer && apiMessages.length > 1) {
+    const lastIdx = apiMessages.length - 1;
+    const lastMsg = apiMessages[lastIdx];
+    if (lastMsg.role === 'user') {
+      const dataUri = `data:${activeImageMime};base64,${activeImageBuffer.toString('base64')}`;
+      apiMessages[lastIdx] = {
+        role: 'user',
+        content: [
+          { type: 'text', text: String(lastMsg.content) },
+          { type: 'image_url', image_url: { url: dataUri } },
+        ],
+      };
+    }
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 65, 65) * 1000);
+  try {
+    const resp = await fetch(chatUrl, {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${activeKey}`,
+      },
+      body: JSON.stringify({
+        model: chosenModel,
+        messages: apiMessages,
+        temperature: 0.35,
+      }),
+      signal: controller.signal,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data?.error?.message || `智能体编排接口返回 HTTP ${resp.status}`);
+    }
+    const msg = data?.choices?.[0]?.message || {};
+    const raw = String(msg.content || '').trim();
+    const reasoning = String(msg.reasoning_content || msg.reasoning || '').trim();
+    const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      return {
+        decision: {
+          action: 'chat',
+          reply: raw || reasoning,
+          thought: reasoning ? reasoning.split(/\n+/).slice(0, 5) : [],
+        },
+        modelUsed: chosenModel,
+      };
+    }
+    const parsed = JSON.parse(jsonMatch[0]);
+    return {
+      decision: {
+        action: String(parsed.action || 'chat'),
+        reply: String(parsed.reply || '').trim(),
+        thought: Array.isArray(parsed.thought)
+          ? parsed.thought.map((x) => String(x).trim()).filter(Boolean).slice(0, 6)
+          : reasoning
+            ? reasoning.split(/\n+/).map((s) => s.trim()).filter(Boolean).slice(0, 5)
+            : [],
+        imagePrompt: parsed.imagePrompt ? String(parsed.imagePrompt).trim() : '',
+        keepPrompt: parsed.keepPrompt ? String(parsed.keepPrompt).trim() : '',
+        referenceRole: parsed.referenceRole ? String(parsed.referenceRole).trim() : 'master',
+        segmentHint: parsed.segmentHint ? String(parsed.segmentHint).trim() : '',
+      },
+      modelUsed: chosenModel,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Vision Semantic Object / Part Bounding-Box Detector:
+ * Identifies EVERY distinct object / separable component in the canvas image with Chinese labels
+ * and [x1, y1, x2, y2] normalized 0..1000 boxes for OpenCV GrabCut true-transparent layer extraction!
+ */
+export async function executeLiveVisionDetectLayers({
+  resolved,
+  imageBuffer,
+  mimeType = 'image/jpeg',
+  instruction = '',
+}) {
+  if (!resolved?.activeKey || !imageBuffer) return null;
+  const { endpoint, activeKey, modelVersion, timeoutSec } = resolved;
+  const chatUrl = await assertSafeOutboundUrlResolved(resolveCompatibleRoute(endpoint, '/chat/completions'));
+  const dataUri = `data:${mimeType};base64,${imageBuffer.toString('base64')}`;
+
+  const visionModel =
+    modelVersion && !/image|dall|deepseek/i.test(modelVersion)
+      ? modelVersion
+      : 'gpt-6.3-astra';
+
+  const promptText =
+    `你是专业的 Photoshop 图像图层拆解视觉引擎。请仔细观察这张文创设计图，找出画面中**每一个独立的前景器物或主要可拆部件**（不包含纯背景/展台）。\n` +
+    (instruction ? `设计师额外要求：${instruction}\n` : '') +
+    `规则：\n` +
+    `1. 如果画面里有多个壶、多个杯子、多视角三视图里的各个视角、或器物+礼盒+配件，必须把**每一个**独立物体分别单独框出来（例如「左侧青花茶壶」「中部茶杯」「右侧茶杯」「配套天地盖礼盒」或「正视图器物」「侧视图器物」「俯视图器物」）。\n` +
+    `2. 如果画面里只有一个复杂单体器物（如一只龙形器物、一个花瓶+底座），可以拆出其最清晰的主要物理部件（如「器身主体」「木质底座」或「龙身主体」「盖钮」），每个框必须紧贴物体边缘、尽量避免无意义碎块。\n` +
+    `3. 坐标严格使用 0~1000 归一化整数 [x1, y1, x2, y2]（x1<x2, y1<y2），最多返回 10 个最核心的独立图层。\n` +
+    `仅输出一个合法 JSON 对象（不要 Markdown 围栏或多余解释）：\n` +
+    `{"objects":[{"name":"清晰的中文部件名称(4-14字)","kind":"object","box":[x1,y1,x2,y2]}]}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 60, 60) * 1000);
+  try {
+    const resp = await fetch(chatUrl, {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${activeKey}`,
+      },
+      body: JSON.stringify({
+        model: visionModel,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: promptText },
+              { type: 'image_url', image_url: { url: dataUri } },
+            ],
+          },
+        ],
+        temperature: 0.2,
+      }),
+      signal: controller.signal,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data?.error?.message || `视觉拆层识别返回 HTTP ${resp.status}`);
+    }
+    const raw = String(data?.choices?.[0]?.message?.content || '').trim();
+    const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) return { objects: [], modelUsed: visionModel };
+    const parsed = JSON.parse(jsonMatch[0]);
+    const objects = Array.isArray(parsed?.objects) ? parsed.objects : [];
+    return { objects, modelUsed: visionModel };
   } finally {
     clearTimeout(timer);
   }
@@ -550,7 +738,14 @@ export async function executeLiveArtifactVision({ resolved, imageBuffer, mimeTyp
  * Real text-to-image / img2img call for OpenAI / Ark (即梦/豆包) / Liblib / Roco-AI.
  * Returns { imageUrl } persisted in /uploads/, or null if no API key configured.
  */
-export async function executeLiveImageGeneration({ resolved, prompt, aspectRatio = '1:1', negativePrompt = '' }) {
+export async function executeLiveImageGeneration({
+  resolved,
+  prompt,
+  aspectRatio = '1:1',
+  negativePrompt = '',
+  referenceBuffer = null,
+  styleRefBuffer = null,
+}) {
   if (!resolved?.activeKey) return null;
   const { model, endpoint, activeKey, activeSecret, modelVersion, workflowDeepenId, timeoutSec } = resolved;
   await assertSafeOutboundUrlResolved(endpoint);
@@ -558,7 +753,7 @@ export async function executeLiveImageGeneration({ resolved, prompt, aspectRatio
   const size = sizeMap[aspectRatio] || '1024x1024';
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 90, 90) * 1000);
+  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 120, 120) * 1000);
   try {
     if (model.id === 'liblib') {
       const signedUrl = buildLiblibSignedUrl(endpoint, activeKey, activeSecret);
@@ -573,6 +768,7 @@ export async function executeLiveImageGeneration({ resolved, prompt, aspectRatio
             negativePrompt: String(negativePrompt || '').slice(0, 2000),
             aspectRatio,
             imgCount: 1,
+            sourceImageBase64: referenceBuffer ? referenceBuffer.toString('base64') : undefined,
           },
         }),
         signal: controller.signal,
@@ -583,13 +779,8 @@ export async function executeLiveImageGeneration({ resolved, prompt, aspectRatio
       if (!remoteUrl) {
         throw new Error(`Liblib 任务已提交（ID: ${data?.data?.generateUuid || '异步'}），请检查 Workflow ID 配置`);
       }
-      return { imageUrl: await downloadRemoteImageToUploads(remoteUrl, 'liblib') };
+      return { imageUrl: await downloadRemoteImageToUploads(remoteUrl, 'liblib'), referenceConditioned: Boolean(referenceBuffer) };
     }
-
-    // OpenAI / Volcengine Ark / SiliconFlow / OpenRouter / One-API / Custom REST image generation
-    const imageUrlEndpoint = await assertSafeOutboundUrlResolved(
-      resolveCompatibleRoute(endpoint, '/images/generations')
-    );
 
     const resolveImgModel = () => {
       if (modelVersion && /image|dall|flux|seedream|wanx|sd|kolors|cogview/i.test(modelVersion)) {
@@ -599,17 +790,79 @@ export async function executeLiveImageGeneration({ resolved, prompt, aspectRatio
       return modelVersion || 'doubao-seedream-4-5';
     };
 
+    const chosenImgModel = resolveImgModel();
+    const isGptImage = /^gpt-image/i.test(chosenImgModel);
+    const fullPrompt = negativePrompt
+      ? `${String(prompt || '').slice(0, 3500)}（严禁出现：${String(negativePrompt).slice(0, 500)}）`
+      : String(prompt || '').slice(0, 4000);
+
+    // REAL PIXEL-CONDITIONED IMAGE-TO-IMAGE via /images/edits when referenceBuffer is present!
+    // Solves "图像一致性不足" at the root: Multiview / Exploded / Packaging / Concept ALL see the EXACT Master Image pixels!
+    if (referenceBuffer && (model.id === 'chatgpt' || model.apiConfig?.protocol === 'openai_compat' || isGptImage)) {
+      const editUrl = await assertSafeOutboundUrlResolved(
+        resolveCompatibleRoute(endpoint, '/images/edits')
+      );
+      const sendConditionedEdit = async (useModel, attachStyle) => {
+        const form = new FormData();
+        form.append('model', useModel);
+        form.append('prompt', fullPrompt);
+        if (attachStyle && styleRefBuffer) {
+          form.append('image[]', new Blob([referenceBuffer], { type: 'image/png' }), 'master_ref.png');
+          form.append('image[]', new Blob([styleRefBuffer], { type: 'image/png' }), 'style_ref.png');
+        } else {
+          form.append('image', new Blob([referenceBuffer], { type: 'image/png' }), 'master_ref.png');
+        }
+        const resp = await fetch(editUrl, {
+          method: 'POST',
+          redirect: 'error',
+          headers: { Authorization: `Bearer ${activeKey}` },
+          body: form,
+          signal: controller.signal,
+        });
+        const data = await resp.json().catch(() => ({}));
+        return { resp, data };
+      };
+
+      try {
+        let { resp, data } = await sendConditionedEdit(chosenImgModel, Boolean(styleRefBuffer));
+        if (!resp.ok && styleRefBuffer) {
+          ({ resp, data } = await sendConditionedEdit(chosenImgModel, false));
+        }
+        if (!resp.ok && chosenImgModel === 'gpt-image-2.6') {
+          ({ resp, data } = await sendConditionedEdit('gpt-image-1', false));
+        }
+        if (resp.ok) {
+          const item = data?.data?.[0];
+          if (item?.b64_json) {
+            const saved = saveDataUrlToUploads(`data:image/png;base64,${item.b64_json}`, model.id);
+            if (saved) return { imageUrl: saved, referenceConditioned: true };
+          }
+          if (item?.url) {
+            return {
+              imageUrl: await downloadRemoteImageToUploads(item.url, model.id),
+              referenceConditioned: true,
+            };
+          }
+        }
+      } catch {
+        // Fall through to standard /images/generations only if /images/edits is unsupported by upstream
+      }
+    }
+
+    // Standard text-to-image fallback (/images/generations)
+    const imageUrlEndpoint = await assertSafeOutboundUrlResolved(
+      resolveCompatibleRoute(endpoint, '/images/generations')
+    );
+
     const callGen = async (imgModel) => {
-      const isGptImage = /^gpt-image/i.test(imgModel);
+      const gptImg = /^gpt-image/i.test(imgModel);
       const payload = {
         model: imgModel,
-        prompt: negativePrompt
-          ? `${String(prompt || '').slice(0, 3500)}（避免：${String(negativePrompt).slice(0, 500)}）`
-          : String(prompt || '').slice(0, 4000),
-        size: isGptImage ? '1024x1024' : size,
+        prompt: fullPrompt,
+        size: gptImg ? '1024x1024' : size,
         n: 1,
       };
-      if (!isGptImage) {
+      if (!gptImg) {
         payload.response_format = 'url';
       }
       const resp = await fetch(imageUrlEndpoint, {
@@ -626,7 +879,6 @@ export async function executeLiveImageGeneration({ resolved, prompt, aspectRatio
       return { resp, data };
     };
 
-    let chosenImgModel = resolveImgModel();
     let { resp, data } = await callGen(chosenImgModel);
     if (!resp.ok && chosenImgModel === 'gpt-image-2.6') {
       ({ resp, data } = await callGen('gpt-image-1'));
@@ -637,10 +889,13 @@ export async function executeLiveImageGeneration({ resolved, prompt, aspectRatio
     const item = data?.data?.[0];
     if (item?.b64_json) {
       const saved = saveDataUrlToUploads(`data:image/png;base64,${item.b64_json}`, model.id);
-      if (saved) return { imageUrl: saved };
+      if (saved) return { imageUrl: saved, referenceConditioned: false };
     }
     if (item?.url) {
-      return { imageUrl: await downloadRemoteImageToUploads(item.url, model.id) };
+      return {
+        imageUrl: await downloadRemoteImageToUploads(item.url, model.id),
+        referenceConditioned: false,
+      };
     }
     throw new Error('接口未返回图片数据');
   } finally {

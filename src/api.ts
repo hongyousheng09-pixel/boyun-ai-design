@@ -419,6 +419,74 @@ export const api = {
       latencyMs: number;
     }>('/api/ai/analyze-artifact', { method: 'POST', body: JSON.stringify(payload) }),
 
+  aiOrchestrate: (payload: {
+    taskId?: string;
+    taskTitle?: string;
+    museum?: string;
+    artifactName?: string;
+    dynasty?: string;
+    category?: string;
+    materials?: string[];
+    constraints?: string;
+    colorPalette?: { name: string; hex: string }[];
+    immutableElements?: string[];
+    activeImageUrl?: string;
+    activeTabTitle?: string;
+    hasMasterImage?: boolean;
+    selectedPartName?: string;
+    knowledgeRefTitle?: string;
+    knowledgeRefPrompt?: string;
+    workflowStepIndex?: number | null;
+    messages: { role: 'user' | 'assistant'; content: string }[];
+    modelId?: ModelId;
+    modelVersion?: string;
+  }) =>
+    apiFetch<{
+      executionMode: string;
+      modelUsed?: string;
+      decision: {
+        action:
+          | 'chat'
+          | 'detect_parts'
+          | 'lineart'
+          | 'concept'
+          | 'multiview'
+          | 'exploded'
+          | 'packaging'
+          | 'batch_suite'
+          | 'inpaint'
+          | 'review'
+          | 'proofing';
+        reply: string;
+        thought: string[];
+        imagePrompt?: string;
+        keepPrompt?: string;
+        referenceRole?: 'artifact' | 'master' | 'active' | 'knowledge_ref';
+        segmentHint?: string;
+      } | null;
+      errorMessage?: string;
+      latencyMs?: number;
+    }>('/api/ai/orchestrate', { method: 'POST', body: JSON.stringify(payload) }),
+
+  aiDetectParts: (payload: {
+    taskId?: string;
+    imageUrl: string;
+    instruction?: string;
+    modelId?: ModelId;
+    modelVersion?: string;
+  }) =>
+    apiFetch<{
+      ok: boolean;
+      parts: {
+        id: string;
+        name: string;
+        kind: 'object' | 'detail';
+        box: { x: number; y: number; w: number; h: number };
+      }[];
+      modelUsed?: string;
+      latencyMs: number;
+    }>('/api/ai/detect-parts', { method: 'POST', body: JSON.stringify(payload) }),
+
   aiChat: (payload: {
     taskId?: string;
     taskTitle?: string;
@@ -449,14 +517,18 @@ export const api = {
     aspectRatio?: string;
     styleTag?: string;
     fallbackImage?: string;
+    referenceImageUrl?: string;
+    styleRefImageUrl?: string;
   }) =>
     apiFetch<{
-      variant: ConceptVariant;
+      variant: ConceptVariant | null;
       task: DesignTask | null;
       executionMode: string;
+      referenceConditioned?: boolean;
       keySource: string;
       latencyMs: number;
       notice: string;
+      errorMessage?: string;
     }>('/api/ai/generate', { method: 'POST', body: JSON.stringify(payload) }),
 
   aiInpaint: (payload: {

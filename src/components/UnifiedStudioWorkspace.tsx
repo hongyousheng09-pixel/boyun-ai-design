@@ -698,6 +698,10 @@ export const UnifiedStudioWorkspace: React.FC<UnifiedStudioWorkspaceProps> = ({
               : activeAsset.url,
       });
 
+      if (!res.variant) {
+        onNotify(res.errorMessage || res.notice || '云端生图失败，请稍后重试');
+        return;
+      }
       const outUrl = res.variant.image;
       const snap = {
         id: `v-${kind}-${Date.now()}`,

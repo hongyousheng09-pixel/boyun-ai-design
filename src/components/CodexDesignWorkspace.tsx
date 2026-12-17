@@ -19,7 +19,6 @@ import {
   Image as ImageIcon,
   Layers,
   Loader2,
-  MapPin,
   MessageSquare,
   Minus,
   Package,
@@ -73,7 +72,6 @@ import {
   buildStudyPhysicalLayers,
   decomposeImageIntoRealLayers,
   extractRealLineart,
-  flattenRealLayersToDataUrl,
   traceLineartToTrueVectorSvg,
   type RealDecomposedLayer,
 } from '../utils/imageLayerEngine';
@@ -532,8 +530,8 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   const [layerUndoStack, setLayerUndoStack] = useState<Record<string, RealDecomposedLayer[][]>>({});
   const [recoloringLayer, setRecoloringLayer] = useState(false);
 
-  // Word-spec native controls: Element Pinning (Step 01), Feature Profile Drawer (Step 04), Inline Keep Prompt (Step 05)
-  const [pinMode, setPinMode] = useState(false);
+  // Word-spec native controls: Feature Profile Drawer (Step 04), Inline Keep Prompt (Step 05)
+  const [pinMode] = useState(false);
   const [showFeatureDrawer, setShowFeatureDrawer] = useState(false);
   const [newImmutableText, setNewImmutableText] = useState('');
   const [inlineKeepText, setInlineKeepText] = useState('');
@@ -727,9 +725,9 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     savedManualPref?.displayLabel || ''
   );
 
-  // Right canvas inspector state
+  // Right canvas inspector state (clean wide canvas by default; AI part selection replaces cluttered fake layers!)
   const [zoom, setZoom] = useState(100);
-  const [showLayersPanel, setShowLayersPanel] = useState(true);
+  const [showLayersPanel, setShowLayersPanel] = useState(false);
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
   const [selectMode, setSelectMode] = useState(false);
   const [selectionRect, setSelectionRect] = useState<SelectionRect | null>(null);
@@ -739,6 +737,20 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   const canvasFrameRef = useRef<HTMLDivElement | null>(null);
   const [compareBefore, setCompareBefore] = useState(false);
   const [compareSlider, setCompareSlider] = useState(50);
+
+  // AI Vision Part Detection + Master Visual Lock (solves 图像一致性不足 + AI识别选中局部修改!)
+  const [detectedPartsByTab, setDetectedPartsByTab] = useState<
+    Record<string, { id: string; name: string; kind: 'object' | 'detail'; box: SelectionRect }[]>
+  >({});
+  const [selectedPartName, setSelectedPartName] = useState<string>('');
+  const [detectingParts, setDetectingParts] = useState(false);
+  const [lockedMasterUrl, setLockedMasterUrl] = useState<string>(
+    () => task.concepts?.find((c) => c.isMaster)?.image || ''
+  );
+  useEffect(() => {
+    setLockedMasterUrl(task.concepts?.find((c) => c.isMaster)?.image || '');
+    setSelectedPartName('');
+  }, [task.id]);
 
   // Secondary drawers & modals
   const isReviewingOthersProject =
@@ -1758,12 +1770,82 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     }
   };
 
-  // ==================== CORE ENGINE: THINKING -> REAL LAYER EDIT / AI GENERATION ====================
+  // ==================== CORE ENGINE: MULTIMODAL AGENT -> PIXEL-LOCKED AI GENERATION / PART INPAINT ====================
+  const handleDetectPartsOnCanvas = async (instruction = '') => {
+    if (!activeTab || activeTab.kind !== 'image' || detectingParts) return;
+    setDetectingParts(true);
+    try {
+      const res = await api.aiDetectParts({
+        taskId: task.id,
+        imageUrl: activeTab.imageUrl,
+        instruction,
+        modelId: selectedModelId,
+        modelVersion: selectedSubModelName || undefined,
+      });
+      const parts = res.parts || [];
+      setDetectedPartsByTab((prev) => ({ ...prev, [activeTab.id]: parts }));
+      if (parts.length > 0) {
+        onNotify(`AI 已识别出 ${parts.length} 个独立文物/器物部件，点击任意框或标签即可精准局改`);
+      } else {
+        onNotify('未检测到明显可拆部件，可直接使用「框选局改」拖拽指定修改区域');
+      }
+      return parts;
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'AI 识别部件失败，请检查模型 Key 配置');
+      return [];
+    } finally {
+      setDetectingParts(false);
+    }
+  };
+
+  const handleLockCurrentAsMaster = () => {
+    if (!activeTab || activeTab.kind !== 'image') return;
+    if (reviewOnlyMode) {
+      onNotify('当前为审阅防误改模式，如需锁定主基准请先切换编辑');
+      return;
+    }
+    const url = activeTab.imageUrl;
+    setLockedMasterUrl(url);
+    const existing = (task.concepts || []).find((c) => c.image === url);
+    const nextConcepts = existing
+      ? task.concepts.map((c) => ({ ...c, isMaster: c.image === url }))
+      : [
+          {
+            id: `c-master-${Date.now()}`,
+            title: activeTab.title || '锁定主基准方案',
+            styleTag: task.category,
+            image: url,
+            modelId: selectedModelId,
+            prompt: activeTab.prompt || task.brief,
+            seed: task.consistency?.seedLock || 420819,
+            aspectRatio: '1:1' as const,
+            createdAt: '刚刚',
+            isMaster: true,
+            notes: '已锁定为本项目视觉主基准（三视图/拆分图/包装将严格锚定此图像素）',
+          },
+          ...(task.concepts || []).map((c) => ({ ...c, isMaster: false })),
+        ];
+    onUpdateTask({ ...task, concepts: nextConcepts });
+    onNotify(`已将「${activeTab.title}」锁定为主基准图，后续三视图/拆分图/包装将强制锚定此图像素`);
+  };
+
   const executeDesignPrompt = async (opts: {
     prompt: string;
-    explicitIntent?: 'lineart' | 'concept' | 'inpaint' | 'multiview' | 'packaging' | 'review' | 'proofing' | 'chat';
+    explicitIntent?:
+      | 'lineart'
+      | 'concept'
+      | 'inpaint'
+      | 'multiview'
+      | 'exploded'
+      | 'packaging'
+      | 'batch_suite'
+      | 'detect_parts'
+      | 'review'
+      | 'proofing'
+      | 'chat';
     targetImageUrl?: string;
     targetLayer?: RealDecomposedLayer | null;
+    targetPartName?: string;
     region?: SelectionRect | null;
     attached?: { url: string; label: string } | null;
     guidedStepIdx?: number | null;
@@ -1780,12 +1862,17 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
       opts.guidedStepIdx !== undefined ? opts.guidedStepIdx : null;
     let effectivePrompt = text;
     let intent = opts.explicitIntent;
+    let aiKeepPrompt = '';
+    let aiAgentReply = '';
+    let aiAgentThoughts: string[] = [];
+    let aiRefRole: 'artifact' | 'master' | 'active' | 'knowledge_ref' | '' = '';
+    let aiSegmentHint = '';
 
     if (activeGuidedStep !== null && GUIDED_WORKFLOW_STEPS[activeGuidedStep]) {
       setGuidedStep(activeGuidedStep);
       intent = intent || GUIDED_WORKFLOW_STEPS[activeGuidedStep].id;
       effectivePrompt = GUIDED_WORKFLOW_STEPS[activeGuidedStep].autoPrompt(task);
-    } else if (!intent && !opts.region && !opts.targetLayer) {
+    } else if (!intent && !opts.region && !opts.targetLayer && !opts.targetPartName) {
       const cmd = detectWorkflowControl(text, workflowStepIndexRef.current);
       if (cmd === 'stop') {
         setGuidedStep(null);
@@ -1796,7 +1883,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
             id: `a-${Date.now() + 1}`,
             role: 'assistant',
             timestamp: '刚刚',
-            text: '已暂停全流程引导模式。你随时可以继续自由对话改图，或再次输入「走全流程」从头/继续逐步推进。',
+            text: '已暂停全流程引导模式。你随时可以直接自由对话、AI 识别部件局改或使用画布顶部一键交付条。',
           },
         ]);
         return;
@@ -1827,7 +1914,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
               id: `a-${Date.now() + 1}`,
               role: 'assistant',
               timestamp: '刚刚',
-              text: '本项目的 6 步文创设计全流程已全部走完！你可以直接导出 300DPI 分层 PSD、打包整套交付件，或沉淀到设计知识库。',
+              text: '本项目的全流程已全部走完！你可以直接导出分层 PSD、打包全套交付件，或一键沉淀到设计知识库。',
               quickActions: [
                 { label: '导出分层 PSD', action: 'export_psd', primary: true },
                 { label: '打包全套交付件', action: 'export_zip' },
@@ -1840,159 +1927,32 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
       }
     }
 
-    if (!intent) {
-      if (opts.region || opts.targetLayer || /修改|改色|局部|换釉|变细|加粗|重绘|去掉|替换|提亮|加深/.test(text)) {
-        intent = 'inpaint';
-      } else if (/打样|工艺单|tech\s*pack|潘通|公差|发厂/i.test(text)) {
-        intent = 'proofing';
-      } else if (/送审|审阅|初审|终审|定稿|批注/.test(text)) {
-        intent = 'review';
-      } else if (/线稿|描线|轮廓|矢量/.test(text)) {
-        intent = 'lineart';
-      } else if (/三视图|四视角|正视图|侧视图|背视图/.test(text)) {
-        intent = 'multiview';
-      } else if (/包装|礼盒|天地盖|内托|外盒/.test(text)) {
-        intent = 'packaging';
-      } else if (/生成|画|设计|方案|概念|出图|风格/.test(text)) {
-        intent = 'concept';
-      } else {
-        intent = 'chat';
-      }
-    }
-
-    // Respect user's manual model choice; only auto-route when autoRouteEnabled is true!
-    const routed = routeModelForIntent(intent);
-    const sourceUrl =
-      opts.attached?.url ||
-      opts.targetImageUrl ||
-      (intent === 'lineart' ? task.artifactImage : '') ||
-      (activeTab?.kind === 'image' ? activeTab.imageUrl : '') ||
-      masterConcept?.image ||
-      task.artifactImage;
-
-    const guidedStepMeta =
-      activeGuidedStep !== null ? GUIDED_WORKFLOW_STEPS[activeGuidedStep] : null;
-    const nextGuidedStepMeta =
-      activeGuidedStep !== null && activeGuidedStep + 1 < GUIDED_WORKFLOW_STEPS.length
-        ? GUIDED_WORKFLOW_STEPS[activeGuidedStep + 1]
-        : null;
-
-    const buildGuidedFooter = (baseText: string): { text: string; quickActions?: ChatQuickAction[] } => {
-      if (guidedStepMeta && nextGuidedStepMeta) {
-        return {
-          text: `${baseText}\n\n【全流程 ${activeGuidedStep! + 1}/6 · ${guidedStepMeta.shortTitle}】确认满意后，回复「可以 / 没问题 / 下一步」进入第 ${activeGuidedStep! + 2}/6 步：${nextGuidedStepMeta.shortTitle}。`,
-          quickActions: [
-            { label: guidedStepMeta.nextButtonLabel, action: 'workflow_next', primary: true },
-          ],
-        };
-      }
-      if (
-        activeGuidedStep === null &&
-        workflowStepIndexRef.current !== null &&
-        workflowStepIndexRef.current + 1 < GUIDED_WORKFLOW_STEPS.length
-      ) {
-        const curStep = GUIDED_WORKFLOW_STEPS[workflowStepIndexRef.current];
-        const nxtStep = GUIDED_WORKFLOW_STEPS[workflowStepIndexRef.current + 1];
-        return {
-          text: `${baseText}\n\n（当前停留在全流程第 ${workflowStepIndexRef.current + 1}/6 步「${curStep.shortTitle}」，满意后说「可以 / 下一步」继续进入「${nxtStep.shortTitle}」）`,
-          quickActions: [
-            { label: curStep.nextButtonLabel, action: 'workflow_next', primary: true },
-          ],
-        };
-      }
-      return { text: baseText };
-    };
-
     // Real multi-turn history for live LLM calls
     const recentChatHistory: { role: 'user' | 'assistant'; content: string }[] = turns
       .slice(-8)
       .filter((t) => t.text && t.id !== 'init-1')
       .map((t) => ({ role: t.role, content: t.text.slice(0, 1200) }));
 
-    // Find a configured live key provider (prefer routed provider, else any enabled provider with a real API key)
-    const liveKeyProvider =
-      models.find(
-        (m) =>
-          m.id === routed.pid &&
-          m.enabled &&
-          Boolean(m.apiConfig.apiKey?.trim() || m.apiConfig.personalApiKey?.trim())
-      ) ||
-      models.find(
-        (m) =>
-          m.enabled &&
-          Boolean(m.apiConfig.apiKey?.trim() || m.apiConfig.personalApiKey?.trim())
-      ) ||
-      null;
+    const hasAnyLiveKey = models.some(
+      (m) => m.enabled && Boolean(m.apiConfig.apiKey?.trim() || m.apiConfig.personalApiKey?.trim())
+    );
 
-    /**
-     * When a real API key is connected, ALWAYS generate the assistant dialogue & reasoning live from the user's real model —
-     * NEVER print hardcoded fake template sentences!
-     */
-    const requestLiveDialogue = async (
-      fallbackText: string,
-      actionContext: string
-    ): Promise<{ text: string; steps: ThinkingStep[] }> => {
-      const doneSteps = initialSteps.map((s) => ({ ...s, status: 'done' as const }));
-      if (!liveKeyProvider) {
-        return { text: fallbackText, steps: doneSteps };
-      }
-      try {
-        const chatModelVer =
-          liveKeyProvider.id === routed.pid
-            ? routed.modelVersion && !/image|dall/i.test(routed.modelVersion)
-              ? routed.modelVersion
-              : liveKeyProvider.id === 'chatgpt'
-                ? 'gpt-6.3-astra'
-                : liveKeyProvider.apiConfig.modelVersion || undefined
-            : liveKeyProvider.apiConfig.modelVersion || undefined;
-        const chatRes = await api.aiChat({
-          taskId: task.id,
-          taskTitle: task.title,
-          museum: task.museum,
-          artifactName: task.artifactName,
-          dynasty: task.dynasty,
-          category: task.category,
-          modelId: liveKeyProvider.id,
-          modelVersion: chatModelVer,
-          systemInstruction:
-            `你是博韵云创博物馆文创 AI 设计助手（当前项目：${task.title}，博物馆：${task.museum}，文物原型：${task.artifactName}，核心色卡：${task.consistency.colorPalette.map((c) => `${c.name}(${c.hex})`).join('、') || '原器主色'}）。` +
-            (guidedStepMeta
-              ? `当前正在执行平台内置 6 步全流程的第 ${activeGuidedStep! + 1}/6 步「${guidedStepMeta.fullTitle}」，右侧画布已实时产出该步成果（${actionContext}）。请严格围绕这一步的实际画布成果给出简洁、专业的工艺/视觉点评（100~180字），绝对不要另起炉灶自创其他步骤编号或让用户选 A/B/C 方向。`
-              : `设计师刚执行了画布操作：${actionContext}。请直接以专业文创设计总监口吻回应设计师本次操作，给出具体、有针对性的工艺/视觉反馈与下一步建议（120~240字，自然精炼，严禁套用模板废话）。`),
-          messages: [
-            ...recentChatHistory,
-            {
-              role: 'user',
-              content: guidedStepMeta
-                ? `请点评刚刚完成的第 ${activeGuidedStep! + 1}/6 步「${guidedStepMeta.fullTitle}」画布成果（需求：${effectivePrompt}）`
-                : targetBadge
-                  ? `[选中图层：${targetBadge}] ${text}`
-                  : text,
-            },
-          ],
-        });
-        if (chatRes.reply && (chatRes.executionMode === 'live' || chatRes.executionMode === 'live_error')) {
-          const realSteps: ThinkingStep[] = chatRes.reasoning
-            ? chatRes.reasoning
-                .split(/\n+/)
-                .map((l) => l.trim())
-                .filter(Boolean)
-                .slice(0, 6)
-                .map((l, idx) => ({ id: `r-${idx}`, label: l, status: 'done' as const }))
-            : doneSteps;
-          return { text: chatRes.reply, steps: realSteps };
-        }
-      } catch {
-        // fallback below only if network call itself failed
-      }
-      return { text: fallbackText, steps: doneSteps };
-    };
-
-    const targetBadge = opts.targetLayer
-      ? `${opts.targetLayer.name}${opts.region ? ` · 框选区` : ''}`
+    // 1. TRUE MULTIMODAL AGENT ORCHESTRATION when user types freely & a real API key is connected!
+    // Replaces brittle regex keyword matching: GPT actually SEES the canvas image & understands natural human requests!
+    const partLabel = opts.targetPartName || selectedPartName || opts.targetLayer?.name || '';
+    const targetBadge = partLabel
+      ? `${partLabel}${opts.region ? ' · 框选区' : ''}`
       : opts.region
         ? `画布框选 (${Math.round(opts.region.x)}%, ${Math.round(opts.region.y)}%)`
         : undefined;
+
+    const activeCanvasImg =
+      opts.attached?.url ||
+      opts.targetImageUrl ||
+      (activeTab?.kind === 'image' ? activeTab.imageUrl : '') ||
+      lockedMasterUrl ||
+      masterConcept?.image ||
+      task.artifactImage;
 
     const userTurn: ChatTurn = {
       id: `u-${Date.now()}`,
@@ -2001,47 +1961,15 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
       timestamp: '刚刚',
       attachedImage:
         opts.attached ||
-        (opts.region && sourceUrl ? { url: sourceUrl, label: activeTab?.title || '当前图稿' } : undefined),
+        (opts.region && activeCanvasImg ? { url: activeCanvasImg, label: activeTab?.title || '当前图稿' } : undefined),
       targetBadge,
     };
 
     const assistantId = `a-${Date.now() + 1}`;
-    const initialSteps: ThinkingStep[] =
-      intent === 'inpaint'
-        ? [
-            {
-              id: 't1',
-              label: `锁定真实图层像素蒙版${opts.targetLayer ? `（${opts.targetLayer.name}）` : '（选区相交前景层）'}`,
-              status: 'running',
-            },
-            {
-              id: 't2',
-              label: `保持其余未选图层零改动，通过 ${routed.label} 执行精准重绘`,
-              status: 'running',
-            },
-            { id: 't3', label: '合成为新版独立分层图稿并写入项目历史', status: 'running' },
-          ]
-        : intent === 'lineart'
-          ? [
-              { id: 't1', label: '分析当前画布轮廓梯度并提取精细墨线', status: 'running' },
-              { id: 't2', label: '自动剥离纸面底色，拆分为独立透明线稿层', status: 'running' },
-            ]
-          : intent === 'chat'
-            ? [
-                { id: 't1', label: `结合「${task.artifactName}」工艺特征与文创语境分析建议`, status: 'running' },
-                { id: 't2', label: `调用 ${routed.label} 生成可执行修改思路`, status: 'running' },
-              ]
-            : [
-                { id: 't1', label: `继承项目上下文（${task.museum} · 主色卡与参考约束）`, status: 'running' },
-            {
-              id: 't2',
-              label: autoRouteEnabled
-                ? `自动切换至 ${routed.label}（${routed.effort}）生成高清成果`
-                : `使用已锁定模型 ${routed.label}（${routed.effort}）生成高清成果`,
-              status: 'running',
-            },
-                { id: 't3', label: '实时执行像素级图像分层并更新右侧画布', status: 'running' },
-              ];
+    const initialSteps: ThinkingStep[] = [
+      { id: 't1', label: '理解需求并观察当前画布与文物原型特征', status: 'running' },
+      { id: 't2', label: '锁定视觉一致性参考并执行对应设计动作', status: 'running' },
+    ];
 
     setTurns((prev) => [
       ...prev,
@@ -2053,7 +1981,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         timestamp: '思考中',
         thinkingSteps: initialSteps,
         thinkingCollapsed: false,
-        modelUsed: `${routed.label} · ${routed.effort}`,
+        modelUsed: `${selectedDisplayLabel || selectedSubModelName || 'AI 智能体'} · ${thinkingEffort}`,
       },
     ]);
     setIsThinking(true);
@@ -2066,7 +1994,303 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     };
 
     try {
-      if (intent === 'lineart') {
+      // Run real Multimodal Agent Orchestration if user typed freely (no forced explicitIntent & no region)
+      if (!intent && !opts.region && !opts.targetLayer && !opts.targetPartName && hasAnyLiveKey) {
+        const orch = await api.aiOrchestrate({
+          taskId: task.id,
+          taskTitle: task.title,
+          museum: task.museum,
+          artifactName: task.artifactName,
+          dynasty: task.dynasty,
+          category: task.category,
+          materials: task.materials,
+          constraints: task.constraints,
+          colorPalette: task.consistency?.colorPalette || [],
+          immutableElements: task.consistency?.immutableElements || [],
+          activeImageUrl: activeCanvasImg,
+          activeTabTitle: activeTab?.title || task.title,
+          hasMasterImage: Boolean(lockedMasterUrl || masterConcept?.image),
+          selectedPartName: partLabel,
+          knowledgeRefTitle: importedKnowledgeRef?.title || '',
+          knowledgeRefPrompt: importedKnowledgeRef?.prompt || '',
+          workflowStepIndex: workflowStepIndexRef.current,
+          messages: [...recentChatHistory, { role: 'user', content: text }],
+          modelId: selectedModelId,
+          modelVersion: selectedSubModelName || undefined,
+        });
+        if (orch.executionMode === 'live' && orch.decision) {
+          intent = orch.decision.action;
+          aiAgentReply = orch.decision.reply || '';
+          aiAgentThoughts = orch.decision.thought || [];
+          if (orch.decision.imagePrompt) effectivePrompt = orch.decision.imagePrompt;
+          if (orch.decision.keepPrompt) aiKeepPrompt = orch.decision.keepPrompt;
+          if (orch.decision.referenceRole) aiRefRole = orch.decision.referenceRole;
+          if (orch.decision.segmentHint) aiSegmentHint = orch.decision.segmentHint;
+          if (aiAgentThoughts.length > 0) {
+            updateTurn({
+              thinkingSteps: aiAgentThoughts.map((label, i) => ({
+                id: `ot-${i}`,
+                label,
+                status: i === aiAgentThoughts.length - 1 && intent !== 'chat' ? 'running' : 'done',
+              })),
+            });
+          }
+        }
+      }
+
+      // Fallback local intent classifier ONLY when no live API key or orchestration fell back
+      if (!intent) {
+        if (opts.region || opts.targetLayer || opts.targetPartName || /修改|改色|局部|换釉|变细|加粗|重绘|去掉|替换|提亮|加深|做矮|做宽|改一下/.test(text)) {
+          intent = 'inpaint';
+        } else if (/识别|选中|分图层|拆层|拆部件/.test(text)) {
+          intent = 'detect_parts';
+        } else if (/一键套图|全套深化/.test(text)) {
+          intent = 'batch_suite';
+        } else if (/拆分|组合图|爆炸图|拆解图|结构分解/.test(text)) {
+          intent = 'exploded';
+        } else if (/打样|工艺单|tech\s*pack|潘通|公差|发厂/i.test(text)) {
+          intent = 'proofing';
+        } else if (/送审|审阅|初审|终审|定稿|批注/.test(text)) {
+          intent = 'review';
+        } else if (/线稿|描线|轮廓|矢量/.test(text)) {
+          intent = 'lineart';
+        } else if (/三视图|四视角|正视图|侧视图|背视图/.test(text)) {
+          intent = 'multiview';
+        } else if (/包装|礼盒|天地盖|内托|外盒/.test(text)) {
+          intent = 'packaging';
+        } else if (/生成|画|设计|方案|概念|出图|风格/.test(text)) {
+          intent = 'concept';
+        } else {
+          intent = 'chat';
+        }
+      }
+
+      const routed = routeModelForIntent(intent);
+      const lockedMasterRef = lockedMasterUrl || masterConcept?.image || task.artifactImage;
+      const artifactRefUrl = task.artifactImage || lockedMasterRef;
+      const sourceUrl =
+        opts.attached?.url ||
+        opts.targetImageUrl ||
+        (aiRefRole === 'artifact'
+          ? artifactRefUrl
+          : aiRefRole === 'master'
+            ? lockedMasterRef
+            : aiRefRole === 'knowledge_ref' && importedKnowledgeRef?.image
+              ? importedKnowledgeRef.image
+              : intent === 'lineart' || intent === 'concept'
+                ? artifactRefUrl
+                : intent === 'multiview' || intent === 'exploded' || intent === 'packaging' || intent === 'batch_suite'
+                  ? lockedMasterRef
+                  : activeCanvasImg);
+
+      const guidedStepMeta =
+        activeGuidedStep !== null ? GUIDED_WORKFLOW_STEPS[activeGuidedStep] : null;
+
+      // Clean footer: NO duplicate "满意，进入下一步" button inside chat (composer top bar ALREADY shows Next Step!)
+      const buildGuidedFooter = (baseText: string): { text: string; quickActions?: ChatQuickAction[] } => {
+        return { text: baseText };
+      };
+
+      const liveKeyProvider =
+        models.find(
+          (m) =>
+            m.id === routed.pid &&
+            m.enabled &&
+            Boolean(m.apiConfig.apiKey?.trim() || m.apiConfig.personalApiKey?.trim())
+        ) ||
+        models.find(
+          (m) =>
+            m.enabled &&
+            Boolean(m.apiConfig.apiKey?.trim() || m.apiConfig.personalApiKey?.trim())
+        ) ||
+        null;
+
+      const requestLiveDialogue = async (
+        fallbackText: string,
+        actionContext: string
+      ): Promise<{ text: string; steps: ThinkingStep[] }> => {
+        const doneSteps =
+          aiAgentThoughts.length > 0
+            ? aiAgentThoughts.map((label, i) => ({ id: `ot-${i}`, label, status: 'done' as const }))
+            : initialSteps.map((s) => ({ ...s, status: 'done' as const }));
+        if (aiAgentReply) {
+          return { text: aiAgentReply, steps: doneSteps };
+        }
+        if (!liveKeyProvider) {
+          return { text: fallbackText, steps: doneSteps };
+        }
+        try {
+          const chatModelVer =
+            liveKeyProvider.id === routed.pid
+              ? routed.modelVersion && !/image|dall/i.test(routed.modelVersion)
+                ? routed.modelVersion
+                : liveKeyProvider.id === 'chatgpt'
+                  ? 'gpt-6.3-astra'
+                  : liveKeyProvider.apiConfig.modelVersion || undefined
+              : liveKeyProvider.apiConfig.modelVersion || undefined;
+          const chatRes = await api.aiChat({
+            taskId: task.id,
+            taskTitle: task.title,
+            museum: task.museum,
+            artifactName: task.artifactName,
+            dynasty: task.dynasty,
+            category: task.category,
+            modelId: liveKeyProvider.id,
+            modelVersion: chatModelVer,
+            systemInstruction:
+              `你是博韵云创博物馆文创 AI 设计助手（当前项目：${task.title}，博物馆：${task.museum}，文物原型：${task.artifactName}，核心色卡：${task.consistency.colorPalette.map((c) => `${c.name}(${c.hex})`).join('、') || '原器主色'}）。` +
+              (guidedStepMeta
+                ? `当前刚完成第 ${activeGuidedStep! + 1}/6 步「${guidedStepMeta.fullTitle}」（${actionContext}）。请直接针对这一步的成果给出简短专业点评（80~160字），严禁自创其他步骤编号或让用户选 A/B/C。`
+                : `设计师刚执行了画布操作：${actionContext}。请直接以专业文创设计总监口吻简洁点评（80~180字），严禁套用模板废话。`),
+            messages: [
+              ...recentChatHistory,
+              {
+                role: 'user',
+                content: guidedStepMeta
+                  ? `请简短点评刚刚完成的「${guidedStepMeta.fullTitle}」画布成果`
+                  : targetBadge
+                    ? `[选中区域：${targetBadge}] ${text}`
+                    : text,
+              },
+            ],
+          });
+          if (chatRes.reply && (chatRes.executionMode === 'live' || chatRes.executionMode === 'live_error')) {
+            const realSteps: ThinkingStep[] = chatRes.reasoning
+              ? chatRes.reasoning
+                  .split(/\n+/)
+                  .map((l) => l.trim())
+                  .filter(Boolean)
+                  .slice(0, 6)
+                  .map((l, idx) => ({ id: `r-${idx}`, label: l, status: 'done' as const }))
+              : doneSteps;
+            return { text: chatRes.reply, steps: realSteps };
+          }
+        } catch {
+          // fallback below
+        }
+        return { text: fallbackText, steps: doneSteps };
+      };
+
+      const consistencyAnchor = [
+        `严格锚定参考图的真实文物器型、核心纹样、结构比例与釉色材质（文物原型：${task.artifactName}，核心器型：${task.consistency?.silhouette || task.category}，色卡：${task.consistency?.colorPalette?.map((c) => c.name).join('、') || '原器主色'}）`,
+        task.materials?.length ? `材质工艺：${task.materials.join('、')}` : '',
+      ]
+        .filter(Boolean)
+        .join('；');
+
+      updateTurn({ modelUsed: `${routed.label} · ${routed.effort}` });
+
+      if (intent === 'detect_parts') {
+        const parts = (await handleDetectPartsOnCanvas(aiSegmentHint || text)) || [];
+        updateTurn({
+          timestamp: '刚刚',
+          thinkingSteps:
+            aiAgentThoughts.length > 0
+              ? aiAgentThoughts.map((label, i) => ({ id: `dp-${i}`, label, status: 'done' }))
+              : [{ id: 'dp-1', label: `视觉识别画布文物与独立部件（共 ${parts.length} 处）`, status: 'done' }],
+          thinkingCollapsed: true,
+          text:
+            parts.length > 0
+              ? `${aiAgentReply ? `${aiAgentReply}\n\n` : ''}已在右侧画布自动框选出 **${parts.length} 个独立部件**（${parts.map((p) => `「${p.name}」`).join('、')}）。直接在画布上点击任意高亮框或顶部部件标签，即可针对该部位精准局部修改，其余部分保持不变。`
+              : '暂未在当前画面识别出可拆分的独立部件，你可以直接点画布上方「框选局改」拖拽任意区域进行修改。',
+        });
+      } else if (intent === 'batch_suite') {
+        // ONE-CLICK CONSISTENT DELIVERABLE SUITE: Multiview + Exploded View + Packaging ALL locked to the EXACT same Master Image!
+        const suiteOutputs: ChatOutputCard[] = [];
+        const suiteSteps: ThinkingStep[] = [
+          { id: 'bs-1', label: '① 锚定主基准图像素生成同源多视角三视图', status: 'running' },
+          { id: 'bs-2', label: '② 锚定主基准图像素生成拆分组合图（结构拆解）', status: 'running' },
+          { id: 'bs-3', label: '③ 锚定主基准图像素延展配套礼盒包装图', status: 'running' },
+        ];
+        updateTurn({ thinkingSteps: suiteSteps, text: '正在以当前锁定主基准图为唯一像素锚点，一键生成「三视图 + 拆分组合图 + 配套包装」高一致性套图...' });
+
+        const specs: { key: 'mv' | 'exp' | 'pkg'; title: string; tag: string; prompt: string; fallback: string }[] = [
+          {
+            key: 'mv',
+            title: '同源多视角三视图',
+            tag: '三视图',
+            prompt: `${consistencyAnchor}；严格保持参考图中器物的造型、纹样、釉色和比例完全一致，生成专业工业设计正视图、侧视图、背视图与俯视图四视角排版，纯白无影棚拍背景${IMAGE_ANTI_UI_SUFFIX}`,
+            fallback: task.multiviewImage || lockedMasterRef,
+          },
+          {
+            key: 'exp',
+            title: '产品拆分组合结构图',
+            tag: '拆分组合图',
+            prompt: `${consistencyAnchor}；严格基于参考图中完全相同的文创产品，生成专业工业设计爆炸拆分组合图（Exploded View），将器身主体、纹样装饰件、底座/配件沿垂直或轴测方向整齐拉开展示装配结构关系，纯白无影棚拍背景，超清细节${IMAGE_ANTI_UI_SUFFIX}`,
+            fallback: task.multiviewImage || lockedMasterRef,
+          },
+          {
+            key: 'pkg',
+            title: '配套礼盒包装方案',
+            tag: '包装',
+            prompt: `${consistencyAnchor}；将参考图中**完全相同的这一件产品**置入量身定制的博物馆高端特种纸烫金天地盖礼盒与丝绸开槽内托中，礼盒外观延续该器物的核心色卡与极简烫金纹样，暖石台商业棚拍光影${IMAGE_ANTI_UI_SUFFIX}`,
+            fallback: task.packagingImage || lockedMasterRef,
+          },
+        ];
+
+        let latestTask = { ...task };
+        const errors: string[] = [];
+        for (let i = 0; i < specs.length; i++) {
+          const sp = specs[i];
+          const res = await api.aiGenerate({
+            taskId: task.id,
+            modelId: routed.pid,
+            modelVersion: routed.modelVersion || undefined,
+            prompt: sp.prompt,
+            styleTag: sp.tag,
+            referenceImageUrl: lockedMasterRef,
+            fallbackImage: sp.fallback,
+          });
+          suiteSteps[i] = { ...suiteSteps[i], status: 'done' };
+          updateTurn({ thinkingSteps: [...suiteSteps] });
+          if (res.executionMode === 'live_error' || !res.variant?.image) {
+            errors.push(`${sp.title}失败（${res.errorMessage || res.notice}）`);
+            continue;
+          }
+          const outUrl = res.variant.image;
+          const snap = {
+            id: `v-${sp.key}-${Date.now()}-${i}`,
+            version: `v${(latestTask.versions?.length || 0) + 1}.0`,
+            stage: 'deepen' as DesignStage,
+            title: sp.title,
+            image: outUrl,
+            modelId: routed.pid,
+            author: currentUserName,
+            timestamp: '刚刚',
+            note: `一键套图（锚定主基准像素）· ${sp.title}`,
+          };
+          latestTask = {
+            ...latestTask,
+            stage: 'deepen',
+            multiviewImage: sp.key === 'mv' ? outUrl : latestTask.multiviewImage,
+            packagingImage: sp.key === 'pkg' ? outUrl : latestTask.packagingImage,
+            concepts: [res.variant, ...(latestTask.concepts || [])],
+            versions: [snap, ...(latestTask.versions || [])],
+          };
+          const card: ChatOutputCard = {
+            id: `suite-${sp.key}-${Date.now()}-${i}`,
+            title: sp.title,
+            tag: sp.tag,
+            imageUrl: outUrl,
+            beforeUrl: lockedMasterRef,
+            prompt: sp.prompt,
+          };
+          suiteOutputs.push(card);
+          openImageInRightPane(card);
+        }
+        onUpdateTask(latestTask);
+        onAiCallCompleted?.();
+        updateTurn({
+          timestamp: '刚刚',
+          thinkingSteps: suiteSteps,
+          thinkingCollapsed: true,
+          text:
+            suiteOutputs.length > 0
+              ? `已锚定同一张主基准图像素完成 **${suiteOutputs.length}/3 张** 同源深化套图（${suiteOutputs.map((c) => c.title).join('、')}），均已在右侧标签页展开。${errors.length ? `\n\n部分失败：${errors.join('；')}` : ''}`
+              : `一键套图调用失败：${errors.join('；')}`,
+          outputs: suiteOutputs,
+        });
+      } else if (intent === 'lineart') {
         const useExistingCuratedLineart =
           !opts.attached &&
           Boolean(task.lineartImage) &&
@@ -2088,7 +2312,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           sourceImageUrl: sourceUrl,
           style: lineartStyle,
           denoise: lineartSimplify,
-          prompt: effectivePrompt,
+          prompt: `${effectivePrompt}${IMAGE_ANTI_UI_SUFFIX}`,
           localLineartDataUrl: useExistingCuratedLineart ? undefined : extracted.compositeDataUrl,
         });
         execMode = res.executionMode === 'live' ? 'live' : 'local';
@@ -2124,11 +2348,11 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         };
         const baseLineMsg =
           execMode === 'live'
-            ? `${resNotice || '已完成 AI 语义白描线稿重绘'}。右侧已拆分为独立透明线稿图层，支持原图对照、去背景与一键导出透明 PNG / 矢量 SVG / 分层 PSD。`
-            : '已提取高闭合轮廓白描线稿并在右侧拆分为独立透明部件层（茶壶/杯具/纹样带相互独立），支持去背景、简化细节及导出透明 PNG / 矢量 SVG / 分层 PSD。';
+            ? `${resNotice || '已基于原图提取高闭合黑白白描线稿'}，支持原图对照、去背景与一键导出透明 PNG / 矢量 SVG / PSD。`
+            : '已提取高闭合轮廓白描线稿，支持去背景、简化细节及导出透明 PNG / 矢量 SVG / PSD。';
         const liveLine = await requestLiveDialogue(
           baseLineMsg,
-          `提取轮廓线稿（${execMode === 'live' ? '云端真实生图完成' : '画布已提取透明分层线稿'}）`
+          `提取轮廓线稿（${execMode === 'live' ? '已基于文物原图像素完成 AI 白描线稿' : '画布已提取白描线稿'}）`
         );
         const formatted = buildGuidedFooter(liveLine.text);
         updateTurn({
@@ -2141,87 +2365,53 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         });
         openImageInRightPane(card);
       } else if (intent === 'inpaint') {
-        // REAL LAYER-BY-LAYER MODIFICATION!
-        let workingLayers: RealDecomposedLayer[] = activeTab?.kind === 'image' ? activeTab.layers : [];
-        let w = activeTab?.canvasWidth || 640;
-        let h = activeTab?.canvasHeight || 640;
-        if (workingLayers.length === 0 && sourceUrl) {
-          const dec = await decomposeImageIntoRealLayers(sourceUrl, { isLineart: activeTab?.isLineart, maxDim: 680 });
-          workingLayers = dec.layers;
-          w = dec.width;
-          h = dec.height;
-        }
-
-        const targetId = opts.targetLayer?.id || selectedLayerId;
+        // REAL INSTRUCTION-DRIVEN PIXEL EDIT via gpt-image-2.6 /images/edits (NO broken solid-white mask blocking edits!)
         const box = opts.region || null;
-        // Determine if user dragged a custom smaller box vs clicked a layer directly
-        const isLayerWholeBox =
-          Boolean(opts.targetLayer && box) &&
-          Math.abs((opts.targetLayer?.bbox.x ?? 0) - (box?.x ?? 0)) < 1 &&
-          Math.abs((opts.targetLayer?.bbox.w ?? 0) - (box?.w ?? 0)) < 1;
+        const regionHint = partLabel
+          ? `重点修改「${partLabel}」部位`
+          : box
+            ? `重点修改画面坐标区域（左 ${Math.round(box.x)}%-${Math.round(box.x + box.w)}%，上 ${Math.round(box.y)}%-${Math.round(box.y + box.h)}%）`
+            : '针对当前画布中的主体对象执行精准改稿';
 
-        const updatedLayers: RealDecomposedLayer[] = await Promise.all(
-          workingLayers.map(async (layer) => {
-            if (targetId) {
-              if (layer.id !== targetId) return layer;
-              const nextDataUrl = await applyRealLayerEdit(
-                layer.dataUrl,
-                text,
-                isLayerWholeBox ? null : box
-              );
-              return {
-                ...layer,
-                dataUrl: nextDataUrl,
-                name: layer.name.includes('已调') ? layer.name : `${layer.name} · 已调`,
-              };
-            }
-            // No specific layer clicked -> edit intersecting visible foreground layers inside the drawn box
-            if (box && layer.visible && layer.kind !== 'background' && layer.kind !== 'contour') {
-              if (getBoxOverlapRatio(box, layer.bbox) > 0.05) {
-                const nextDataUrl = await applyRealLayerEdit(layer.dataUrl, text, box);
-                return { ...layer, dataUrl: nextDataUrl };
-              }
-            }
-            return layer;
-          })
-        );
+        const editPrompt = [
+          `${regionHint}：${effectivePrompt}`,
+          `以参考图为基础直接修改画面，确保修改效果清晰可见、工艺质感真实自然，绝不返回与原图无变化的图像`,
+          IMAGE_ANTI_UI_SUFFIX,
+        ].join('；');
 
-        const compositeDataUrl = await flattenRealLayersToDataUrl(updatedLayers, w, h);
-
-        // Build exact mask for cloud inpaint API (if key configured)
-        const maskCvs = document.createElement('canvas');
-        maskCvs.width = w;
-        maskCvs.height = h;
-        const mctx = maskCvs.getContext('2d')!;
-        if (box) {
-          mctx.fillStyle = '#FFFFFF';
-          mctx.fillRect((box.x / 100) * w, (box.y / 100) * h, (box.w / 100) * w, (box.h / 100) * h);
-        } else {
-          mctx.fillStyle = '#FFFFFF';
-          mctx.fillRect(0, 0, w, h);
-        }
+        // Dynamic keepPrompt: NEVER contradict what the user asked to change!
+        const finalKeepPrompt =
+          aiKeepPrompt ||
+          inlineKeepText.trim() ||
+          '除本次明确要求修改的部位和特征外，其余未提及区域的造型比例、背景构图与材质质感保持高度一致';
 
         const res = await api.aiInpaint({
           taskId: task.id,
           modelId: routed.pid,
           modelVersion: routed.modelVersion || undefined,
-          sourceImageUrl: sourceUrl,
-          prompt: targetBadge ? `[${targetBadge}] ${text}` : text,
-          keepPrompt: task.consistency.immutableElements.join('；') || '其余未选图层纹样与结构保持不变',
-          maskDataUrl: maskCvs.toDataURL('image/png'),
-          localCompositeDataUrl: compositeDataUrl,
+          sourceImageUrl: activeCanvasImg,
+          prompt: editPrompt,
+          keepPrompt: finalKeepPrompt,
+          glazeName: partLabel || text.slice(0, 10),
         });
 
-        // If cloud AI returned a brand-new URL, re-decompose that URL; otherwise keep our exact modified real layers!
-        const isCloudReturnedNew =
-          Boolean(res.resultUrl) && res.executionMode === 'live' && res.resultUrl !== compositeDataUrl;
-        const outUrl = res.resultUrl || compositeDataUrl;
+        const isCloudReturnedNew = Boolean(res.resultUrl) && res.executionMode === 'live';
+        if (!isCloudReturnedNew && hasAnyLiveKey) {
+          updateTurn({
+            timestamp: '修改失败',
+            thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
+            thinkingCollapsed: true,
+            text: `本次云端图像修改未成功：${res.notice || '上游生图接口返回异常或超时'}。请稍后重试或检查模型中心接口状态。`,
+          });
+          return;
+        }
+        const outUrl = res.resultUrl || activeCanvasImg;
 
         const snap = {
           id: `v-inp-${Date.now()}`,
           version: `v${(task.versions?.length || 0) + 1}.0`,
           stage: 'deepen' as DesignStage,
-          title: `图层重绘 · ${text.slice(0, 12)}`,
+          title: `局部修改 · ${partLabel || text.slice(0, 10)}`,
           image: outUrl,
           modelId: routed.pid,
           author: currentUserName,
@@ -2230,7 +2420,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         };
         onUpdateTask({
           ...task,
-          inpaintBeforeImage: sourceUrl,
+          inpaintBeforeImage: activeCanvasImg,
           inpaintAfterImage: outUrl,
           versions: [snap, ...(task.versions || [])],
         });
@@ -2238,17 +2428,17 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
         const card: ChatOutputCard = {
           id: `inp-${Date.now()}`,
-          title: `修改版 · ${text.slice(0, 12)}`,
-          tag: '图层重绘',
+          title: `修改版 · ${partLabel || text.slice(0, 10)}`,
+          tag: '局部修改',
           imageUrl: outUrl,
-          beforeUrl: sourceUrl,
+          beforeUrl: activeCanvasImg,
           isLineart: activeTab?.isLineart,
-          prompt: text,
+          prompt: editPrompt,
         };
 
         const liveInp = await requestLiveDialogue(
-          `已严格针对${targetBadge ? `「${targetBadge}」` : '所选区域'}完成修改，其余图层像素保持完整未动。点击右侧图层眼睛可逐层核对，满意后可直接导出真分层 PSD。`,
-          `对${targetBadge ? `图层「${targetBadge}」` : '所选局部'}执行「${text}」（${isCloudReturnedNew ? '云端模型已直接重绘像素' : '画布已同步本地图层调色预演；若接入的是纯文本推理模型，请同时给出具体工艺与生图重绘参数建议'}）`
+          `已基于当前图稿完成${targetBadge ? `「${targetBadge}」` : '所选区域'}的精准修改，点击画布上方「对照」可左右拉动对比修改前后效果。`,
+          `对${targetBadge ? `「${targetBadge}」` : '当前图稿'}执行修改「${text}」`
         );
         const formattedInp = buildGuidedFooter(liveInp.text);
         updateTurn({
@@ -2259,22 +2449,29 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           quickActions: formattedInp.quickActions,
           outputs: [card],
         });
-
-        openImageInRightPane(
-          card,
-          isCloudReturnedNew ? undefined : { layers: updatedLayers, width: w, height: h }
-        );
+        setSelectedPartName('');
+        openImageInRightPane(card);
       } else if (intent === 'multiview') {
-        const mvPrompt = `${effectivePrompt}${IMAGE_ANTI_UI_SUFFIX}`;
+        const mvPrompt = `${consistencyAnchor}；${effectivePrompt}；严格保持与参考图完全相同的器型轮廓、纹样位置、釉色和材质，纯白背景展示正视图、侧视图、背视图与俯视图${IMAGE_ANTI_UI_SUFFIX}`;
         const res = await api.aiGenerate({
           taskId: task.id,
           modelId: routed.pid,
           modelVersion: routed.modelVersion || undefined,
           prompt: mvPrompt,
           styleTag: '同源三视图',
-          fallbackImage: task.multiviewImage || masterConcept?.image || sourceUrl,
+          referenceImageUrl: lockedMasterRef,
+          fallbackImage: task.multiviewImage || lockedMasterRef,
         });
-        const outUrl = res.variant?.image || task.multiviewImage || sourceUrl;
+        if (res.executionMode === 'live_error' || !res.variant?.image) {
+          updateTurn({
+            timestamp: '生成失败',
+            thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
+            thinkingCollapsed: true,
+            text: `同源三视图生成失败：${res.errorMessage || res.notice || '云端接口超时'}，请稍后重试。`,
+          });
+          return;
+        }
+        const outUrl = res.variant.image;
         const snap = {
           id: `v-mv-${Date.now()}`,
           version: `v${(task.versions?.length || 0) + 1}.0`,
@@ -2293,12 +2490,12 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           title: '同源多视角三视图',
           tag: '三视图',
           imageUrl: outUrl,
-          beforeUrl: masterConcept?.image,
-          prompt: effectivePrompt,
+          beforeUrl: lockedMasterRef,
+          prompt: mvPrompt,
         };
         const liveMv = await requestLiveDialogue(
-          '已锁定当前主方案器型与釉色比例生成同源三视图，并在右侧实时拆解为逐件独立透明图层（隐藏纯白背景即可核对每一件器物）。',
-          `生成同源多视角三视图（${res.executionMode === 'live' ? '云端真实生图' : '已展开本项目多视角逐件分层图稿'}）`
+          `已严格锚定主基准图像素生成同源多视角三视图${res.referenceConditioned ? '（图生图像素一致性锁定）' : ''}，可直接对照原图或点击「AI 识别选中部件」精修单个视角。`,
+          `锚定主基准图生成同源多视角三视图`
         );
         const formattedMv = buildGuidedFooter(liveMv.text);
         updateTurn({
@@ -2310,17 +2507,88 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           outputs: [card],
         });
         openImageInRightPane(card);
+      } else if (intent === 'exploded') {
+        const expPrompt = `${consistencyAnchor}；${effectivePrompt}；严格基于参考图中完全相同的文创产品，生成专业工业设计拆分组合图（Exploded View 爆炸结构分解图），清晰展现主体器身、装饰纹样件、开合盖/连接件及底座配件的垂直拆解装配关系，纯白无影棚拍背景，超清商业级渲染${IMAGE_ANTI_UI_SUFFIX}`;
+        const res = await api.aiGenerate({
+          taskId: task.id,
+          modelId: routed.pid,
+          modelVersion: routed.modelVersion || undefined,
+          prompt: expPrompt,
+          styleTag: '拆分组合图',
+          referenceImageUrl: lockedMasterRef,
+          fallbackImage: task.multiviewImage || lockedMasterRef,
+        });
+        if (res.executionMode === 'live_error' || !res.variant?.image) {
+          updateTurn({
+            timestamp: '生成失败',
+            thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
+            thinkingCollapsed: true,
+            text: `拆分组合图生成失败：${res.errorMessage || res.notice || '云端接口超时'}，请稍后重试。`,
+          });
+          return;
+        }
+        const outUrl = res.variant.image;
+        const snap = {
+          id: `v-exp-${Date.now()}`,
+          version: `v${(task.versions?.length || 0) + 1}.0`,
+          stage: 'deepen' as DesignStage,
+          title: '产品拆分组合图',
+          image: outUrl,
+          modelId: routed.pid,
+          author: currentUserName,
+          timestamp: '刚刚',
+          note: effectivePrompt,
+        };
+        onUpdateTask({
+          ...task,
+          stage: 'deepen',
+          concepts: [res.variant, ...(task.concepts || [])],
+          versions: [snap, ...(task.versions || [])],
+        });
+        onAiCallCompleted?.();
+        const card: ChatOutputCard = {
+          id: `exp-${Date.now()}`,
+          title: '产品拆分组合结构图',
+          tag: '拆分组合图',
+          imageUrl: outUrl,
+          beforeUrl: lockedMasterRef,
+          prompt: expPrompt,
+        };
+        const liveExp = await requestLiveDialogue(
+          `已严格锚定主基准图像素生成产品拆分组合图（爆炸装配结构图），各组件工艺层次与装配关系清晰直观，可直接用于评审和发厂打样。`,
+          `锚定主基准图生成产品拆分组合图`
+        );
+        const formattedExp = buildGuidedFooter(liveExp.text);
+        updateTurn({
+          timestamp: '刚刚',
+          thinkingSteps: liveExp.steps,
+          thinkingCollapsed: true,
+          text: formattedExp.text,
+          quickActions: formattedExp.quickActions,
+          outputs: [card],
+        });
+        openImageInRightPane(card);
       } else if (intent === 'packaging') {
-        const pkgPrompt = `${effectivePrompt}${IMAGE_ANTI_UI_SUFFIX}`;
+        const pkgPrompt = `${consistencyAnchor}；${effectivePrompt}；将参考图中**完全相同的这件文创产品**装入量身定制的博物馆高端特种纸烫金天地盖礼盒与开槽内托中，盒内产品造型、纹样与色泽必须与参考图 100% 一致，礼盒设计延续同一色卡与纹样语言，商业棚拍实拍质感${IMAGE_ANTI_UI_SUFFIX}`;
         const res = await api.aiGenerate({
           taskId: task.id,
           modelId: routed.pid,
           modelVersion: routed.modelVersion || undefined,
           prompt: pkgPrompt,
           styleTag: '包装礼盒',
-          fallbackImage: task.packagingImage || masterConcept?.image || sourceUrl,
+          referenceImageUrl: lockedMasterRef,
+          fallbackImage: task.packagingImage || lockedMasterRef,
         });
-        const outUrl = res.variant?.image || task.packagingImage || sourceUrl;
+        if (res.executionMode === 'live_error' || !res.variant?.image) {
+          updateTurn({
+            timestamp: '生成失败',
+            thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
+            thinkingCollapsed: true,
+            text: `配套包装方案生成失败：${res.errorMessage || res.notice || '云端接口超时'}，请稍后重试。`,
+          });
+          return;
+        }
+        const outUrl = res.variant.image;
         const snap = {
           id: `v-pkg-${Date.now()}`,
           version: `v${(task.versions?.length || 0) + 1}.0`,
@@ -2339,12 +2607,12 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           title: '包装礼盒方案',
           tag: '包装',
           imageUrl: outUrl,
-          beforeUrl: masterConcept?.image,
-          prompt: effectivePrompt,
+          beforeUrl: lockedMasterRef,
+          prompt: pkgPrompt,
         };
         const livePkg = await requestLiveDialogue(
-          '已生成配套包装礼盒方案，盒盖、开放内托与内置器物已在右侧拆为独立透明图层，可逐层显隐核对或点选改色。',
-          `延展配套包装礼盒方案（${res.executionMode === 'live' ? '云端真实生图' : '已展开盒盖/内托/器物独立分层包装图'}）`
+          `已锚定主基准图像素延展配套包装礼盒方案，盒内器物与主方案严格一致，盒面延续同一馆藏色卡与烫金工艺。`,
+          `锚定主基准图延展配套包装礼盒方案`
         );
         const formattedPkg = buildGuidedFooter(livePkg.text);
         updateTurn({
@@ -2360,35 +2628,51 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         const curatedStudyMain = matchedStudy ? studyImages(matchedStudy, 'main').main : '';
         const isMetaOrShortPrompt =
           effectivePrompt.length < 22 || /全流程|流程|下一步|确认|继续/.test(effectivePrompt);
+        const kbHint = importedKnowledgeRef
+          ? `；参考已引入的知识库风格与工艺表达（${importedKnowledgeRef.title}：${importedKnowledgeRef.prompt.slice(0, 120)}）`
+          : '';
         const conceptVisualPrompt = isMetaOrShortPrompt
-          ? `${masterConcept?.prompt || `${task.dynasty || ''}「${task.artifactName}」灵感${task.category}文创产品棚拍设计，材质：${task.materials?.join('、') || '精工材质'}`}，用户补充要求：${effectivePrompt}${IMAGE_ANTI_UI_SUFFIX}`
-          : `${effectivePrompt}${IMAGE_ANTI_UI_SUFFIX}`;
+          ? `${consistencyAnchor}；基于参考文物原图进行高辨识度博物馆文创衍生产品化设计，品类：${task.category}，具体要求：${effectivePrompt}${kbHint}，暖米白石材展台自然柔光商业棚拍，8K 真实材质细节${IMAGE_ANTI_UI_SUFFIX}`
+          : `${consistencyAnchor}；${effectivePrompt}${kbHint}${IMAGE_ANTI_UI_SUFFIX}`;
         const res = await api.aiGenerate({
           taskId: task.id,
           modelId: routed.pid,
           modelVersion: routed.modelVersion || undefined,
           prompt: conceptVisualPrompt,
           styleTag: task.category,
+          referenceImageUrl: opts.attached?.url || artifactRefUrl,
+          styleRefImageUrl: importedKnowledgeRef?.image || '',
           fallbackImage: curatedStudyMain || masterConcept?.image || task.artifactImage,
         });
+        if (res.executionMode === 'live_error' || (!res.variant?.image && hasAnyLiveKey)) {
+          updateTurn({
+            timestamp: '生成失败',
+            thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
+            thinkingCollapsed: true,
+            text: `正式产品方案生成失败：${res.errorMessage || res.notice || '云端接口超时'}，请稍后重试。`,
+          });
+          return;
+        }
         const outUrl =
           res.executionMode === 'live'
             ? res.variant?.image || curatedStudyMain || masterConcept?.image || task.artifactImage
             : curatedStudyMain || res.variant?.image || masterConcept?.image || task.artifactImage;
         const newConcept: ConceptVariant = res.variant
-          ? { ...res.variant, image: outUrl }
+          ? { ...res.variant, image: outUrl, isMaster: true }
           : {
               id: `c-${Date.now()}`,
               title: `方案 · ${effectivePrompt.slice(0, 12)}`,
               image: outUrl,
               modelId: routed.pid,
-              prompt: effectivePrompt,
+              prompt: conceptVisualPrompt,
               seed: Math.floor(10000000 + Math.random() * 89999999),
-              aspectRatio: '4:3',
-              isMaster: false,
+              aspectRatio: '1:1',
+              isMaster: true,
               createdAt: '刚刚',
               styleTag: task.category,
             };
+        // Automatically lock newly generated concept as Master Reference so subsequent Multiview/Exploded/Packaging match IT!
+        setLockedMasterUrl(outUrl);
         const snap = {
           id: `v-gen-${Date.now()}`,
           version: `v${(task.versions?.length || 0) + 1}.0`,
@@ -2398,26 +2682,26 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           modelId: routed.pid,
           author: currentUserName,
           timestamp: '刚刚',
-          note: effectivePrompt,
+          note: conceptVisualPrompt,
         };
         onUpdateTask({
           ...task,
           stage: 'concept',
-          concepts: [newConcept, ...task.concepts],
+          concepts: [newConcept, ...(task.concepts || []).map((c) => ({ ...c, isMaster: false }))],
           versions: [snap, ...(task.versions || [])],
         });
         onAiCallCompleted?.();
         const card: ChatOutputCard = {
           id: `gen-${newConcept.id}`,
-          title: activeGuidedStep !== null ? `${task.title.split('·')[0].trim()} · 概念主方案` : newConcept.title,
-          tag: activeGuidedStep !== null ? '主方案' : '新方案',
+          title: activeGuidedStep !== null ? `${task.title.split('·')[0].trim()} · 正式主方案` : newConcept.title,
+          tag: '主方案',
           imageUrl: outUrl,
           beforeUrl: task.artifactImage,
-          prompt: effectivePrompt,
+          prompt: conceptVisualPrompt,
         };
         const liveGen = await requestLiveDialogue(
-          `已由 ${routed.label} 生成概念主方案并在右侧完成逐件像素级透明分层。你可以直接点击任意茶壶、茶杯或礼盒图层一键换色或提出局部修改。`,
-          `生成概念主方案（${res.executionMode === 'live' ? '云端真实生图' : '已展开本项目概念主方案逐件分层画布'}）`
+          `已严格参考文物原图像素生成正式文创产品主方案并自动锁定为主基准图。满意后可直接点画布上方「同源三视图 / 拆分组合图 / 配套包装」或「一键套图」继续深化，不满意则点「AI 识别选中部件」精准局改。`,
+          `基于文物原图像素生成正式概念主方案`
         );
         const formattedGen = buildGuidedFooter(liveGen.text);
         updateTurn({
@@ -2475,41 +2759,46 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           ],
         });
       } else {
-        let replyText = '';
-        let realThinkingSteps = initialSteps.map((s) => ({ ...s, status: 'done' as const }));
-        try {
-          const chatProviderId = liveKeyProvider?.id || routed.pid;
-          const safeChatVersion =
-            routed.modelVersion && !/image|dall/i.test(routed.modelVersion)
-              ? routed.modelVersion
-              : chatProviderId === 'chatgpt'
-                ? 'gpt-6.3-astra'
-                : liveKeyProvider?.apiConfig?.modelVersion || undefined;
-          const res = await api.aiChat({
-            taskId: task.id,
-            taskTitle: task.title,
-            museum: task.museum,
-            artifactName: task.artifactName,
-            dynasty: task.dynasty,
-            category: task.category,
-            modelId: chatProviderId,
-            modelVersion: safeChatVersion,
-            messages: [...recentChatHistory, { role: 'user', content: text }],
-          });
-          replyText = res.reply;
-          if (res.reasoning) {
-            realThinkingSteps = res.reasoning
-              .split(/\n+/)
-              .map((l) => l.trim())
-              .filter(Boolean)
-              .slice(0, 6)
-              .map((l, idx) => ({ id: `rc-${idx}`, label: l, status: 'done' as const }));
+        let replyText = aiAgentReply || '';
+        let realThinkingSteps =
+          aiAgentThoughts.length > 0
+            ? aiAgentThoughts.map((label, i) => ({ id: `ot-${i}`, label, status: 'done' as const }))
+            : initialSteps.map((s) => ({ ...s, status: 'done' as const }));
+        if (!replyText) {
+          try {
+            const chatProviderId = liveKeyProvider?.id || routed.pid;
+            const safeChatVersion =
+              routed.modelVersion && !/image|dall/i.test(routed.modelVersion)
+                ? routed.modelVersion
+                : chatProviderId === 'chatgpt'
+                  ? 'gpt-6.3-astra'
+                  : liveKeyProvider?.apiConfig?.modelVersion || undefined;
+            const res = await api.aiChat({
+              taskId: task.id,
+              taskTitle: task.title,
+              museum: task.museum,
+              artifactName: task.artifactName,
+              dynasty: task.dynasty,
+              category: task.category,
+              modelId: chatProviderId,
+              modelVersion: safeChatVersion,
+              messages: [...recentChatHistory, { role: 'user', content: text }],
+            });
+            replyText = res.reply;
+            if (res.reasoning) {
+              realThinkingSteps = res.reasoning
+                .split(/\n+/)
+                .map((l) => l.trim())
+                .filter(Boolean)
+                .slice(0, 6)
+                .map((l, idx) => ({ id: `rc-${idx}`, label: l, status: 'done' as const }));
+            }
+          } catch (err) {
+            replyText =
+              liveKeyProvider
+                ? `云端模型调用失败：${err instanceof Error ? err.message : '网络或接口异常'}，请检查模型 Key 与接口配置。`
+                : `结合「${task.artifactName}」器物特征，建议保持主色卡（${task.consistency.colorPalette.map((c) => c.name).join('、') || '原器主色'}）与核心纹样比例不变；如需直接改图，点击「AI 识别选中部件」或「框选局改」即可执行。`;
           }
-        } catch (err) {
-          replyText =
-            liveKeyProvider
-              ? `云端模型调用失败：${err instanceof Error ? err.message : '网络或接口异常'}，请检查模型 Key 与接口配置。`
-              : `结合「${task.artifactName}」器物特征，建议保持主色卡（${task.consistency.colorPalette.map((c) => c.name).join('、') || '原器主色'}）与核心纹样比例不变；如需直接改图，点击右侧任意图层或点击「提出修改要求」框选局部即可执行。`;
         }
         onAiCallCompleted?.();
         const formattedChat = buildGuidedFooter(replyText);
@@ -2550,14 +2839,16 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     const text = inlineComment.trim();
     if (!text || !activeTab) return;
     const targetLayer = activeTab.layers.find((l) => l.id === selectedLayerId) || null;
+    const effectivePartName = selectedPartName || targetLayer?.name || '';
     if (reviewOnlyMode) {
       const regionLabel =
-        targetLayer?.name ||
+        effectivePartName ||
         (selectionRect ? `框选区(${Math.round(selectionRect.x)}%,${Math.round(selectionRect.y)}%)` : undefined);
       addSupervisorReviewNote(text, regionLabel);
       setInlineComment('');
       setInlineKeepText('');
       setSelectionRect(null);
+      setSelectedPartName('');
       setSelectMode(false);
       return;
     }
@@ -2568,6 +2859,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
       explicitIntent: 'inpaint',
       targetImageUrl: activeTab.imageUrl,
       targetLayer,
+      targetPartName: effectivePartName || undefined,
       region: selectionRect,
     });
   };
@@ -3678,12 +3970,23 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
             {activeTab.kind === 'image' ? (
               <>
-                {/* CANVAS SUB-TOOLBAR (Exact Codex top document toolbar feel) */}
-                <div className="h-11 shrink-0 px-4 bg-white border-b border-black/[0.06] flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="text-[12.5px] font-medium text-[#171717] truncate max-w-[200px]">
-                      {activeTab.title}
-                    </span>
+                {/* CANVAS SUB-TOOLBAR (AI Part Selection + Master Lock + One-Click Archive) */}
+                <div className="min-h-11 shrink-0 px-3.5 py-1.5 bg-white border-b border-black/[0.06] flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                    <button
+                      type="button"
+                      disabled={detectingParts}
+                      onClick={() => void handleDetectPartsOnCanvas()}
+                      title="AI 视觉自动识别画布中的独立文物/器物部件，点击即可精准局部修改"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-[#135B56] hover:bg-[#0B4A47] text-white transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                    >
+                      {detectingParts ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" />
+                      )}
+                      {detectingParts ? 'AI 识别部件中...' : 'AI 识别选中部件'}
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -3692,11 +3995,12 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                         if (!next) {
                           setSelectionRect(null);
                           setSelectedLayerId(null);
+                          setSelectedPartName('');
                         } else {
                           setCompareBefore(false);
                         }
                       }}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                         reviewOnlyMode
                           ? selectMode
                             ? 'bg-[#D97706] text-white'
@@ -3707,26 +4011,32 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                       }`}
                     >
                       <SquareDashedMousePointer className="w-3.5 h-3.5" />
-                      {reviewOnlyMode ? '定点批注提意见' : '提出修改要求'}
+                      {reviewOnlyMode ? '定点批注提意见' : '框选局改'}
                     </button>
-                    {activeTab.tag === '文物原图' && (
+                    {!reviewOnlyMode && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setPinMode((v) => !v);
-                          setSelectMode(false);
-                          setSelectionRect(null);
-                        }}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
-                          pinMode
-                            ? 'bg-[#171717] text-white'
-                            : 'bg-[#F4F4F5] text-[#374151] hover:bg-[#E5E7EB]'
+                        onClick={handleLockCurrentAsMaster}
+                        title="锁定此图为主基准，后续生成三视图/拆分组合图/包装时严格锚定此图像素不漂移"
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                          lockedMasterUrl === activeTab.imageUrl
+                            ? 'bg-[#E9F3F1] text-[#135B56] border-[#135B56]/35'
+                            : 'bg-white text-[#4B5563] border-black/[0.1] hover:border-[#135B56]/40 hover:text-[#135B56]'
                         }`}
                       >
-                        <MapPin className="w-3.5 h-3.5" />
-                        元素标注 ({task.elementPins?.length || 0})
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        {lockedMasterUrl === activeTab.imageUrl ? '已锁为主基准' : '锁为主基准'}
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => setShowArchiveKnowledgeModal(true)}
+                      title="将当前优秀图稿、提示词与设计理念一键沉淀到团队知识库供复用"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] text-[#4B5563] hover:text-[#135B56] hover:bg-[#E9F3F1]/70 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <BookmarkPlus className="w-3.5 h-3.5" />
+                      存知识库
+                    </button>
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -3757,7 +4067,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                           setSelectMode(false);
                           setSelectionRect(null);
                         }}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] transition-colors cursor-pointer ${
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] transition-colors cursor-pointer whitespace-nowrap ${
                           compareBefore
                             ? 'bg-[#171717] text-white'
                             : 'text-[#4B5563] hover:bg-black/[0.05]'
@@ -3771,40 +4081,152 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowLayersPanel((v) => !v)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] transition-colors cursor-pointer ${
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11.5px] transition-colors cursor-pointer whitespace-nowrap ${
                         showLayersPanel
                           ? 'bg-[#F4F4F5] text-[#171717] font-medium'
                           : 'text-[#4B5563] hover:bg-black/[0.05]'
                       }`}
                     >
                       <Layers className="w-3.5 h-3.5" />
-                      图层 ({activeTab.layers.length})
+                      图层
                     </button>
 
                     <button
                       type="button"
                       disabled={exportingPsd}
                       onClick={handleDownloadRealLayeredPsd}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] font-medium text-[#171717] bg-[#F4F4F5] hover:bg-[#E5E7EB] transition-colors cursor-pointer disabled:opacity-50"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-medium text-[#171717] bg-[#F4F4F5] hover:bg-[#E5E7EB] transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
                       {exportingPsd ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       ) : (
                         <Download className="w-3.5 h-3.5" />
                       )}
-                      导出分层 PSD
-                    </button>
-
-                    <button
-                      type="button"
-                      title="沉淀至知识库"
-                      onClick={() => setShowArchiveKnowledgeModal(true)}
-                      className="w-7 h-7 rounded-lg flex items-center justify-center text-[#6B7280] hover:text-[#171717] hover:bg-black/[0.05] cursor-pointer"
-                    >
-                      <BookmarkPlus className="w-3.5 h-3.5" />
+                      导出 PSD
                     </button>
                   </div>
                 </div>
+
+                {/* ONE-STOP DELIVERABLE PIPELINE STRIP (Solves 工具入口分散 + 关键环节耗时 + 图像一致性!) */}
+                {!reviewOnlyMode && (
+                  <div className="shrink-0 px-3.5 py-1.5 bg-[#FAFAFB] border-b border-black/[0.06] flex items-center gap-1.5 overflow-x-auto text-[11.5px]">
+                    <span className="text-[10.5px] text-[#9CA3AF] shrink-0 mr-0.5">
+                      一键深化（像素锁一致）：
+                    </span>
+                    {[
+                      {
+                        label: '提线稿',
+                        run: () =>
+                          void executeDesignPrompt({
+                            prompt: `严格基于文物原图「${task.artifactName}」提取干净闭合黑白白描轮廓线稿`,
+                            explicitIntent: 'lineart',
+                          }),
+                      },
+                      {
+                        label: '出正式成品',
+                        run: () =>
+                          void executeDesignPrompt({
+                            prompt:
+                              masterConcept?.prompt ||
+                              `基于文物原图「${task.artifactName}」设计高端「${task.title}」正式文创产品棚拍主方案`,
+                            explicitIntent: 'concept',
+                          }),
+                      },
+                      {
+                        label: '同源三视图',
+                        run: () =>
+                          void executeDesignPrompt({
+                            prompt: `锚定当前主基准图输出「${task.title}」正/侧/背/俯同源多视角三视图`,
+                            explicitIntent: 'multiview',
+                          }),
+                      },
+                      {
+                        label: '拆分组合图',
+                        run: () =>
+                          void executeDesignPrompt({
+                            prompt: `锚定当前主基准图输出「${task.title}」工业设计拆分组合爆炸结构图`,
+                            explicitIntent: 'exploded',
+                          }),
+                      },
+                      {
+                        label: '配套包装图',
+                        run: () =>
+                          void executeDesignPrompt({
+                            prompt: `锚定当前主基准图延展「${task.title}」特种纸烫金礼盒与内托包装方案`,
+                            explicitIntent: 'packaging',
+                          }),
+                      },
+                    ].map((btn) => (
+                      <button
+                        key={btn.label}
+                        type="button"
+                        disabled={isThinking}
+                        onClick={btn.run}
+                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#E9F3F1] hover:text-[#135B56] hover:border-[#135B56]/30 text-[#374151] border border-black/[0.08] font-medium transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                      >
+                        {btn.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      disabled={isThinking}
+                      onClick={() =>
+                        void executeDesignPrompt({
+                          prompt: '基于当前锁定主基准图一键生成同源三视图、拆分组合图与配套包装礼盒三件套',
+                          explicitIntent: 'batch_suite',
+                        })
+                      }
+                      className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#171717] hover:bg-[#333333] text-white font-medium transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                    >
+                      <Sparkles className="w-3 h-3 text-[#FBBF24]" />
+                      一键套图(3合1)
+                    </button>
+                  </div>
+                )}
+
+                {/* AI-DETECTED CLICKABLE PARTS STRIP (Click any recognized artifact/object part to edit ONLY that part!) */}
+                {(detectedPartsByTab[activeTab.id]?.length || 0) > 0 && (
+                  <div className="shrink-0 px-3.5 py-1.5 bg-[#EFF6FF]/70 border-b border-[#2563EB]/15 flex items-center gap-1.5 overflow-x-auto text-[11.5px]">
+                    <span className="text-[11px] font-medium text-[#1D4ED8] shrink-0">
+                      AI 已识别部件（点击即选中局改）：
+                    </span>
+                    {detectedPartsByTab[activeTab.id].map((part) => {
+                      const active = selectedPartName === part.name;
+                      return (
+                        <button
+                          key={part.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedPartName(part.name);
+                            setSelectedLayerId(null);
+                            setSelectionRect(part.box);
+                            setSelectMode(false);
+                            setCompareBefore(false);
+                            setTimeout(() => inlineInputRef.current?.focus(), 40);
+                          }}
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                            active
+                              ? 'bg-[#2563EB] text-white shadow-sm'
+                              : 'bg-white text-[#1D4ED8] border border-[#2563EB]/25 hover:bg-[#DBEAFE]'
+                          }`}
+                        >
+                          {part.name}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDetectedPartsByTab((prev) => ({ ...prev, [activeTab.id]: [] }));
+                        setSelectedPartName('');
+                        setSelectionRect(null);
+                      }}
+                      className="ml-auto text-[11px] text-[#6B7280] hover:text-[#171717] cursor-pointer shrink-0"
+                    >
+                      清除识别框
+                    </button>
+                  </div>
+                )}
 
                 {/* FR-08 LINEART REFINEMENT & MULTI-FORMAT EXPORT STRIP (shown cleanly when editing lineart!) */}
                 {activeTab.isLineart && (
@@ -4133,7 +4555,48 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                         </div>
                       )}
 
-                      {/* 2) MANUAL DRAG-BOX SELECTION (ONLY shown when user explicitly clicked 提出修改要求 and dragged a box!) */}
+                      {/* 1.5) AI-DETECTED CLICKABLE PART BOXES directly over canvas */}
+                      {!compareBefore &&
+                        (detectedPartsByTab[activeTab.id] || []).map((part) => {
+                          const isChosen = selectedPartName === part.name;
+                          return (
+                            <button
+                              key={part.id}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedPartName(part.name);
+                                setSelectedLayerId(null);
+                                setSelectionRect(part.box);
+                                setSelectMode(false);
+                                setTimeout(() => inlineInputRef.current?.focus(), 40);
+                              }}
+                              style={{
+                                left: `${part.box.x}%`,
+                                top: `${part.box.y}%`,
+                                width: `${part.box.w}%`,
+                                height: `${part.box.h}%`,
+                              }}
+                              className={`absolute z-20 rounded-[4px] border transition-all cursor-pointer group ${
+                                isChosen
+                                  ? 'border-[#2563EB] bg-[#2563EB]/[0.08] border-2'
+                                  : 'border-[#2563EB]/65 border-dashed hover:border-solid hover:bg-[#2563EB]/[0.08]'
+                              }`}
+                            >
+                              <span
+                                className={`absolute -top-5 left-0 px-1.5 py-0.5 rounded text-[10px] font-medium whitespace-nowrap shadow-sm ${
+                                  isChosen
+                                    ? 'bg-[#2563EB] text-white'
+                                    : 'bg-white/95 text-[#1D4ED8] border border-[#2563EB]/30 group-hover:bg-[#2563EB] group-hover:text-white'
+                                }`}
+                              >
+                                {part.name}
+                              </span>
+                            </button>
+                          );
+                        })}
+
+                      {/* 2) MANUAL DRAG-BOX SELECTION (OR AI-SELECTED PART BOX!) */}
                       {selectionRect && !compareBefore && (
                         <div
                           style={{
@@ -4173,7 +4636,9 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                                     reviewOnlyMode ? 'text-[#B45309]' : 'text-[#2563EB]'
                                   }`}
                                 >
-                                  {selectedLayerObj ? (
+                                  {selectedPartName ? (
+                                    <>{reviewOnlyMode ? `审阅批注 · ${selectedPartName}` : `AI 已选中 · ${selectedPartName}`}</>
+                                  ) : selectedLayerObj ? (
                                     <>
                                       <span
                                         className="w-2.5 h-2.5 rounded-full border border-black/[0.15] shrink-0"
