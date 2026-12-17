@@ -53,13 +53,19 @@ export const PatternMockupModal: React.FC<PatternMockupModalProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const [imgLoaded, setImgLoaded] = useState(false);
+  const [imgError, setImgError] = useState(false);
 
   useEffect(() => {
+    setImgLoaded(false);
+    setImgError(false);
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       imgRef.current = img;
       setImgLoaded(true);
+    };
+    img.onerror = () => {
+      setImgError(true);
     };
     img.src = sourceImageUrl;
   }, [sourceImageUrl]);
@@ -477,10 +483,16 @@ export const PatternMockupModal: React.FC<PatternMockupModalProps> = ({
 
           {/* Right Live Preview */}
           <div className="flex-1 bg-[#ECEAE4] flex flex-col items-center justify-center p-5 min-h-[380px]">
-            <canvas
-              ref={canvasRef}
-              className="max-w-full max-h-[540px] w-auto h-auto rounded-xl shadow-lg border border-black/10 bg-white"
-            />
+            {imgError ? (
+              <div className="text-xs text-[#B91C1C] bg-white px-4 py-3 rounded-xl border border-[#B91C1C]/20">
+                源图片加载失败，请确认图片链接有效后重试
+              </div>
+            ) : (
+              <canvas
+                ref={canvasRef}
+                className="max-w-full max-h-[540px] w-auto h-auto rounded-xl shadow-lg border border-black/10 bg-white"
+              />
+            )}
           </div>
         </div>
 

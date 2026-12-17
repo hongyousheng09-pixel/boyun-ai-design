@@ -317,6 +317,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
   const fabricRef = useRef<Canvas | null>(null);
   const stageWrapRef = useRef<HTMLDivElement | null>(null);
   const localUploadRef = useRef<HTMLInputElement | null>(null);
+  const templateRunIdRef = useRef<number>(0);
 
   const currentSpec = useMemo(
     () => TEMPLATES.find((t) => t.id === activeTemplate) || TEMPLATES[0],
@@ -441,6 +442,8 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
     async (tplId: TemplateKey) => {
       const c = fabricRef.current;
       if (!c) return;
+      const runId = ++templateRunIdRef.current;
+      const isStale = () => runId !== templateRunIdRef.current || !fabricRef.current;
       const spec = TEMPLATES.find((t) => t.id === tplId) || TEMPLATES[0];
       setBuildingTemplate(true);
       setActiveTemplate(tplId);
@@ -520,6 +523,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
 
         if (primaryUrl) {
           const hero = await loadImageObject(primaryUrl, '主视觉产品图');
+          if (isStale()) return;
           if (hero) {
             const sc = Math.min(540 / (hero.width || 1), 440 / (hero.height || 1));
             hero.set({
@@ -599,6 +603,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
       } else if (spec.id === 'museum_proposal') {
         if (primaryUrl) {
           const hero = await loadImageObject(primaryUrl, '送审主视觉产品图');
+          if (isStale()) return;
           if (hero) {
             const sc = Math.min(470 / (hero.width || 1), 420 / (hero.height || 1));
             hero.set({
@@ -713,6 +718,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
         );
         if (primaryUrl) {
           const hero = await loadImageObject(primaryUrl, '礼盒居中主图');
+          if (isStale()) return;
           if (hero) {
             const sc = Math.min(430 / (hero.width || 1), 400 / (hero.height || 1));
             hero.set({
@@ -759,6 +765,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
       } else {
         if (primaryUrl) {
           const hero = await loadImageObject(primaryUrl, '竖版主视觉图');
+          if (isStale()) return;
           if (hero) {
             const sc = Math.min(548 / (hero.width || 1), 548 / (hero.height || 1));
             hero.set({
@@ -821,6 +828,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
         c.add(createSealGroup(sealText, spec.width - 112, 652));
       }
 
+      if (isStale()) return;
       c.requestRenderAll();
       setBuildingTemplate(false);
     },

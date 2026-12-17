@@ -296,19 +296,24 @@ function enforceModelEnabledAndQuota(req, resolved) {
 }
 
 function readLocalAssetBuffer(imageUrl) {
-  if (!imageUrl) return null;
+  if (!imageUrl || typeof imageUrl !== 'string') return null;
   if (imageUrl.startsWith('data:')) {
     const match = /^data:[^;]+;base64,(.+)$/.exec(imageUrl);
     return match ? Buffer.from(match[1], 'base64') : null;
   }
-  const clean = imageUrl.replace(/^https?:\/\/[^/]+/, '');
+  const clean = imageUrl.replace(/^https?:\/\/[^/]+/, '').split('?')[0].split('#')[0];
   let filePath = '';
   if (clean.startsWith('/uploads/')) {
-    filePath = path.join(UPLOADS_DIR, path.basename(clean));
+    const uploadsRoot = path.resolve(UPLOADS_DIR);
+    const candidate = path.resolve(uploadsRoot, path.basename(clean));
+    if (candidate.startsWith(uploadsRoot + path.sep)) filePath = candidate;
   } else if (clean.startsWith('/assets/')) {
-    filePath = path.join(PUBLIC_DIR, 'assets', path.basename(clean));
+    const assetsRoot = path.resolve(PUBLIC_DIR, 'assets');
+    const rel = clean.slice('/assets/'.length).replace(/^\/+/, '');
+    const candidate = path.resolve(assetsRoot, rel);
+    if (candidate.startsWith(assetsRoot + path.sep)) filePath = candidate;
   }
-  if (filePath && fs.existsSync(filePath)) {
+  if (filePath && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
     return fs.readFileSync(filePath);
   }
   return null;
@@ -792,8 +797,8 @@ app.post('/api/tasks', requireAuth, (req, res) => {
 });
 
 app.put('/api/tasks/:id', requireAuth, (req, res) => {
-  const existing = db.prepare('SELECT * FROM tasks WHERE id = ?').get(req.params.id);
-  if (!existing) return res.status(404).json({ error: '项目不存在' });
+  const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '项目不存在或已移入回收站' });
   if (req.user.role !== 'lead' && existing.assignee_id !== req.user.id) {
     return res.status(403).json({ error: '无权限修改他人负责的项目' });
   }
@@ -843,8 +848,8 @@ app.put('/api/tasks/:id', requireAuth, (req, res) => {
 
 app.post('/api/tasks/:id/reassign', requireAuth, requireLead, (req, res) => {
   const { assigneeId } = req.body || {};
-  const existing = db.prepare('SELECT * FROM tasks WHERE id = ?').get(req.params.id);
-  if (!existing) return res.status(404).json({ error: '项目不存在' });
+  const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '项目不存在或已移入回收站' });
   const assignee = db.prepare('SELECT id, status FROM users WHERE id = ?').get(assigneeId);
   if (!assignee || assignee.status !== 'active') {
     return res.status(400).json({ error: '目标设计师不存在或已被停用' });
@@ -1674,6 +1679,11 @@ app.post('/api/ai/orchestrate', requireAuth, async (req, res) => {
   } = req.body || {};
 
   const started = Date.now();
+  if (taskId) {
+    const taskRow = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(taskId);
+    const accessErr = assertTaskAccess(req, taskRow);
+    if (accessErr) return res.status(403).json({ error: accessErr });
+  }
   const resolved = resolveVisionLlmProvider(req.user.id, modelId, modelVersion);
   if (!resolved?.activeKey) {
     return res.json({ executionMode: 'local_fallback', decision: null });
@@ -1772,6 +1782,11 @@ app.post('/api/ai/detect-parts', requireAuth, async (req, res) => {
   const { taskId, imageUrl = '', instruction = '', clickPoint = null, modelId = 'chatgpt', modelVersion } = req.body || {};
   const started = Date.now();
   if (!imageUrl) return res.status(400).json({ error: '缺少待识别图片地址' });
+  if (taskId) {
+    const taskRow = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(taskId);
+    const accessErr = assertTaskAccess(req, taskRow);
+    if (accessErr) return res.status(403).json({ error: accessErr });
+  }
 
   const resolved = resolveVisionLlmProvider(req.user.id, modelId, modelVersion);
   if (!resolved?.activeKey) {
@@ -1864,6 +1879,11 @@ app.post('/api/ai/artifact-dna', requireAuth, async (req, res) => {
   const { taskId = '', imageUrl = '', artifactName = '', museum = '', modelId = 'chatgpt', modelVersion } = req.body || {};
   const started = Date.now();
   if (!imageUrl) return res.status(400).json({ error: '缺少文物图片地址' });
+  if (taskId) {
+    const taskRow = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(taskId);
+    const accessErr = assertTaskAccess(req, taskRow);
+    if (accessErr) return res.status(403).json({ error: accessErr });
+  }
 
   const resolved = resolveVisionLlmProvider(req.user.id, modelId, modelVersion);
   if (!resolved?.activeKey) {
@@ -1921,6 +1941,11 @@ app.post('/api/ai/cultural-narrative', requireAuth, async (req, res) => {
     modelVersion,
   } = req.body || {};
   const started = Date.now();
+  if (taskId) {
+    const taskRow = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(taskId);
+    const accessErr = assertTaskAccess(req, taskRow);
+    if (accessErr) return res.status(403).json({ error: accessErr });
+  }
   const resolved = resolveVisionLlmProvider(req.user.id, modelId, modelVersion);
   if (!resolved?.activeKey) {
     return res.status(400).json({ error: '请先在「模型中心」配置可用大模型 Key' });

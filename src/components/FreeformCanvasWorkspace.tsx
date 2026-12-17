@@ -107,6 +107,7 @@ type OpenMenu = 'none' | 'pattern' | 'material' | 'scene_land';
 
 export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = ({
   task,
+  tasks,
   isQuickMode,
   initialStage,
   externalOpenToolRequest,
@@ -121,6 +122,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   onClearReusedBanner,
   onBackToHub,
   onUpdateTask,
+  onArchiveQuickToProject,
   onArchiveToKnowledge,
   onJumpToKnowledge,
   onJumpToModels,
@@ -129,28 +131,60 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 }) => {
   const storageKey = `boyun_freeform_canvas_v1_${task.id}`;
 
-  // ==================== PERSISTED FREEFORM CANVAS STATE ====================
+  // ==================== PERSISTED FREEFORM CANVAS STATE (MERGES NEW SQLITE ASSETS CLEANLY!) ====================
   const initialGraph = useMemo(() => {
+    const freshFromTask = buildInitialCanvasFromTask(task);
     try {
       const raw = localStorage.getItem(storageKey);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed?.nodes) && parsed.nodes.length > 0) {
+          const cachedNodes = parsed.nodes.map((n: CanvasNode) => ({ ...n, loading: false })) as CanvasNode[];
+          const cachedEdges = (Array.isArray(parsed.edges) ? parsed.edges : []) as CanvasEdge[];
+          const seenUrls = new Set(cachedNodes.map((n) => n.imageUrl).filter(Boolean));
+          const extraNodes: CanvasNode[] = [];
+          const extraEdges: CanvasEdge[] = [];
+          const maxRight = Math.max(760, ...cachedNodes.map((n) => n.x + n.width));
+          let extraIdx = 0;
+          for (const fn of freshFromTask.nodes) {
+            if (fn.imageUrl && !seenUrls.has(fn.imageUrl)) {
+              seenUrls.add(fn.imageUrl);
+              extraNodes.push({ ...fn, x: maxRight + 64, y: 80 + extraIdx * 400 });
+              const matchedEdge = freshFromTask.edges.find((e) => e.to === fn.id);
+              if (matchedEdge && cachedNodes.some((cn) => cn.id === matchedEdge.from)) {
+                extraEdges.push(matchedEdge);
+              }
+              extraIdx++;
+            }
+          }
           return {
-            nodes: parsed.nodes.map((n: CanvasNode) => ({ ...n, loading: false })) as CanvasNode[],
-            edges: (Array.isArray(parsed.edges) ? parsed.edges : []) as CanvasEdge[],
+            nodes: [...cachedNodes, ...extraNodes],
+            edges: [...cachedEdges, ...extraEdges],
           };
         }
       }
     } catch {
       // fallback to task hydration
     }
-    return buildInitialCanvasFromTask(task);
+    return freshFromTask;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storageKey]);
 
   const [nodes, setNodes] = useState<CanvasNode[]>(initialGraph.nodes);
   const [edges, setEdges] = useState<CanvasEdge[]>(initialGraph.edges);
+  const nodesRef = useRef<CanvasNode[]>(nodes);
+  nodesRef.current = nodes;
+  const taskRef = useRef<DesignTask>(task);
+  taskRef.current = task;
+  const isMountedRef = useRef<boolean>(true);
+  const deletedNodeIdsRef = useRef<Set<string>>(new Set());
+  const dragDepthRef = useRef<number>(0);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
   const [selectedIds, setSelectedIds] = useState<string[]>(() => {
     const master = initialGraph.nodes.find((n) => n.isMaster);
     return [master?.id || initialGraph.nodes[0]?.id || ''].filter(Boolean);
@@ -233,6 +267,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const [patternModalNode, setPatternModalNode] = useState<CanvasNode | null>(null);
   const [pointEditModal, setPointEditModal] = useState<{ node: CanvasNode; initialPrompt?: string } | null>(null);
   const [layoutModalNode, setLayoutModalNode] = useState<CanvasNode | null>(null);
+  const [showQuickArchiveModal, setShowQuickArchiveModal] = useState(false);
+  const [quickArchiveTargetId, setQuickArchiveTargetId] = useState<string>(tasks[0]?.id || '');
   const [isDragOverFile, setIsDragOverFile] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -313,35 +349,32 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 
   const computeChildPosition = useCallback(
     (parent: CanvasNode | null, offsetIndex = 0): { x: number; y: number } => {
+      const liveNodes = nodesRef.current;
       const candidateW = 300;
       const candidateH = 380;
       const baseX = parent ? parent.x + parent.width + 76 : 420;
       const baseY = parent ? parent.y + offsetIndex * 400 : 80 + offsetIndex * 400;
 
       const overlapsAny = (tx: number, ty: number) =>
-        nodes.some((n) => {
+        liveNodes.some((n) => {
           const nw = n.width + 24;
           const nh = estimateNodeHeight(n) + 24;
           return !(tx + candidateW < n.x || tx > n.x + nw || ty + candidateH < n.y || ty > n.y + nh);
         });
 
-      let x = baseX;
-      let y = baseY;
-      for (let col = 0; col < 5; col++) {
-        for (let row = 0; row < 10; row++) {
+      for (let col = 0; col < 6; col++) {
+        for (let row = 0; row < 12; row++) {
           const tx = baseX + col * 360;
           const ty = baseY + row * 400;
           if (!overlapsAny(tx, ty)) return { x: tx, y: ty };
         }
       }
-      x = baseX + 360;
-      y = baseY;
-      return { x, y };
+      return { x: baseX + 360, y: baseY };
     },
-    [nodes]
+    []
   );
 
-  // Sync generated image into SQLite task cleanly so project gallery & version history always stay up-to-date
+  // Sync generated image into SQLite task using live taskRef so multi-card loops NEVER overwrite previous results!
   const persistImageIntoTask = useCallback(
     (
       imageUrl: string,
@@ -350,7 +383,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       prompt: string,
       isMaster = false
     ) => {
-      if (reviewOnlyMode) return;
+      if (reviewOnlyMode || !isMountedRef.current) return;
+      const curTask = taskRef.current;
       const variant: ConceptVariant = {
         id: `c-${Date.now()}-${Math.floor(Math.random() * 999)}`,
         title,
@@ -364,8 +398,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         styleTag: role,
       };
       const snap = {
-        id: `v-${Date.now()}`,
-        version: `v${(task.versions?.length || 0) + 1}.0`,
+        id: `v-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+        version: `v${(curTask.versions?.length || 0) + 1}.0`,
         stage: (role === 'lineart' ? 'lineart' : role === 'multiview' || role === 'packaging' ? 'deepen' : 'concept') as DesignStage,
         title,
         image: imageUrl,
@@ -375,35 +409,44 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         note: prompt.slice(0, 60),
       };
       const patch: Partial<DesignTask> = {
-        concepts: [variant, ...(task.concepts || []).map((c) => (isMaster ? { ...c, isMaster: false } : c))],
-        versions: [snap, ...(task.versions || [])],
+        concepts: [variant, ...(curTask.concepts || []).map((c) => (isMaster ? { ...c, isMaster: false } : c))],
+        versions: [snap, ...(curTask.versions || [])],
       };
       if (role === 'lineart') patch.lineartImage = imageUrl;
       if (role === 'multiview') patch.multiviewImage = imageUrl;
       if (role === 'packaging') patch.packagingImage = imageUrl;
-      onUpdateTask({ ...task, ...patch });
+      const nextTask: DesignTask = { ...curTask, ...patch };
+      taskRef.current = nextTask;
+      onUpdateTask(nextTask);
     },
-    [reviewOnlyMode, selectedModelId, task, currentUserName, onUpdateTask]
+    [reviewOnlyMode, selectedModelId, currentUserName, onUpdateTask]
   );
 
-  // ==================== FIT ALL NODES IN VIEWPORT (AUTO-CENTERED) ====================
+  // ==================== FIT ALL NODES IN VIEWPORT (AUTO-CENTERED WITH REAL DOM HEIGHTS) ====================
   const handleFitAll = useCallback(() => {
     const vp = viewportRef.current;
     if (!vp || nodes.length === 0) return;
+    const curZ = zoomRef.current || 1;
+    const getH = (n: CanvasNode) => {
+      const el = vp.querySelector(`[data-node-id="${n.id}"]`) as HTMLElement | null;
+      if (el) return Math.max(260, Math.ceil(el.getBoundingClientRect().height / curZ));
+      return n.type === 'dna' ? 840 : n.type === 'narrative' || n.type === 'proofing' ? 500 : 400;
+    };
     const minX = Math.min(...nodes.map((n) => n.x)) - 32;
     const minY = Math.min(...nodes.map((n) => n.y)) - 32;
     const maxX = Math.max(...nodes.map((n) => n.x + n.width)) + 32;
-    const maxY = Math.max(...nodes.map((n) => n.y + (n.type === 'dna' ? 650 : 390))) + 32;
+    const maxY = Math.max(...nodes.map((n) => n.y + getH(n))) + 32;
     const contentW = Math.max(400, maxX - minX);
     const contentH = Math.max(320, maxY - minY);
     const vpW = vp.clientWidth;
-    const vpH = Math.max(260, vp.clientHeight - 130);
-    const nextZoom = Math.max(0.32, Math.min(1.0, Math.min(vpW / contentW, vpH / contentH)));
-    setZoom(Number(nextZoom.toFixed(2)));
-    setPan({
-      x: Math.round((vpW - contentW * nextZoom) / 2 - minX * nextZoom),
-      y: Math.round(48 + (vpH - contentH * nextZoom) / 2 - minY * nextZoom),
-    });
+    const vpH = Math.max(260, vp.clientHeight - 140);
+    const nextZoom = Number(Math.max(0.28, Math.min(1.0, Math.min(vpW / contentW, vpH / contentH))).toFixed(2));
+    const nextPanX = Math.round((vpW - contentW * nextZoom) / 2 - minX * nextZoom);
+    const nextPanY = Math.round(52 + (vpH - contentH * nextZoom) / 2 - minY * nextZoom);
+    zoomRef.current = nextZoom;
+    panRef.current = { x: nextPanX, y: nextPanY };
+    setZoom(nextZoom);
+    setPan({ x: nextPanX, y: nextPanY });
   }, [nodes]);
 
   // Auto-fit canvas neatly right when opening a project
@@ -506,8 +549,15 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 
   // ==================== SUPERPOWER 1: AI ARTIFACT DNA DECONSTRUCTION ====================
   const handleAnalyzeArtifactDna = async () => {
+    if (reviewOnlyMode) {
+      onNotify('当前为只读审阅模式，已锁定文物基因改写；如需编辑请点右上角「切换编辑」');
+      return;
+    }
     const targetImg = artifactNode?.imageUrl || task.artifactImage;
-    if (!targetImg || analyzingDna) return;
+    if (!targetImg || analyzingDna) {
+      if (!targetImg) onNotify('请先向画布上传或拖入一张文物原图');
+      return;
+    }
     setAnalyzingDna(true);
     try {
       const res = await api.aiArtifactDna({
@@ -559,11 +609,15 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     const pos = computeChildPosition(primaryParent, opts.offsetIndex || 0);
     const nodeId = `node-gen-${Date.now()}-${Math.floor(Math.random() * 9999)}`;
 
-    // Inject active DNA motifs cleanly so EVERY generation inherits the real artifact DNA!
+    // Inject active DNA motifs cleanly (idempotent on retry so prefix/suffix never duplicates!)
     const activeMotifs = dnaNode?.dna?.activeMotifs || [];
     const motifClause =
       activeMotifs.length > 0 ? `【核心保留文物基因：${activeMotifs.join('、')}】` : '';
-    const finalPrompt = `${motifClause}${opts.prompt}。严格禁止在画面中生成任何文字、水印、标签或UI界面框。`;
+    const strippedPrompt = opts.prompt
+      .replace(/^【核心保留文物基因：[^】]*】/, '')
+      .replace(/。严格禁止在画面中生成任何文字、水印、标签或UI界面框。?$/, '')
+      .trim();
+    const finalPrompt = `${motifClause}${strippedPrompt}。严格禁止在画面中生成任何文字、水印、标签或UI界面框。`;
 
     const placeholder: CanvasNode = {
       id: nodeId,
@@ -591,12 +645,16 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         label: i === 0 ? opts.edgeLabel : '混搭参考',
       }));
 
-    setNodes((prev) => [...prev, placeholder]);
+    setNodes((prev) => {
+      const next = [...prev, placeholder];
+      nodesRef.current = next;
+      return next;
+    });
     setEdges((prev) => [...prev, ...newEdges]);
 
     try {
       const res = await api.aiGenerate({
-        taskId: task.id,
+        taskId: taskRef.current.id,
         prompt: finalPrompt,
         modelId: selectedModelId,
         modelVersion: selectedSubModelName || undefined,
@@ -605,6 +663,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         referenceImageUrl: opts.referenceImageUrl,
         styleRefImageUrl: opts.styleRefImageUrl,
       });
+      if (!isMountedRef.current || deletedNodeIdsRef.current.has(nodeId)) return null;
       onAiCallCompleted?.();
       const imageUrl = res.variant?.image;
       if (!imageUrl) {
@@ -622,6 +681,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       persistImageIntoTask(imageUrl, opts.title, opts.role, finalPrompt, false);
       return completed;
     } catch (err) {
+      if (!isMountedRef.current || deletedNodeIdsRef.current.has(nodeId)) return null;
       const msg = err instanceof Error ? err.message : '生成失败';
       setNodes((prev) =>
         prev.map((n) =>
@@ -639,6 +699,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     setOpenMenu('none');
     onNotify('正在基于同一文物基因错峰裂变整套文创系列（主品 → 冰箱贴 → 丝巾/礼袋 → 礼盒）...');
     for (let i = 0; i < SERIES_MATRIX_PRESETS.length; i++) {
+      if (!isMountedRef.current) break;
       const item = SERIES_MATRIX_PRESETS[i];
       const res = await spawnGeneratedNode({
         parentIds: [sourceNode.id],
@@ -664,6 +725,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     const chosen = CRAFT_MATERIALS.filter((m) => pickedMaterials.includes(m.id));
     onNotify(`正在锁死当前器型，同屏试穿 ${chosen.length} 种非遗/工业材质...`);
     for (let i = 0; i < chosen.length; i++) {
+      if (!isMountedRef.current) break;
       const mat = chosen[i];
       const res = await spawnGeneratedNode({
         parentIds: [sourceNode.id],
@@ -1227,15 +1289,24 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   return (
     <div
       className="h-full w-full flex flex-col bg-[#F4F3EF] relative overflow-hidden select-none"
-      onDragOver={(e) => {
+      onDragEnter={(e) => {
         e.preventDefault();
+        dragDepthRef.current += 1;
         setIsDragOverFile(true);
       }}
-      onDragLeave={() => setIsDragOverFile(false)}
+      onDragOver={(e) => {
+        e.preventDefault();
+      }}
+      onDragLeave={(e) => {
+        e.preventDefault();
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) setIsDragOverFile(false);
+      }}
       onDrop={(e) => {
         e.preventDefault();
+        dragDepthRef.current = 0;
         setIsDragOverFile(false);
-        void handleUploadImageFiles(e.dataTransfer.files);
+        void handleUploadImageFiles(Array.from(e.dataTransfer.files || []));
       }}
     >
       {/* ==================== TOP SLIM FLOATING HEADER ==================== */}
@@ -1353,6 +1424,20 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             <BookOpen className="w-3.5 h-3.5" />
             知识库
           </button>
+
+          {isQuickMode && tasks.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuickArchiveTargetId(tasks[0]?.id || '');
+                setShowQuickArchiveModal(true);
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium text-[#135B56] bg-[#E9F3F1] hover:bg-[#D4EAE6] cursor-pointer"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              归档到项目
+            </button>
+          )}
 
           {!isQuickMode && (
             <button
@@ -1688,6 +1773,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         title="删除此卡片 (Delete)"
                         onClick={(e) => {
                           e.stopPropagation();
+                          deletedNodeIdsRef.current.add(node.id);
                           setNodes((prev) => prev.filter((x) => x.id !== node.id));
                           setEdges((prev) => prev.filter((ed) => ed.from !== node.id && ed.to !== node.id));
                           setSelectedIds((prev) => prev.filter((id) => id !== node.id));
@@ -1741,6 +1827,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
+                                if (reviewOnlyMode) {
+                                  onNotify('当前为只读审阅模式，已锁定基因标签编辑');
+                                  return;
+                                }
                                 setNodes((prev) =>
                                   prev.map((item) => {
                                     if (item.id !== node.id || !item.dna) return item;
@@ -1790,7 +1880,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           onClick={(e) => {
                             e.stopPropagation();
                             const srcUrl = artifactNode?.imageUrl || task.artifactImage;
-                            if (!srcUrl) return;
+                            if (!srcUrl) {
+                              onNotify('当前项目尚未上传文物原图，请先点右上角「拖入参考图」上传文物图片');
+                              return;
+                            }
                             void spawnGeneratedNode({
                               parentIds: [node.id],
                               edgeLabel: prop.category.slice(0, 6),
@@ -1916,6 +2009,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       onDoubleClick={(e) => {
                         e.stopPropagation();
                         if (node.imageUrl && !pinMode) {
+                          if (reviewOnlyMode) {
+                            onNotify('当前为只读审阅模式，已锁定局部改稿；请点底部「批注」扎钉或点右上角「切换编辑」');
+                            return;
+                          }
                           setPointEditModal({ node });
                         }
                       }}
@@ -2216,7 +2313,13 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 {/* Point & Edit */}
                 <button
                   type="button"
-                  onClick={() => setPointEditModal({ node: primarySelected })}
+                  onClick={() => {
+                    if (reviewOnlyMode) {
+                      onNotify('当前为只读审阅模式，已锁定局部改稿；请点「批注」扎钉或点右上角「切换编辑」');
+                      return;
+                    }
+                    setPointEditModal({ node: primarySelected });
+                  }}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer"
                 >
                   <Target className="w-3.5 h-3.5 text-[#93C5FD]" />
@@ -2732,6 +2835,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             onJumpToKnowledge();
           }}
           onImport={(asset: KnowledgeAsset, _mode: KnowledgeImportMode) => {
+            if (reviewOnlyMode) {
+              onNotify('当前为只读审阅模式，无法向设计师画布写入参考图');
+              return;
+            }
             const pos = computeChildPosition(primarySelected || artifactNode || null, 0);
             const nid = `node-kb-${Date.now()}`;
             setNodes((prev) => [
@@ -2785,7 +2892,12 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     </div>
                     <button
                       type="button"
+                      disabled={reviewOnlyMode}
                       onClick={async () => {
+                        if (reviewOnlyMode) {
+                          onNotify('只读审阅模式下不可回滚设计师项目，请先点右上角「切换编辑」');
+                          return;
+                        }
                         if (!window.confirm('确认回滚至该历史快照？当前状态会自动备份。')) return;
                         try {
                           const res = await api.rollbackTaskSnapshot(task.id, s.id);
@@ -2806,6 +2918,55 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   </div>
                 ))
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: QUICK ARCHIVE TO OFFICIAL PROJECT ==================== */}
+      {showQuickArchiveModal && (
+        <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
+          <div className="w-full max-w-[400px] bg-white rounded-2xl shadow-2xl border border-black/10 p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold text-[#1A1D1C]">将自由创作成果归档至正式项目</span>
+              <button
+                type="button"
+                onClick={() => setShowQuickArchiveModal(false)}
+                className="p-1 rounded hover:bg-black/5 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <select
+              value={quickArchiveTargetId}
+              onChange={(e) => setQuickArchiveTargetId(e.target.value)}
+              className="w-full h-10 px-3 rounded-xl border border-black/15 text-xs bg-[#FAF9F6] outline-none focus:border-[#135B56]"
+            >
+              {tasks.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.title}（{t.museum}）
+                </option>
+              ))}
+            </select>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowQuickArchiveModal(false)}
+                className="px-3 py-1.5 rounded-lg text-xs text-[#6B7280] hover:bg-black/5 cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={!quickArchiveTargetId}
+                onClick={() => {
+                  setShowQuickArchiveModal(false);
+                  onArchiveQuickToProject(quickArchiveTargetId);
+                }}
+                className="px-4 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold cursor-pointer disabled:opacity-45"
+              >
+                确认归档
+              </button>
             </div>
           </div>
         </div>
