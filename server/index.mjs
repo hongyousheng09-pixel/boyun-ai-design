@@ -990,8 +990,8 @@ app.get('/api/models/available', requireAuth, async (req, res) => {
       { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', tier: 'Medium', isNew: false },
     ],
     deepseek: [
-      { id: 'deepseek-v4', label: 'DeepSeek V4', tier: 'High', isNew: true },
-      { id: 'deepseek-v4-1-flash', label: 'DeepSeek V4.1 Flash', tier: 'Low', isNew: false },
+      { id: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', tier: 'High', isNew: true },
+      { id: 'deepseek-flash', label: 'DeepSeek Flash', tier: 'Medium', isNew: false },
     ],
     flux: [
       { id: 'flux-2-pro', label: 'Flux 2 Pro', tier: 'High', isNew: true },
@@ -1011,7 +1011,8 @@ app.get('/api/models/available', requireAuth, async (req, res) => {
     { providerId: 'gemini', providerName: 'Gemini', accentColor: '#1A73E8', modelVersion: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', tier: 'Medium', isNew: false },
     { providerId: 'claude', providerName: 'Claude', accentColor: '#D97757', modelVersion: 'claude-opus-5-5', label: 'Claude Opus 5.5', tier: 'High', isNew: true },
     { providerId: 'claude', providerName: 'Claude', accentColor: '#D97757', modelVersion: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', tier: 'Medium', isNew: false },
-    { providerId: 'deepseek', providerName: 'DeepSeek', accentColor: '#4D6BFE', modelVersion: 'deepseek-v4', label: 'DeepSeek V4', tier: 'High', isNew: true },
+    { providerId: 'deepseek', providerName: 'DeepSeek', accentColor: '#4D6BFE', modelVersion: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro', tier: 'High', isNew: true },
+    { providerId: 'deepseek', providerName: 'DeepSeek', accentColor: '#4D6BFE', modelVersion: 'deepseek-flash', label: 'DeepSeek Flash', tier: 'Medium', isNew: false },
     { providerId: 'flux', providerName: 'Flux', accentColor: '#1E293B', modelVersion: 'flux-2-pro', label: 'Flux 2 Pro', tier: 'High', isNew: true },
     { providerId: 'kling', providerName: '可灵', accentColor: '#0D9488', modelVersion: 'kling-2-1', label: '可灵 Kling 2.1', tier: 'High', isNew: true },
     { providerId: 'wanxiang', providerName: '通义万相', accentColor: '#615CED', modelVersion: 'wanx-2-5', label: '通义万相 2.5', tier: 'Medium', isNew: false },

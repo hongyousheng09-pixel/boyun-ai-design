@@ -121,14 +121,14 @@ const NEW_MODEL_TEMPLATES: {
   },
   {
     id: 'deepseek',
-    name: 'DeepSeek V4',
+    name: 'DeepSeek V4 Pro',
     shortName: 'DeepSeek',
     monogram: 'DS',
     accentColor: '#2E5AAC',
     protocol: 'openai_compat',
     endpoint: 'https://api.deepseek.com/v1',
-    modelVersion: 'deepseek-v4',
-    tagline: 'DeepSeek V4 / V4.1 Flash 中文寓意提炼与高性价比推理',
+    modelVersion: 'deepseek-v4-pro',
+    tagline: 'DeepSeek V4 Pro / Flash 中文寓意提炼与深度推理',
   },
   {
     id: 'wanxiang',
@@ -179,7 +179,8 @@ const NEW_MODEL_TEMPLATES: {
 const QUICK_VERSION_SUGGESTIONS: Record<string, string[]> = {
   chatgpt: ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-image-1', 'claude-opus-5-5', 'gemini-4-neon'],
   jimeng: ['doubao-seedream-4-5', 'doubao-seedream-4-0', 'wanx-2-5'],
-  doubao: ['doubao-seed-2-0', 'doubao-pro', 'deepseek-v4'],
+  doubao: ['doubao-seed-2-0', 'doubao-pro', 'deepseek-v4-pro', 'deepseek-flash'],
+  deepseek: ['deepseek-v4-pro', 'deepseek-flash'],
   roco: ['roco-jewelry-3d-v2', 'flux-2-pro'],
 };
 

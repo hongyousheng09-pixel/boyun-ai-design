@@ -408,7 +408,7 @@ export async function executeLiveChat({ resolved, systemPrompt, messages }) {
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), (timeoutSec || 30) * 1000);
-  try {
+  const sendChatRequest = async (modelToUse) => {
     const resp = await fetch(chatUrl, {
       method: 'POST',
       redirect: 'error',
@@ -417,7 +417,7 @@ export async function executeLiveChat({ resolved, systemPrompt, messages }) {
         Authorization: `Bearer ${activeKey}`,
       },
       body: JSON.stringify({
-        model: modelVersion || 'gpt-6.3-astra',
+        model: modelToUse,
         messages: [
           { role: 'system', content: String(systemPrompt || '').slice(0, 4000) },
           ...safeMessages,
@@ -427,6 +427,31 @@ export async function executeLiveChat({ resolved, systemPrompt, messages }) {
       signal: controller.signal,
     });
     const data = await resp.json().catch(() => ({}));
+    return { resp, data };
+  };
+
+  try {
+    let initialModel = modelVersion || 'gpt-6.3-astra';
+    if (initialModel === 'deepseek-v4') initialModel = 'deepseek-v4-pro';
+    if (initialModel === 'deepseek-v4-1-flash') initialModel = 'deepseek-flash';
+
+    let { resp, data } = await sendChatRequest(initialModel);
+    if (!resp.ok) {
+      const errMsg = String(data?.error?.message || '');
+      // Auto-retry once if upstream explicitly lists supported API model names!
+      const supportedMatch = errMsg.match(/supported API model names are\s+([^.]+?)(?:,\s*but you passed|\.)/i);
+      if (supportedMatch) {
+        const candidates = supportedMatch[1]
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const preferred =
+          candidates.find((c) => /pro|reasoner/i.test(c)) || candidates[0];
+        if (preferred && preferred !== initialModel) {
+          ({ resp, data } = await sendChatRequest(preferred));
+        }
+      }
+    }
     if (!resp.ok) {
       throw new Error(data?.error?.message || `模型接口返回 HTTP ${resp.status}`);
     }
