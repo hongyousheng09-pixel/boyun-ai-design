@@ -496,8 +496,47 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     Map<string, { layers: RealDecomposedLayer[]; width: number; height: number }>
   >(new Map());
 
+  // Per-project persistent workspace context (survives project switching, tab navigation, refresh, and cross-role review!)
+  const wsStorageKey = `boyun_ws_ctx_${task.id}`;
+  const persistedCtx = useMemo(() => {
+    try {
+      const raw = localStorage.getItem(wsStorageKey);
+      if (raw) return JSON.parse(raw);
+    } catch {
+      // ignore
+    }
+    return null;
+  }, [wsStorageKey]);
+
   // ==================== RIGHT CANVAS TABS STATE ====================
   const [tabs, setTabs] = useState<CanvasTab[]>(() => {
+    if (Array.isArray(persistedCtx?.tabs) && persistedCtx.tabs.length > 0) {
+      return persistedCtx.tabs.map(
+        (t: {
+          id: string;
+          title: string;
+          tag: string;
+          kind: CanvasTab['kind'];
+          imageUrl: string;
+          beforeUrl?: string;
+          isLineart?: boolean;
+          prompt?: string;
+        }) => ({
+          id: t.id,
+          title: t.title,
+          tag: t.tag,
+          kind: t.kind || 'image',
+          imageUrl: t.imageUrl || '',
+          beforeUrl: t.beforeUrl,
+          isLineart: t.isLineart,
+          prompt: t.prompt,
+          layers: [],
+          canvasWidth: 640,
+          canvasHeight: 640,
+          decomposing: false,
+        })
+      );
+    }
     const preferred =
       initialStage === 'lineart' || initialTool === 'lineart'
         ? projectGallery.find((g) => g.isLineart) || projectGallery[0]
@@ -521,6 +560,9 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     ];
   });
   const [activeTabId, setActiveTabId] = useState<string>(() => {
+    if (typeof persistedCtx?.activeTabId === 'string' && persistedCtx.activeTabId) {
+      return persistedCtx.activeTabId;
+    }
     const preferred =
       initialStage === 'lineart' || initialTool === 'lineart'
         ? projectGallery.find((g) => g.isLineart) || projectGallery[0]
@@ -642,52 +684,75 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     [tabs, activeTabId]
   );
 
-  // ==================== CONVERSATION STREAM STATE ====================
-  const [turns, setTurns] = useState<ChatTurn[]>(() => {
-    const initialTurns: ChatTurn[] = [
+  // ==================== CONVERSATION STREAM STATE (Persisted per project!) ====================
+  const buildWelcomeTurn = (): ChatTurn => ({
+    id: 'init-1',
+    role: 'assistant',
+    timestamp: '项目已载入',
+    thinkingCollapsed: true,
+    thinkingSteps: [
       {
-        id: 'init-1',
-        role: 'assistant',
-        timestamp: '项目已载入',
-        thinkingCollapsed: true,
-        thinkingSteps: [
-          {
-            id: 's1',
-            label: `载入项目上下文：${task.museum} · ${task.artifactName}`,
-            status: 'done',
-          },
-          {
-            id: 's2',
-            label: `锁定工艺与色彩约束（${task.consistency.colorPalette.map((c) => c.name).join('、') || '原器主色'}）`,
-            status: 'done',
-          },
-          {
-            id: 's3',
-            label: `已整理 ${projectGallery.length} 张项目图稿并就绪实时像素分层引擎`,
-            status: 'done',
-          },
-        ],
-        text: `已进入「${task.title}」连续设计空间。${masterConcept?.prompt ? `\n立项提示词已自动带入：「${masterConcept.prompt.slice(0, 90)}${masterConcept.prompt.length > 90 ? '...' : ''}」，可直接一键直出图或开启 6 步全流程。` : '你可以直接输入「走全流程」让我按 6 个环节一步步带你做、每步停下来等你确认；也可以点击下方任意图稿在右侧展开像素分层画布。'}`,
-        quickActions: [
-          ...(masterConcept?.prompt
-            ? [{ label: '按立项提示词直接出图', action: 'dispatch_prompt_generate' as const, primary: true }]
-            : []),
-          {
-            label: '开启 6 步全流程（逐步确认）',
-            action: 'workflow_start',
-            primary: !masterConcept?.prompt,
-          },
-        ],
-        outputs: projectGallery,
-        outputsCollapsed: false,
+        id: 's1',
+        label: `载入项目上下文：${task.museum} · ${task.artifactName}`,
+        status: 'done',
       },
-    ];
-    return initialTurns;
+      {
+        id: 's2',
+        label: `锁定工艺与色彩约束（${task.consistency.colorPalette.map((c) => c.name).join('、') || '原器主色'}）`,
+        status: 'done',
+      },
+      {
+        id: 's3',
+        label: `已整理 ${projectGallery.length} 张项目图稿并就绪实时设计画布`,
+        status: 'done',
+      },
+    ],
+    text: `已进入「${task.title}」连续设计空间。${masterConcept?.prompt ? `\n立项提示词已自动带入：「${masterConcept.prompt.slice(0, 90)}${masterConcept.prompt.length > 90 ? '...' : ''}」，可直接一键直出图或开启 6 步全流程。` : '你可以直接输入「走全流程」让我按 6 个环节一步步带你做、每步停下来等你确认；也可以点击下方任意图稿在右侧展开画布。'}`,
+    quickActions: [
+      ...(masterConcept?.prompt
+        ? [{ label: '按立项提示词直接出图', action: 'dispatch_prompt_generate' as const, primary: true }]
+        : []),
+      {
+        label: '开启 6 步全流程（逐步确认）',
+        action: 'workflow_start',
+        primary: !masterConcept?.prompt,
+      },
+    ],
+    outputs: projectGallery,
+    outputsCollapsed: false,
   });
 
-  // Guided 6-step conversational workflow state (null = free chat mode; 0..5 = paused awaiting confirmation at step index)
-  const [workflowStepIndex, setWorkflowStepIndex] = useState<number | null>(null);
-  const workflowStepIndexRef = useRef<number | null>(null);
+  const [turns, setTurns] = useState<ChatTurn[]>(() => {
+    const welcome = buildWelcomeTurn();
+    const savedLocal = Array.isArray(persistedCtx?.turns) ? (persistedCtx.turns as ChatTurn[]) : null;
+    const savedRemote = Array.isArray(task.chatHistory) && task.chatHistory.length > 0 ? task.chatHistory : null;
+    const restored =
+      savedLocal && savedLocal.length > 1
+        ? savedLocal
+        : savedRemote
+          ? [
+              welcome,
+              ...savedRemote.map((h) => ({
+                ...h,
+                thinkingCollapsed: true,
+                outputsCollapsed: false,
+              })),
+            ]
+          : null;
+    if (restored && restored.length > 0) {
+      // Keep init-1 gallery strip synced with latest task assets while preserving all conversation turns!
+      return restored.map((t) =>
+        t.id === 'init-1' ? { ...welcome, outputsCollapsed: t.outputsCollapsed ?? false } : t
+      );
+    }
+    return [welcome];
+  });
+
+  // Guided 6-step conversational workflow state (persisted per project so switching tasks never loses current step!)
+  const initialStep =
+    typeof persistedCtx?.workflowStepIndex === 'number' ? persistedCtx.workflowStepIndex : null;
+  const [workflowStepIndex, setWorkflowStepIndex] = useState<number | null>(initialStep);
+  const workflowStepIndexRef = useRef<number | null>(initialStep);
   const setGuidedStep = useCallback((idx: number | null) => {
     workflowStepIndexRef.current = idx;
     setWorkflowStepIndex(idx);
@@ -740,10 +805,26 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   const [compareBefore, setCompareBefore] = useState(false);
   const [compareSlider, setCompareSlider] = useState(50);
 
-  // AI Vision Direct Click-to-Select Object + Master Visual Lock (cache by imageUrl so repeat clicks are 0ms!)
+  // AI Vision Direct Click-to-Select Object + Master Visual Lock (persisted globally by imageUrl AND per-project so switching projects/tabs/refresh NEVER re-scans!)
   const [detectedPartsByUrl, setDetectedPartsByUrl] = useState<
     Record<string, { id: string; name: string; kind: 'object' | 'detail'; box: SelectionRect }[]>
-  >({});
+  >(() => {
+    let globalMap: Record<
+      string,
+      { id: string; name: string; kind: 'object' | 'detail'; box: SelectionRect }[]
+    > = {};
+    try {
+      const raw = localStorage.getItem('boyun_detected_parts_cache');
+      if (raw) globalMap = JSON.parse(raw) || {};
+    } catch {
+      // ignore
+    }
+    const perProject =
+      persistedCtx?.detectedPartsByUrl && typeof persistedCtx.detectedPartsByUrl === 'object'
+        ? persistedCtx.detectedPartsByUrl
+        : {};
+    return { ...globalMap, ...perProject };
+  });
   const [selectedPartName, setSelectedPartName] = useState<string>('');
   const [detectingParts, setDetectingParts] = useState(false);
   const [clickProbePoint, setClickProbePoint] = useState<{ x: number; y: number } | null>(null);
@@ -757,6 +838,86 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     setSelectedPartName('');
     setAbTheme('');
   }, [task.id]);
+
+  // Persist workspace context (chat turns, open tabs, activeTabId, workflow step, detected parts) automatically!
+  const lastSavedChatCountRef = useRef<number>(task.chatHistory?.length || 0);
+  useEffect(() => {
+    const safeUrl = (u?: string) => (u && (!u.startsWith('data:') || u.length < 18000) ? u : '');
+    const cleanTurns = turns.slice(-40).map((t) => ({
+      id: t.id,
+      role: t.role,
+      text: t.text,
+      timestamp: t.timestamp,
+      targetBadge: t.targetBadge,
+      modelUsed: t.modelUsed,
+      thinkingCollapsed: true,
+      thinkingSteps: t.thinkingSteps?.map((s) => ({ ...s, status: 'done' as const })),
+      outputsCollapsed: t.outputsCollapsed,
+      attachedImage: t.attachedImage && safeUrl(t.attachedImage.url) ? t.attachedImage : undefined,
+      outputs: t.outputs
+        ?.filter((o) => Boolean(safeUrl(o.imageUrl)))
+        .map((o) => ({
+          id: o.id,
+          title: o.title,
+          tag: o.tag,
+          imageUrl: o.imageUrl,
+          beforeUrl: safeUrl(o.beforeUrl) || undefined,
+          isLineart: o.isLineart,
+          prompt: o.prompt,
+        })),
+      quickActions: t.quickActions,
+    }));
+    const cleanTabs = tabs.slice(-10).map((t) => ({
+      id: t.id,
+      title: t.title,
+      tag: t.tag,
+      kind: t.kind,
+      imageUrl: safeUrl(t.imageUrl),
+      beforeUrl: safeUrl(t.beforeUrl) || undefined,
+      isLineart: t.isLineart,
+      prompt: t.prompt,
+    }));
+    try {
+      localStorage.setItem(
+        wsStorageKey,
+        JSON.stringify({
+          turns: cleanTurns,
+          tabs: cleanTabs,
+          activeTabId,
+          workflowStepIndex,
+          detectedPartsByUrl,
+        })
+      );
+      if (Object.keys(detectedPartsByUrl).length > 0) {
+        const prevGlobal = JSON.parse(localStorage.getItem('boyun_detected_parts_cache') || '{}');
+        localStorage.setItem(
+          'boyun_detected_parts_cache',
+          JSON.stringify({ ...prevGlobal, ...detectedPartsByUrl })
+        );
+      }
+    } catch {
+      // ignore storage quota
+    }
+
+    // Also sync completed conversation turns into SQLite task.chatHistory so cross-device / supervisor views keep full context!
+    if (!isThinking && !isQuickMode && !reviewOnlyMode) {
+      const nonInitTurns = cleanTurns
+        .filter((t) => t.id !== 'init-1' && t.text && t.timestamp !== '思考中')
+        .map((t) => ({
+          id: t.id,
+          role: t.role,
+          text: t.text,
+          timestamp: t.timestamp,
+          targetBadge: t.targetBadge,
+          modelUsed: t.modelUsed,
+          outputs: t.outputs,
+        }));
+      if (nonInitTurns.length > 0 && nonInitTurns.length !== lastSavedChatCountRef.current) {
+        lastSavedChatCountRef.current = nonInitTurns.length;
+        onUpdateTask({ ...task, chatHistory: nonInitTurns });
+      }
+    }
+  }, [turns, tabs, activeTabId, workflowStepIndex, detectedPartsByUrl, isThinking, wsStorageKey]);
 
   // Secondary drawers & modals
   const isReviewingOthersProject =

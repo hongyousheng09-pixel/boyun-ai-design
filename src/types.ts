@@ -211,6 +211,23 @@ export interface DesignTask {
   meetingNotesUrl?: string;
   elementPins?: ElementPin[];
   revisionNotes?: RevisionNote[];
+  chatHistory?: {
+    id: string;
+    role: 'user' | 'assistant';
+    text: string;
+    timestamp: string;
+    targetBadge?: string;
+    modelUsed?: string;
+    outputs?: {
+      id: string;
+      title: string;
+      tag: string;
+      imageUrl: string;
+      beforeUrl?: string;
+      isLineart?: boolean;
+      prompt?: string;
+    }[];
+  }[];
   proofingSpec?: ProofingSpec;
   sampleRecords?: SampleRecord[];
   assigneeId: string;
