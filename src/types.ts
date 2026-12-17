@@ -139,11 +139,45 @@ export interface ElementPin {
 export interface RevisionNote {
   id: string;
   source: string;
+  reviewStage?: '公司初审' | '公司二审' | '博物馆初审' | '博物馆终审' | '设计师自记' | '样品反馈';
   author?: string;
   createdAt?: string;
   content: string;
   versionRef: string;
+  boundAssetTitle?: string;
+  boundRegion?: string;
   resolved: boolean;
+}
+
+export interface ProofingSwatch {
+  name: string;
+  hex: string;
+  pantone: string;
+  note?: string;
+}
+
+export interface ProofingCheckItem {
+  id: string;
+  label: string;
+  confirmed: boolean;
+  confirmedBy?: string;
+  confirmedAt?: string;
+}
+
+export interface ProofingSpec {
+  sku: string;
+  linkedFinalVersion: string;
+  dimensions: string;
+  tolerance: string;
+  materialSpec: string;
+  surfaceFinish: string;
+  structureNotes: string;
+  packagingSpec: string;
+  qcStandard: string;
+  targetDeliveryDate: string;
+  pantoneSwatches: ProofingSwatch[];
+  confirmedChecklist: ProofingCheckItem[];
+  updatedAt?: string;
 }
 
 export interface SampleRecord {
@@ -153,6 +187,11 @@ export interface SampleRecord {
   feedback: string;
   status: '需修改' | '已确认';
   linkedVersion: string;
+  colorCheck?: '合格' | '有色差';
+  structureCheck?: '合格' | '需调整';
+  craftCheck?: '合格' | '有瑕疵';
+  factoryName?: string;
+  confirmedBy?: string;
   createdAt: string;
 }
 
@@ -172,6 +211,7 @@ export interface DesignTask {
   meetingNotesUrl?: string;
   elementPins?: ElementPin[];
   revisionNotes?: RevisionNote[];
+  proofingSpec?: ProofingSpec;
   sampleRecords?: SampleRecord[];
   assigneeId: string;
   dispatchedBy: string;

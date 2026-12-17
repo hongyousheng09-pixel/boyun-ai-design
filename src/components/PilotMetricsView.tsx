@@ -349,7 +349,7 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
     }
 
     setPingState('testing');
-    setPingMessage(`正在通过后端网关向 ${activeConfigModel.name} 发起真实连通性测试...`);
+    setPingMessage(`正在通过后端网关向 ${activeConfigModel.name} 发起真实连通性检测...`);
     try {
       const res = await api.testModelConnection(activeConfigModel.id, {
         endpoint: draftConfig.endpoint.trim(),

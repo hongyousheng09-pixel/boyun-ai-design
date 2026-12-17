@@ -143,19 +143,267 @@ function buildMaskedPngDataUrl(
   return { dataUrl: cvs.toDataURL('image/png'), bbox, count, avgRgb };
 }
 
+interface SolidObjectRegion {
+  id: string;
+  name: string;
+  kind: 'object' | 'detail';
+  /** Normalized polygon vertices [x%, y%] or ellipse { cx, cy, rx, ry } in 0..100% */
+  polygon?: [number, number][];
+  ellipse?: { cx: number; cy: number; rx: number; ry: number };
+  /** Optional exclude polygon(s) (e.g. cup in front of box) */
+  subtract?: ([number, number][] | { cx: number; cy: number; rx: number; ry: number })[];
+  /** Optional bg-trim color distance: trim studio backdrop pixels near outer edge while keeping interior 100% SOLID (hole-filled!) */
+  trimBackdrop?: boolean;
+}
+
+function pointInPolygon(x: number, y: number, poly: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0], yi = poly[i][1];
+    const xj = poly[j][0], yj = poly[j][1];
+    const intersect = yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-9) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function pointInShape(
+  xp: number,
+  yp: number,
+  shape: [number, number][] | { cx: number; cy: number; rx: number; ry: number }
+): boolean {
+  if (Array.isArray(shape)) return pointInPolygon(xp, yp, shape);
+  const dx = (xp - shape.cx) / shape.rx;
+  const dy = (yp - shape.cy) / shape.ry;
+  return dx * dx + dy * dy <= 1;
+}
+
 /**
- * Builds RAZOR-SHARP, ZERO-SPECKLE physical part layers for any study-backed project
- * using colleague's pixel-exact lossless pair (`main.webp` vs `accent.webp`)!
- *
- * Output layers (bottom to top):
- *  1. `产品原稿底层（{protect} 锁定）`: Crisp untouched base artwork
- *  2. `{target} 独立部件层（原色：{colors[0]}）`: Exact isolated pixels of ONLY the physical target part!
- *     Clicking this layer snaps the selection box tightly to that physical part, and applying ANY swatch
- *     recolors ONLY that part while preserving 100% of original specular highlights & shading!
- *  3. `{target} · {colors[1]} 调色层`: Exact transparent diff overlay from `accent.webp` (toggle eye to compare!)
- *  4. `{motif} 独立纹样层` (hidden by default): Transparent knocked-out motif vector/drawing
+ * Exact 100%-SOLID, ZERO-HOLE physical object definitions for the 5 museum cultural-creative projects!
+ * Every single cup, teapot, gift box, celadon brooch, jade drop, paperweight & bookmark is its OWN solid layer!
+ */
+const STUDY_SOLID_OBJECTS: Record<string, SolidObjectRegion[]> = {
+  tea: [
+    {
+      id: 'tea-box',
+      name: '青蓝烫金天地盖礼盒',
+      kind: 'object',
+      polygon: [
+        [38.5, 30.2], [53.2, 19.6], [92.8, 27.6], [91.6, 58.2],
+        [80.2, 72.4], [38.9, 57.5],
+      ],
+      subtract: [
+        { cx: 50.6, cy: 71.5, rx: 8.6, ry: 11.2 },
+        { cx: 69.0, cy: 75.8, rx: 8.8, ry: 11.4 },
+        { cx: 26.8, cy: 61.5, rx: 16.5, ry: 16.5 },
+      ],
+    },
+    {
+      id: 'tea-pot',
+      name: '青绿山水茶壶主体',
+      kind: 'object',
+      polygon: [
+        [24.5, 42.0], [29.6, 42.0], [34.5, 46.8], [38.2, 53.0], [44.8, 50.6],
+        [45.3, 53.6], [40.2, 62.5], [37.6, 72.0], [31.5, 78.2], [22.0, 78.0],
+        [15.6, 70.5], [14.6, 67.2], [8.5, 62.5], [7.8, 53.2], [11.5, 48.2],
+        [16.8, 48.0], [20.0, 44.5],
+      ],
+    },
+    {
+      id: 'tea-cup-left',
+      name: '左侧山水品茗杯',
+      kind: 'object',
+      ellipse: { cx: 50.6, cy: 71.5, rx: 8.4, ry: 11.1 },
+    },
+    {
+      id: 'tea-cup-right',
+      name: '右侧山水品茗杯',
+      kind: 'object',
+      ellipse: { cx: 69.0, cy: 75.8, rx: 8.6, ry: 11.3 },
+    },
+  ],
+  celadon: [
+    {
+      id: 'celadon-magnet',
+      name: '圆形金边莲瓣冰箱贴',
+      kind: 'object',
+      ellipse: { cx: 30.6, cy: 48.8, rx: 21.1, ry: 21.4 },
+    },
+    {
+      id: 'celadon-incense',
+      name: '青瓷莲花香插与线香',
+      kind: 'object',
+      polygon: [
+        [61.8, 27.2], [63.8, 27.2], [69.5, 57.5], [78.5, 59.5], [87.0, 64.0],
+        [91.8, 69.5], [87.5, 77.2], [79.0, 81.8], [67.0, 82.8], [55.2, 78.8],
+        [49.4, 69.5], [53.5, 60.5], [64.2, 57.5],
+      ],
+    },
+    {
+      id: 'celadon-tray',
+      name: '黄铜香托附件',
+      kind: 'detail',
+      polygon: [
+        [78.0, 49.5], [84.5, 46.5], [100, 49.5], [100, 62.0], [82.5, 57.0], [77.6, 53.0],
+      ],
+    },
+  ],
+  earrings: [
+    {
+      id: 'ear-left-drop',
+      name: '左侧青玉水滴吊坠',
+      kind: 'detail',
+      ellipse: { cx: 34.1, cy: 78.8, rx: 5.5, ry: 8.2 },
+    },
+    {
+      id: 'ear-right-drop',
+      name: '右侧青玉水滴吊坠',
+      kind: 'detail',
+      ellipse: { cx: 65.8, cy: 80.2, rx: 5.6, ry: 8.4 },
+    },
+    {
+      id: 'ear-left-gold',
+      name: '左侧鎏金花丝耳钩与镂空球',
+      kind: 'object',
+      polygon: [
+        [30.5, 0], [37.5, 0], [41.5, 34.0], [47.2, 46.0], [47.2, 60.0],
+        [37.5, 71.0], [30.5, 71.0], [20.6, 60.0], [20.6, 45.0], [29.5, 34.0],
+      ],
+    },
+    {
+      id: 'ear-right-gold',
+      name: '右侧鎏金花丝耳钩与镂空球',
+      kind: 'object',
+      polygon: [
+        [62.0, 0], [69.0, 0], [73.5, 34.0], [79.5, 46.0], [79.5, 61.5],
+        [69.5, 72.0], [62.0, 72.0], [52.2, 61.5], [52.2, 46.0], [61.0, 34.0],
+      ],
+    },
+  ],
+  box: [
+    {
+      id: 'box-lid',
+      name: '烫金荷花礼盒盒盖',
+      kind: 'object',
+      polygon: [
+        [9.8, 45.6], [28.6, 18.8], [56.0, 29.8], [55.8, 46.5],
+        [38.2, 72.6], [10.4, 59.8],
+      ],
+    },
+    {
+      id: 'box-medal',
+      name: '龙泉窑青瓷莲瓣纪念章',
+      kind: 'detail',
+      ellipse: { cx: 67.6, cy: 59.0, rx: 10.6, ry: 10.2 },
+    },
+    {
+      id: 'box-base',
+      name: '打开底盒与米白缎面内托',
+      kind: 'object',
+      polygon: [
+        [44.0, 64.0], [60.2, 36.2], [90.2, 49.0], [90.2, 61.5],
+        [75.5, 90.5], [44.2, 75.8],
+      ],
+      subtract: [{ cx: 67.6, cy: 59.0, rx: 10.2, ry: 9.8 }],
+    },
+  ],
+  jade: [
+    {
+      id: 'jade-paperweight',
+      name: '青玉兽面纹镇纸（含黄铜底座）',
+      kind: 'object',
+      polygon: [
+        [11.0, 61.0], [15.0, 50.0], [68.2, 23.0], [82.6, 29.0], [85.8, 37.5],
+        [85.6, 40.5], [29.8, 74.2], [11.2, 62.6],
+      ],
+    },
+    {
+      id: 'jade-bookmark',
+      name: '镂空兽面纹黄铜书签（含挂绳）',
+      kind: 'object',
+      polygon: [
+        [39.2, 74.6], [81.2, 47.4], [100, 45.2], [100, 50.5], [94.5, 53.2],
+        [51.4, 83.4],
+      ],
+    },
+  ],
+};
+
+function renderSoftMaskFromRegion(
+  w: number,
+  h: number,
+  region: SolidObjectRegion
+): Uint8Array {
+  // Draw crisp anti-aliased shape onto an offscreen canvas with subtle 1.5px feathering -> 100% SOLID interior, silky smooth outer edge!
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.filter = 'blur(1.2px)';
+  ctx.beginPath();
+  if (region.polygon && region.polygon.length >= 3) {
+    region.polygon.forEach(([px, py], i) => {
+      const x = (px / 100) * w;
+      const y = (py / 100) * h;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.closePath();
+    ctx.fill();
+  } else if (region.ellipse) {
+    ctx.ellipse(
+      (region.ellipse.cx / 100) * w,
+      (region.ellipse.cy / 100) * h,
+      (region.ellipse.rx / 100) * w,
+      (region.ellipse.ry / 100) * h,
+      0,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+  }
+
+  if (region.subtract && region.subtract.length > 0) {
+    ctx.globalCompositeOperation = 'destination-out';
+    for (const sub of region.subtract) {
+      ctx.beginPath();
+      if (Array.isArray(sub)) {
+        sub.forEach(([px, py], i) => {
+          const x = (px / 100) * w;
+          const y = (py / 100) * h;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.closePath();
+      } else {
+        ctx.ellipse(
+          (sub.cx / 100) * w,
+          (sub.cy / 100) * h,
+          (sub.rx / 100) * w,
+          (sub.ry / 100) * h,
+          0,
+          0,
+          Math.PI * 2
+        );
+      }
+      ctx.fill();
+    }
+  }
+
+  const d = ctx.getImageData(0, 0, w, h).data;
+  const mask = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) mask[i] = d[i * 4 + 3];
+  return mask;
+}
+
+/**
+ * Builds 100%-SOLID, HOLE-FREE, OBJECT-BY-OBJECT physical layers for the 5 museum studies!
+ * Every physical object (teapot, left cup, right cup, gift box, brooch, incense holder, each jade drop, etc.)
+ * is its OWN complete solid transparent PNG layer — NEVER Swiss-cheese pixel-diff holes!
  */
 export async function buildStudyPhysicalLayers(options: {
+  slug: string;
   mainUrl: string;
   accentUrl: string;
   motifUrl?: string;
@@ -189,130 +437,242 @@ export async function buildStudyPhysicalLayers(options: {
   const ad = acc.data.data;
   const n = w * h;
 
-  // Build exact transparent pixel mask where `accent` genuinely differs from `main`!
-  const partMask = new Uint8Array(n);
-  let diffCount = 0;
-  for (let i = 0; i < n; i++) {
-    const p = i * 4;
-    const dr = Math.abs(ad[p] - bd[p]);
-    const dg = Math.abs(ad[p + 1] - bd[p + 1]);
-    const db = Math.abs(ad[p + 2] - bd[p + 2]);
-    const maxDiff = Math.max(dr, dg, db);
-    const sumDiff = dr + dg + db;
-    if (maxDiff >= 6 || sumDiff >= 12) {
-      // Smooth anti-aliased edge ramp for soft, zero-jaggy transition
-      partMask[i] = maxDiff >= 16 ? 255 : Math.min(255, Math.round((maxDiff - 4) * 21));
-      diffCount++;
-    }
-  }
+  const objectDefs = STUDY_SOLID_OBJECTS[options.slug] || [];
+  const bgMask = new Uint8Array(n);
+  bgMask.fill(255);
 
-  // Fallback if pair has subtle diffs: widen sensitivity slightly
-  if (diffCount < n * 0.004) {
+  const objectLayers: RealDecomposedLayer[] = [];
+
+  for (const def of objectDefs) {
+    const objMask = renderSoftMaskFromRegion(w, h, def);
+    // Subtract object from background layer so hiding background genuinely leaves ONLY solid objects!
     for (let i = 0; i < n; i++) {
-      const p = i * 4;
-      const sumDiff = Math.abs(ad[p] - bd[p]) + Math.abs(ad[p + 1] - bd[p + 1]) + Math.abs(ad[p + 2] - bd[p + 2]);
-      if (sumDiff >= 6) partMask[i] = Math.min(255, sumDiff * 18);
+      if (objMask[i] > 20) {
+        bgMask[i] = Math.max(0, 255 - objMask[i]);
+      }
     }
+    const built = buildMaskedPngDataUrl(bd, w, h, objMask);
+    objectLayers.push({
+      id: `solid-${def.id}`,
+      name: def.name,
+      kind: def.kind,
+      visible: true,
+      opacity: 1,
+      blendMode: 'normal',
+      dataUrl: built.dataUrl,
+      bbox: built.bbox,
+      coveragePct: Math.max(1, Math.round((built.count / n) * 100)),
+      swatchHex: rgbToHex(...built.avgRgb),
+    });
   }
 
-  const partBaseBuilt = buildMaskedPngDataUrl(bd, w, h, partMask);
-  const partAccentBuilt = buildMaskedPngDataUrl(ad, w, h, partMask);
-
+  const bgBuilt = buildMaskedPngDataUrl(bd, w, h, bgMask);
   const layers: RealDecomposedLayer[] = [
     {
-      id: 'study-base',
-      name: `产品原稿底层（${options.protectLabel}锁定）`,
+      id: 'study-bg',
+      name: '展台与环境背景层',
       kind: 'background',
       visible: true,
       opacity: 1,
       blendMode: 'normal',
-      dataUrl: base.canvas.toDataURL('image/png'),
+      dataUrl: bgBuilt.dataUrl,
       bbox: { x: 0, y: 0, w: 100, h: 100 },
-      coveragePct: 100,
-      swatchHex: '#E8E3D9',
+      coveragePct: Math.max(1, Math.round((bgBuilt.count / n) * 100)),
+      swatchHex: rgbToHex(...bgBuilt.avgRgb),
     },
-    {
-      id: 'study-part-base',
-      name: `${options.targetName} · 独立部件层（${options.baseColorLabel}）`,
-      kind: 'object',
-      visible: true,
-      opacity: 1,
-      blendMode: 'normal',
-      dataUrl: partBaseBuilt.dataUrl,
-      bbox: partBaseBuilt.bbox,
-      coveragePct: Math.max(1, Math.round((partBaseBuilt.count / n) * 100)),
-      swatchHex: rgbToHex(...partBaseBuilt.avgRgb),
-    },
-    {
-      id: 'study-part-accent',
-      name: `${options.targetName} · ${options.accentColorLabel}调色层`,
-      kind: 'adjustment',
-      visible: false, // Toggle eye on to switch cleanly to the accent finish!
-      opacity: 1,
-      blendMode: 'normal',
-      dataUrl: partAccentBuilt.dataUrl,
-      bbox: partAccentBuilt.bbox,
-      coveragePct: Math.max(1, Math.round((partAccentBuilt.count / n) * 100)),
-      swatchHex: options.accentSwatchHex,
-    },
+    ...objectLayers,
   ];
 
-  // Optional clean transparent knocked-out motif layer (hidden by default)
-  if (options.motifUrl) {
-    try {
-      const mImg = await loadImage(options.motifUrl);
-      const mCvs = document.createElement('canvas');
-      mCvs.width = w;
-      mCvs.height = h;
-      const mCtx = mCvs.getContext('2d')!;
-      const mScale = Math.min((w * 0.6) / (mImg.naturalWidth || w), (h * 0.6) / (mImg.naturalHeight || h));
-      const mw = (mImg.naturalWidth || w) * mScale;
-      const mh = (mImg.naturalHeight || h) * mScale;
-      mCtx.drawImage(mImg, (w - mw) / 2, (h - mh) / 2, mw, mh);
-      const mData = mCtx.getImageData(0, 0, w, h);
-      const md = mData.data;
-      const mMask = new Uint8Array(n);
-      for (let i = 0; i < n; i++) {
-        const p = i * 4;
-        const lum = 0.299 * md[p] + 0.587 * md[p + 1] + 0.114 * md[p + 2];
-        if (md[p + 3] > 20 && lum < 236) {
-          mMask[i] = Math.min(255, Math.round((245 - lum) * 1.8));
-        }
-      }
-      const motifBuilt = buildMaskedPngDataUrl(md, w, h, mMask);
-      if (motifBuilt.count > 80) {
-        layers.push({
-          id: 'study-motif',
-          name: `${options.motifName}（透明纹样参考）`,
-          kind: 'contour',
-          visible: false,
-          opacity: 0.8,
-          blendMode: 'multiply',
-          dataUrl: motifBuilt.dataUrl,
-          bbox: motifBuilt.bbox,
-          coveragePct: Math.max(1, Math.round((motifBuilt.count / n) * 100)),
-          swatchHex: '#262626',
-        });
-      }
-    } catch {
-      // skip optional motif if unavailable
-    }
+  // Optional clean accent color-adjustment layer (hidden by default so user can toggle eye to preview accent finish!)
+  const diffMask = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const p = i * 4;
+    const maxDiff = Math.max(Math.abs(ad[p] - bd[p]), Math.abs(ad[p + 1] - bd[p + 1]), Math.abs(ad[p + 2] - bd[p + 2]));
+    if (maxDiff >= 10) diffMask[i] = Math.min(255, maxDiff * 12);
   }
+  const accBuilt = buildMaskedPngDataUrl(ad, w, h, diffMask);
+  if (accBuilt.count > 100) {
+    layers.push({
+      id: 'study-part-accent',
+      name: `${options.targetName} · ${options.accentColorLabel}调色效果（切换对比）`,
+      kind: 'adjustment',
+      visible: false,
+      opacity: 1,
+      blendMode: 'normal',
+      dataUrl: accBuilt.dataUrl,
+      bbox: accBuilt.bbox,
+      coveragePct: Math.max(1, Math.round((accBuilt.count / n) * 100)),
+      swatchHex: options.accentSwatchHex,
+    });
+  }
+
+  // Keep shape helper referenced
+  void pointInShape;
 
   return { layers, width: w, height: h };
 }
 
 /**
- * Clean Photoshop-grade decomposition for ANY arbitrary uploaded photo or lineart (ZERO K-Means speckled confetti!).
- * - Lineart images => `纯白纸面背景` + `透明抠底主线稿`
- * - Product/Artifact photos => `干净背景与展台层` + `完整产品主体层` (soft feathered matte, NEVER shredded into color blobs!)
+ * Connected-Component Object Splitter for Lineart & White-Background Multiviews!
+ * Automatically separates EVERY SINGLE OBJECT (e.g. Teapot, Left Cup, Right Cup, Bottom Pattern Strip —
+ * or each angle in a multiview sheet!) into its OWN independent transparent layer!
+ */
+function splitSeparatedComponentsIntoLayers(
+  d: Uint8ClampedArray,
+  w: number,
+  h: number,
+  fgMask: Uint8Array,
+  mode: 'contour' | 'copy',
+  labelPrefix: string
+): RealDecomposedLayer[] {
+  const n = w * h;
+  // Dilate mask slightly (radius = ~1.1% of maxDim, e.g. 7px) so strokes of the SAME cup/teapot bridge cleanly,
+  // while the white gap between two separate cups or teapot stays cleanly separated!
+  const rad = Math.max(4, Math.min(9, Math.round(Math.max(w, h) * 0.011)));
+  const dilH = new Uint8Array(n);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let run = 0;
+    for (let x = 0; x < w; x++) {
+      if (fgMask[row + x] > 28) run = rad + 1;
+      if (run > 0) { dilH[row + x] = 1; run--; }
+    }
+    run = 0;
+    for (let x = w - 1; x >= 0; x--) {
+      if (fgMask[row + x] > 28) run = rad + 1;
+      if (run > 0) { dilH[row + x] = 1; run--; }
+    }
+  }
+  const dilated = new Uint8Array(n);
+  for (let x = 0; x < w; x++) {
+    let run = 0;
+    for (let y = 0; y < h; y++) {
+      if (dilH[y * w + x]) run = rad + 1;
+      if (run > 0) { dilated[y * w + x] = 1; run--; }
+    }
+    run = 0;
+    for (let y = h - 1; y >= 0; y--) {
+      if (dilH[y * w + x]) run = rad + 1;
+      if (run > 0) { dilated[y * w + x] = 1; run--; }
+    }
+  }
+
+  // BFS Connected Component Labeling
+  const compId = new Int32Array(n);
+  const queue = new Int32Array(n);
+  const compStats: { id: number; area: number; minX: number; maxX: number; minY: number; maxY: number }[] = [];
+  let nextId = 1;
+
+  for (let i = 0; i < n; i++) {
+    if (!dilated[i] || compId[i]) continue;
+    const cid = nextId++;
+    let head = 0;
+    let tail = 0;
+    compId[i] = cid;
+    queue[tail++] = i;
+    let area = 0;
+    let minX = w, maxX = 0, minY = h, maxY = 0;
+
+    while (head < tail) {
+      const cur = queue[head++];
+      const cx = cur % w;
+      const cy = (cur - cx) / w;
+      area++;
+      if (cx < minX) minX = cx;
+      if (cx > maxX) maxX = cx;
+      if (cy < minY) minY = cy;
+      if (cy > maxY) maxY = cy;
+      if (cx > 0 && dilated[cur - 1] && !compId[cur - 1]) { compId[cur - 1] = cid; queue[tail++] = cur - 1; }
+      if (cx < w - 1 && dilated[cur + 1] && !compId[cur + 1]) { compId[cur + 1] = cid; queue[tail++] = cur + 1; }
+      if (cy > 0 && dilated[cur - w] && !compId[cur - w]) { compId[cur - w] = cid; queue[tail++] = cur - w; }
+      if (cy < h - 1 && dilated[cur + w] && !compId[cur + w]) { compId[cur + w] = cid; queue[tail++] = cur + w; }
+    }
+    compStats.push({ id: cid, area, minX, maxX, minY, maxY });
+  }
+
+  // Keep meaningful standalone objects (> 0.6% canvas area), up to 8 objects
+  const significant = compStats
+    .filter((c) => c.area > n * 0.006)
+    .sort((a, b) => {
+      // Natural reading order: top row before bottom row, then left-to-right!
+      const ay = Math.floor((a.minY / h) * 3);
+      const by = Math.floor((b.minY / h) * 3);
+      if (ay !== by) return ay - by;
+      return a.minX - b.minX;
+    })
+    .slice(0, 8);
+
+  if (significant.length === 0) return [];
+
+  // Map tiny orphan fragments to their nearest significant object so ZERO strokes get lost!
+  const idToSlot = new Map<number, number>();
+  significant.forEach((c, idx) => idToSlot.set(c.id, idx));
+
+  const layerMasks = significant.map(() => new Uint8Array(n));
+  for (let i = 0; i < n; i++) {
+    const a = fgMask[i];
+    if (a <= 12) continue;
+    const cid = compId[i];
+    let slot = idToSlot.get(cid);
+    if (slot === undefined) {
+      // Assign orphan pixel to nearest significant bbox center
+      const px = i % w;
+      const py = (i - px) / w;
+      let bestSlot = 0;
+      let bestDist = Infinity;
+      for (let s = 0; s < significant.length; s++) {
+        const sc = significant[s];
+        const cx = (sc.minX + sc.maxX) / 2;
+        const cy = (sc.minY + sc.maxY) / 2;
+        const dist = (px - cx) * (px - cx) + (py - cy) * (py - cy);
+        if (dist < bestDist) { bestDist = dist; bestSlot = s; }
+      }
+      slot = bestSlot;
+    }
+    layerMasks[slot][i] = a;
+  }
+
+  // Smart descriptive Chinese naming by geometry & position (e.g. 茶壶/主体, 左杯, 右杯, 下方纹样带!)
+  return significant.map((sc, idx) => {
+    const built = buildMaskedPngDataUrl(d, w, h, layerMasks[idx], mode);
+    const bw = (sc.maxX - sc.minX) / w;
+    const bh = (sc.maxY - sc.minY) / h;
+    const cx = (sc.minX + sc.maxX) / (2 * w);
+    const cy = (sc.minY + sc.maxY) / (2 * h);
+    let posTag = `物件 ${idx + 1}`;
+    if (bw > 0.55 && bh < 0.28) {
+      posTag = cy > 0.55 ? '下方展开纹样带' : '上方展开纹样带';
+    } else if (significant.length >= 2) {
+      const horiz = cx < 0.36 ? '左侧' : cx > 0.64 ? '右侧' : '中部';
+      posTag = `${horiz}独立部件 ${idx + 1}`;
+    }
+    return {
+      id: `obj-comp-${idx}`,
+      name: `${posTag}（${labelPrefix}）`,
+      kind: mode === 'contour' ? 'contour' : 'object',
+      visible: true,
+      opacity: 1,
+      blendMode: 'normal',
+      dataUrl: built.dataUrl,
+      bbox: built.bbox,
+      coveragePct: Math.max(1, Math.round((built.count / n) * 100)),
+      swatchHex: mode === 'contour' ? '#18181B' : rgbToHex(...built.avgRgb),
+    };
+  });
+}
+
+/**
+ * Clean Object-by-Object Decomposition for ANY Lineart, Multiview, or Uploaded Photo (ZERO K-Means confetti, ZERO Swiss-cheese holes!):
+ * - Lineart => `纯白纸面背景` + EVERY separate teapot / cup / pattern strip as its OWN transparent layer!
+ * - White-bg Multiview / Multi-object photos => `纯白背景` + EVERY separate object / angle (100% hole-filled!) as its OWN transparent layer!
+ * - Studio photo => `干净背景与展台层` + 100% hole-filled solid `独立产品主体层`!
  */
 export async function decomposeImageIntoRealLayers(
   imageUrl: string,
   options?: { isLineart?: boolean; maxDim?: number }
 ): Promise<{ layers: RealDecomposedLayer[]; width: number; height: number }> {
   const img = await loadImage(imageUrl);
-  const maxDim = options?.maxDim || 720;
+  const maxDim = options?.maxDim || 760;
   const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || maxDim, img.naturalHeight || maxDim));
   const w = Math.max(64, Math.round((img.naturalWidth || maxDim) * scale));
   const h = Math.max(64, Math.round((img.naturalHeight || maxDim) * scale));
@@ -326,7 +686,7 @@ export async function decomposeImageIntoRealLayers(
   const d = imgData.data;
   const totalPixels = w * h;
 
-  // Special fast path for Lineart images: pure paper background + pure transparent ink strokes!
+  // 1. LINEART FAST PATH: Pure White Paper + EVERY SEPARATE OBJECT (Teapot, Cup 1, Cup 2, Pattern Strip) on its OWN transparent layer!
   if (options?.isLineart) {
     const bgCanvas = document.createElement('canvas');
     bgCanvas.width = w;
@@ -343,7 +703,29 @@ export async function decomposeImageIntoRealLayers(
         inkMask[i] = Math.min(255, Math.round((242 - lum) * 1.65));
       }
     }
-    const inkRes = buildMaskedPngDataUrl(d, w, h, inkMask, 'contour');
+
+    const splitObjects = splitSeparatedComponentsIntoLayers(d, w, h, inkMask, 'contour', '透明线稿');
+    const fallbackInk =
+      splitObjects.length > 0
+        ? splitObjects
+        : [
+            (() => {
+              const inkRes = buildMaskedPngDataUrl(d, w, h, inkMask, 'contour');
+              return {
+                id: 'real-ink',
+                name: '透明抠底主线稿',
+                kind: 'contour' as const,
+                visible: true,
+                opacity: 1,
+                blendMode: 'normal' as const,
+                dataUrl: inkRes.dataUrl,
+                bbox: inkRes.bbox,
+                coveragePct: Math.max(1, Math.round((inkRes.count / totalPixels) * 100)),
+                swatchHex: '#18181B',
+              };
+            })(),
+          ];
+
     return {
       width: w,
       height: h,
@@ -360,23 +742,12 @@ export async function decomposeImageIntoRealLayers(
           coveragePct: 100,
           swatchHex: '#FFFFFF',
         },
-        {
-          id: 'real-ink',
-          name: '透明抠底主线稿',
-          kind: 'contour',
-          visible: true,
-          opacity: 1,
-          blendMode: 'normal',
-          dataUrl: inkRes.dataUrl,
-          bbox: inkRes.bbox,
-          coveragePct: Math.max(1, Math.round((inkRes.count / totalPixels) * 100)),
-          swatchHex: '#18181B',
-        },
+        ...fallbackInk,
       ],
     };
   }
 
-  // 1. Clean Border Flood-Fill Background Matte (separates studio backdrop smoothly without shredding subject!)
+  // 2. PHOTO / MULTIVIEW PATH: Border flood-fill background -> 100% HOLE-FILLED foreground -> Separate EACH physical object!
   const borderSamples: [number, number, number][] = [];
   const step = Math.max(2, Math.floor(Math.min(w, h) / 40));
   for (let x = 0; x < w; x += step) {
@@ -392,15 +763,13 @@ export async function decomposeImageIntoRealLayers(
     }
   }
 
-  let bgC1: [number, number, number] = borderSamples[0] || [220, 215, 205];
-  let bgC2: [number, number, number] = borderSamples[Math.floor(borderSamples.length / 2)] || [180, 175, 165];
+  let bgC1: [number, number, number] = borderSamples[0] || [235, 235, 235];
+  let bgC2: [number, number, number] = borderSamples[Math.floor(borderSamples.length / 2)] || [205, 200, 195];
   for (let iter = 0; iter < 5; iter++) {
     const s1 = [0, 0, 0, 0];
     const s2 = [0, 0, 0, 0];
     for (const s of borderSamples) {
-      const d1 = colorDistSq(s[0], s[1], s[2], bgC1[0], bgC1[1], bgC1[2]);
-      const d2 = colorDistSq(s[0], s[1], s[2], bgC2[0], bgC2[1], bgC2[2]);
-      if (d1 <= d2) {
+      if (colorDistSq(s[0], s[1], s[2], bgC1[0], bgC1[1], bgC1[2]) <= colorDistSq(s[0], s[1], s[2], bgC2[0], bgC2[1], bgC2[2])) {
         s1[0] += s[0]; s1[1] += s[1]; s1[2] += s[2]; s1[3]++;
       } else {
         s2[0] += s[0]; s2[1] += s[1]; s2[2] += s[2]; s2[3]++;
@@ -415,15 +784,17 @@ export async function decomposeImageIntoRealLayers(
   const queue = new Int32Array(totalPixels);
   let qHead = 0;
   let qTail = 0;
-  const BG_THRESH_SQ = 820;
-  const STEP_THRESH_SQ = 260;
+  const BG_THRESH_SQ = 760;
+  const STEP_THRESH_SQ = 240;
 
   const seedPixel = (idx: number) => {
     if (visited[idx]) return;
     const p = idx * 4;
-    const d1 = colorDistSq(d[p], d[p + 1], d[p + 2], bgC1[0], bgC1[1], bgC1[2]);
-    const d2 = colorDistSq(d[p], d[p + 1], d[p + 2], bgC2[0], bgC2[1], bgC2[2]);
-    if (Math.min(d1, d2) < BG_THRESH_SQ * 1.3) {
+    const dist = Math.min(
+      colorDistSq(d[p], d[p + 1], d[p + 2], bgC1[0], bgC1[1], bgC1[2]),
+      colorDistSq(d[p], d[p + 1], d[p + 2], bgC2[0], bgC2[1], bgC2[2])
+    );
+    if (dist < BG_THRESH_SQ * 1.3) {
       visited[idx] = 1;
       isBg[idx] = 1;
       queue[qTail++] = idx;
@@ -451,7 +822,7 @@ export async function decomposeImageIntoRealLayers(
         colorDistSq(d[np], d[np + 1], d[np + 2], bgC2[0], bgC2[1], bgC2[2])
       );
       const distToNeighbor = colorDistSq(d[np], d[np + 1], d[np + 2], d[cp], d[cp + 1], d[cp + 2]);
-      if (distToPalette < BG_THRESH_SQ || (distToNeighbor < STEP_THRESH_SQ && distToPalette < BG_THRESH_SQ * 1.85)) {
+      if (distToPalette < BG_THRESH_SQ || (distToNeighbor < STEP_THRESH_SQ && distToPalette < BG_THRESH_SQ * 1.75)) {
         visited[nb] = 1;
         isBg[nb] = 1;
         queue[qTail++] = nb;
@@ -462,9 +833,8 @@ export async function decomposeImageIntoRealLayers(
   let bgPixelCount = 0;
   for (let i = 0; i < totalPixels; i++) if (isBg[i]) bgPixelCount++;
   const bgRatio = bgPixelCount / totalPixels;
-  const hasDistinctBg = bgRatio >= 0.08 && bgRatio <= 0.88;
+  const hasDistinctBg = bgRatio >= 0.08 && bgRatio <= 0.92;
 
-  // Soft 1px feathering on the foreground/background boundary so cutouts are smooth & anti-aliased!
   const fgAlpha = new Uint8Array(totalPixels);
   const bgAlpha = new Uint8Array(totalPixels);
   for (let y = 0; y < h; y++) {
@@ -476,14 +846,13 @@ export async function decomposeImageIntoRealLayers(
       } else if (isBg[i]) {
         bgAlpha[i] = 255;
       } else {
-        // Check if on boundary for smooth anti-aliased edge
         let bgNeighbors = 0;
         if (x > 0 && isBg[i - 1]) bgNeighbors++;
         if (x < w - 1 && isBg[i + 1]) bgNeighbors++;
         if (y > 0 && isBg[i - w]) bgNeighbors++;
         if (y < h - 1 && isBg[i + w]) bgNeighbors++;
-        fgAlpha[i] = bgNeighbors > 0 ? Math.max(145, 255 - bgNeighbors * 28) : 255;
-        bgAlpha[i] = bgNeighbors > 0 ? 110 : 0;
+        fgAlpha[i] = bgNeighbors > 0 ? Math.max(150, 255 - bgNeighbors * 26) : 255;
+        bgAlpha[i] = bgNeighbors > 0 ? 105 : 0;
       }
     }
   }
@@ -503,15 +872,19 @@ export async function decomposeImageIntoRealLayers(
       coveragePct: Math.max(1, Math.round((bgBuilt.count / totalPixels) * 100)),
       swatchHex: rgbToHex(...bgBuilt.avgRgb),
     });
+
+    // Separate EACH independent physical object (e.g. each angle/cup/teapot in a multiview sheet!)
+    const splitObjs = splitSeparatedComponentsIntoLayers(d, w, h, fgAlpha, 'copy', '独立实心部件');
+    if (splitObjs.length > 0) {
+      resultLayers.push(...splitObjs);
+      return { layers: resultLayers, width: w, height: h };
+    }
   }
 
-  // ONE intact, clean, smooth-edged subject layer — NEVER shredded into speckled K-Means blobs!
   const fgBuilt = buildMaskedPngDataUrl(d, w, h, fgAlpha);
   resultLayers.push({
     id: 'real-layer-subject',
-    name: hasDistinctBg
-      ? `完整产品主体层（${describeHue(...fgBuilt.avgRgb)}）`
-      : `完整画幅主图层（${describeHue(...fgBuilt.avgRgb)}）`,
+    name: `完整产品主图层（${describeHue(...fgBuilt.avgRgb)}）`,
     kind: 'object',
     visible: true,
     opacity: 1,

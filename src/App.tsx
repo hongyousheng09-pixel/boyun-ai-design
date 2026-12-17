@@ -166,6 +166,7 @@ export function App() {
       api.updateTask(started).catch((err) => notify(err.message));
       notify(`已接单启动「${target.title}」，任务已流转为「进行中」`);
     }
+    setReusedBanner(null);
     setActiveTaskId(taskId);
     setActiveStage(stage ?? (target?.stage || 'lineart'));
     setWorkbenchViewMode('editor');
@@ -594,6 +595,7 @@ export function App() {
                 api.updateTask(started).catch(() => {});
                 notify(`已启动项目「${t.title}」，状态已流转为「进行中」`);
               }
+              setReusedBanner(null);
               setActiveTaskId(taskId);
               setActiveStage(stage ?? (t?.stage || 'lineart'));
               setWorkbenchViewMode('editor');

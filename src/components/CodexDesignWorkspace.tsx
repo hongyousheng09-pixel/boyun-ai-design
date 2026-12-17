@@ -8,6 +8,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ClipboardCheck,
   Columns2,
   Download,
   Eye,
@@ -17,16 +18,20 @@ import {
   Image as ImageIcon,
   Layers,
   Loader2,
+  MapPin,
   MessageSquare,
   Minus,
   Package,
   Paperclip,
   Pencil,
   Plus,
+  Printer,
   RotateCcw,
+  ShieldCheck,
   Sparkles,
   SquareDashedMousePointer,
   Sun,
+  Trash2,
   Type,
   Upload,
   X,
@@ -36,6 +41,7 @@ import type {
   ConceptVariant,
   DesignStage,
   DesignTask,
+  ElementPin,
   KnowledgeAsset,
   ModelId,
   PermissionScope,
@@ -54,8 +60,7 @@ import { ArtTypographyPanel } from './studio/ArtTypographyPanel';
 import { ExplodedBomPanel } from './studio/ExplodedBomPanel';
 import { Jewelry3DPreviewPanel } from './studio/Jewelry3DPreviewPanel';
 import { ProductVideoPanel } from './studio/ProductVideoPanel';
-import { BookmarkWalkthrough } from './BookmarkWalkthrough';
-import { DesignStudy } from './DesignStudy';
+import { ProofingSpecPanel } from './studio/ProofingSpecPanel';
 import { swatches as CULTURAL_SWATCHES } from '../utils/bookmarkEdits';
 import { studyFor, studyImages } from '../utils/designStudies';
 import { buildPsdFromRealLayers, buildSingleImagePsdBuffer } from '../utils/psdExporter';
@@ -97,7 +102,7 @@ interface CanvasTab {
   id: string;
   title: string;
   tag: string;
-  kind: 'image' | 'parts' | 'study' | '3d' | 'video' | 'lighting' | 'typography' | 'bom';
+  kind: 'image' | 'proofing' | '3d' | 'video' | 'lighting' | 'typography' | 'bom';
   imageUrl: string;
   beforeUrl?: string;
   isLineart?: boolean;
@@ -109,20 +114,9 @@ interface CanvasTab {
   decomposing?: boolean;
 }
 
-type WordFlowStep = 'material' | 'lineart' | 'concept' | 'deepen' | 'revise' | 'deliver';
-
-const WORD_FLOW_STEPS: { id: WordFlowStep; num: string; title: string; hint: string }[] = [
-  { id: 'material', num: '01', title: '素材与标注', hint: '检索同类文物与知识库参考，确认核心元素' },
-  { id: 'lineart', num: '02', title: '线稿提取', hint: '提取轮廓与纹样线稿，原图对照并可导出平板/AI' },
-  { id: 'concept', num: '03', title: '概念选主', hint: '基于原图与线稿生成多套方案，选定主方案' },
-  { id: 'deepen', num: '04', title: '特征锁定与深化', hint: '锁定产品特征档案，同源出三视图/包装与部件分层精修' },
-  { id: 'revise', num: '05', title: '意见改稿', hint: '绑定审核与博物馆意见，指定改哪里/保哪里精准修改' },
-  { id: 'deliver', num: '06', title: '打样与入库', hint: '归集打样资料与样品反馈，导出真分层 PSD 并一键入库' },
-];
-
 interface ChatQuickAction {
   label: string;
-  action: 'knowledge' | 'lineart' | 'concept' | 'parts' | 'study';
+  action: 'knowledge' | 'lineart' | 'concept' | 'proofing';
 }
 
 interface ThinkingStep {
@@ -372,14 +366,14 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     return preferred ? `tab-${preferred.id}` : '';
   });
 
-  const [wordStep, setWordStep] = useState<WordFlowStep>(() => {
-    if (initialStage === 'lineart') return 'lineart';
-    if (initialStage === 'concept') return 'concept';
-    if (initialStage === 'archive') return 'deliver';
-    return 'deepen';
-  });
   const [layerUndoStack, setLayerUndoStack] = useState<Record<string, RealDecomposedLayer[][]>>({});
   const [recoloringLayer, setRecoloringLayer] = useState(false);
+
+  // Word-spec native controls: Element Pinning (Step 01), Feature Profile Drawer (Step 04), Inline Keep Prompt (Step 05)
+  const [pinMode, setPinMode] = useState(false);
+  const [showFeatureDrawer, setShowFeatureDrawer] = useState(false);
+  const [newImmutableText, setNewImmutableText] = useState('');
+  const [inlineKeepText, setInlineKeepText] = useState('');
 
   // FR-08 Lineart refinement controls
   const [lineartStyle, setLineartStyle] = useState<'vector' | 'minimal' | 'fine'>('vector');
@@ -422,6 +416,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         const decomposed =
           isStudyMain && matchedStudy
             ? await buildStudyPhysicalLayers({
+                slug: matchedStudy.slug,
                 mainUrl: studyImages(matchedStudy, 'main').main,
                 accentUrl: studyImages(matchedStudy, 'accent').accent,
                 motifUrl: studyImages(matchedStudy, 'main').motif,
@@ -434,7 +429,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
               })
             : await decomposeImageIntoRealLayers(imageUrl, {
                 isLineart,
-                maxDim: 720,
+                maxDim: 760,
               });
         layerCacheRef.current.set(cacheKey, decomposed);
         setTabs((prev) =>
@@ -557,7 +552,9 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   const [showArchiveKnowledgeModal, setShowArchiveKnowledgeModal] = useState(false);
   const [knowledgePermission, setKnowledgePermission] = useState<PermissionScope>('department');
   const [newRevAuthor, setNewRevAuthor] = useState(currentUserName);
-  const [newRevRole, setNewRevRole] = useState<'designer' | 'lead' | 'museum'>('designer');
+  const [newRevRole, setNewRevRole] = useState<
+    '公司初审' | '公司二审' | '博物馆初审' | '博物馆终审' | '设计师自记' | '样品反馈'
+  >('博物馆初审');
   const [newRevContent, setNewRevContent] = useState('');
   const [exportingPsd, setExportingPsd] = useState(false);
   const [exportingZip, setExportingZip] = useState(false);
@@ -681,8 +678,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
   const openSpecialTab = (kind: Exclude<CanvasTab['kind'], 'image'>) => {
     const titleMap: Record<Exclude<CanvasTab['kind'], 'image'>, string> = {
-      parts: '9 层部件真分层精修',
-      study: matchedStudy ? `${matchedStudy.name} · 工艺推演` : '同源工艺推演',
+      proofing: '打样工艺单与样品反馈',
       '3d': '3D 建模预演',
       video: '动态视频展示',
       lighting: '多图融图打光',
@@ -697,7 +693,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         {
           id,
           title: titleMap[kind],
-          tag: kind === 'parts' ? '部件真分层' : kind === 'study' ? '差分推演' : '专业工坊',
+          tag: kind === 'proofing' ? '打样与样品' : '专业工坊',
           kind,
           imageUrl: masterConcept?.image || task.artifactImage,
           layers: [],
@@ -711,40 +707,130 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
     setShowTabPicker(false);
   };
 
-  // Strict Word-spec 6-step navigation (keeps full project context & conversation alive!)
-  const handleJumpWordStep = (stepId: WordFlowStep) => {
-    setWordStep(stepId);
-    if (stepId === 'material') {
-      const art = projectGallery.find((g) => g.id === 'artifact') || projectGallery[0];
-      if (art) openImageInRightPane(art);
-    } else if (stepId === 'lineart') {
-      const line = projectGallery.find((g) => g.isLineart);
-      if (line) {
-        openImageInRightPane(line);
-      } else {
-        void executeDesignPrompt({
-          prompt: `从「${task.artifactName}」提取轮廓与纹样生成干净线稿`,
-          explicitIntent: 'lineart',
+  // Real pixel-alpha hit-testing on canvas click (pick the exact top-most visible object layer under cursor!)
+  const pickRealLayerAtPercent = async (
+    layers: RealDecomposedLayer[],
+    xPct: number,
+    yPct: number
+  ): Promise<RealDecomposedLayer | null> => {
+    const candidates = [...layers]
+      .reverse()
+      .filter((l) => l.visible && l.kind !== 'background' && l.dataUrl);
+    for (const layer of candidates) {
+      const b = layer.bbox;
+      if (xPct < b.x || xPct > b.x + b.w || yPct < b.y || yPct > b.y + b.h) continue;
+      try {
+        const hit = await new Promise<boolean>((resolve) => {
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = () => {
+            const c = document.createElement('canvas');
+            c.width = img.naturalWidth || 1;
+            c.height = img.naturalHeight || 1;
+            const ctx = c.getContext('2d');
+            if (!ctx) return resolve(false);
+            ctx.drawImage(img, 0, 0);
+            const px = Math.max(0, Math.min(c.width - 1, Math.round((xPct / 100) * c.width)));
+            const py = Math.max(0, Math.min(c.height - 1, Math.round((yPct / 100) * c.height)));
+            const a = ctx.getImageData(px, py, 1, 1).data[3];
+            resolve(a > 24);
+          };
+          img.onerror = () => resolve(false);
+          img.src = layer.dataUrl;
         });
+        if (hit) return layer;
+      } catch {
+        // continue
       }
-    } else if (stepId === 'concept') {
-      const main = projectGallery[0];
-      if (main) openImageInRightPane(main);
-    } else if (stepId === 'deepen') {
-      if (matchedStudy) {
-        openSpecialTab('study');
-      } else {
-        const mv = projectGallery.find((g) => g.id === 'multiview') || projectGallery[0];
-        if (mv) openImageInRightPane(mv);
-      }
-    } else if (stepId === 'revise') {
-      const main = projectGallery.find((g) => g.id === 'inpaint') || projectGallery[0];
-      if (main) openImageInRightPane(main);
-      setSelectMode(true);
-      if (openRevisions.length > 0) setShowRevisionsDrawer(true);
-    } else if (stepId === 'deliver') {
-      setShowContextDrawer(true);
     }
+    return null;
+  };
+
+  // Export Printable A4 Museum/Company Review Brief Package (Word P1 Requirement!)
+  const handleExportReviewPackage = () => {
+    const safe = (s: string) =>
+      String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const revRows = (task.revisionNotes || []).length
+      ? (task.revisionNotes || [])
+          .map(
+            (r) => `
+      <tr>
+        <td><strong>${safe(r.reviewStage || r.source)}</strong></td>
+        <td>${safe(r.boundAssetTitle || '当前主稿')}${r.boundRegion ? ` (${safe(r.boundRegion)})` : ''}</td>
+        <td>${safe(r.content)}</td>
+        <td>${safe(r.author || currentUserName)} · ${safe(r.createdAt || r.versionRef)}</td>
+        <td>${r.resolved ? '✓ 已改完' : '待修改'}</td>
+      </tr>`
+          )
+          .join('')
+      : '<tr><td colspan="5" style="text-align:center;color:#888;">暂无待改意见，已准备送审</td></tr>';
+
+    const swatchesHtml = (task.consistency?.colorPalette || [])
+      .map(
+        (c) =>
+          `<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid #e4e4e7;border-radius:6px;margin-right:8px;"><i style="width:12px;height:12px;border-radius:50%;background:${safe(c.hex)};display:inline-block;"></i>${safe(c.name)} ${safe(c.hex)}</span>`
+      )
+      .join('');
+
+    const html = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>文创设计送审资料包 · ${safe(task.title)}</title>
+<style>
+  body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; color: #171717; margin: 0; padding: 28px; font-size: 13px; line-height: 1.65; }
+  .sheet { max-width: 880px; margin: 0 auto; border: 1px solid #d4d4d8; padding: 28px 32px; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  .meta { color: #6b7280; font-size: 12px; margin-bottom: 18px; }
+  h2 { font-size: 14px; margin: 20px 0 10px; padding-left: 8px; border-left: 3px solid #2563eb; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+  figure { margin: 0; border: 1px solid #e4e4e7; padding: 10px; text-align: center; }
+  figure img { max-width: 100%; max-height: 240px; object-fit: contain; }
+  figcaption { font-size: 11.5px; color: #52525b; margin-top: 6px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th, td { border: 1px solid #e4e4e7; padding: 7px 10px; text-align: left; }
+  th { background: #f8f8fa; }
+  .sign { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 24px; padding-top: 14px; border-top: 1px dashed #d4d4d8; font-size: 12px; }
+  @media print { body { padding: 0; } .sheet { border: none; } }
+</style>
+</head>
+<body>
+<div class="sheet">
+  <h1>博韵云创 · 博物馆文创设计送审资料包</h1>
+  <div class="meta">项目编号：${safe(task.code)} ｜ 馆藏授权来源：${safe(task.museum)} · ${safe(task.dynasty)}「${safe(task.artifactName)}」 ｜ 负责人：${safe(currentUserName)}</div>
+
+  <h2>一、核心图稿对照（文物原型 → 线稿 → 正式成品 → 三视图 / 包装）</h2>
+  <div class="grid">
+    ${task.artifactImage ? `<figure><img src="${safe(task.artifactImage)}" /><figcaption>文物原型：${safe(task.artifactName)}</figcaption></figure>` : ''}
+    ${task.lineartImage ? `<figure><img src="${safe(task.lineartImage)}" /><figcaption>提取白描线稿</figcaption></figure>` : ''}
+    <figure><img src="${safe(matchedStudy ? studyImages(matchedStudy, 'main').main : masterConcept?.image || task.artifactImage)}" /><figcaption>正式定稿主方案</figcaption></figure>
+    ${task.multiviewImage ? `<figure><img src="${safe(task.multiviewImage)}" /><figcaption>同源三视图参考</figcaption></figure>` : ''}
+    ${task.packagingImage ? `<figure><img src="${safe(task.packagingImage)}" /><figcaption>配套礼盒包装方案</figcaption></figure>` : ''}
+  </div>
+
+  <h2>二、产品特征档案与设计约束</h2>
+  <p><strong>核心器型：</strong>${safe(task.consistency?.silhouette || task.category)} ｜ <strong>纹样布局：</strong>${safe(task.consistency?.motifPlacement || '延续原作主纹样')}</p>
+  <p><strong>工艺与材质：</strong>${safe(task.materials?.join('、') || '')} ｜ ${safe(task.constraints || '')}</p>
+  <p><strong>锁定色卡：</strong>${swatchesHtml || '原器主色'}</p>
+  <p><strong>不可变约束：</strong>${safe((task.consistency?.immutableElements || []).join('；') || '核心纹样比例与器型保持不变')}</p>
+
+  <h2>三、历次审核意见与修改闭环记录</h2>
+  <table>
+    <tr><th style="width:14%">审核节点</th><th style="width:20%">绑定图稿</th><th>审核与修改意见</th><th style="width:18%">登记人</th><th style="width:10%">状态</th></tr>
+    ${revRows}
+  </table>
+
+  <div class="sign">
+    <div>公司初审/二审意见：____________</div>
+    <div>博物馆初审意见：____________</div>
+    <div>博物馆终审签核：____________</div>
+  </div>
+</div>
+</body>
+</html>`;
+    const safeName = `${task.code}_${task.title}_送审资料包.html`.replace(/[\\/:*?"<>|]/g, '_');
+    triggerBlobDownload(new Blob([html], { type: 'text/html;charset=utf-8' }), safeName);
+    onNotify(`已导出 A4 打印级《送审资料包》：${safeName}`);
   };
 
   // Colleague-grade luminance-preserving swatch recoloring directly on the selected real layer + Undo history!
@@ -892,10 +978,40 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   };
 
   const handleCanvasMouseDown = (e: React.MouseEvent) => {
-    if (!selectMode || compareBefore) return;
+    if (compareBefore) return;
     if ((e.target as HTMLElement).closest('[data-inline-bubble="true"]')) return;
     const pt = getRelativePercent(e);
     if (!pt) return;
+
+    // Element Pinning Mode on Artifact photo (Word Step 01!)
+    if (pinMode && activeTab?.kind === 'image') {
+      const existingPins = task.elementPins || [];
+      const nextNum = existingPins.length + 1;
+      const defaultName = `核心纹样元素 #${nextNum}`;
+      const newPin: ElementPin = {
+        id: `pin-${Date.now()}`,
+        x: Math.round(pt.x),
+        y: Math.round(pt.y),
+        label: defaultName,
+        detail: `标注位置 (${Math.round(pt.x)}%, ${Math.round(pt.y)}%)`,
+      };
+      onUpdateTask({ ...task, elementPins: [...existingPins, newPin] });
+      onNotify(`已添加文物元素标注「${defaultName}」`);
+      return;
+    }
+
+    if (!selectMode) {
+      // Direct click-to-pick solid physical object layer right on the canvas (like Photoshop Auto-Select Layer)!
+      if (activeTab?.kind === 'image' && activeTab.layers.length > 0) {
+        void pickRealLayerAtPercent(activeTab.layers, pt.x, pt.y).then((hit) => {
+          if (hit) {
+            handleSelectLayerForEdit(hit);
+          }
+        });
+      }
+      return;
+    }
+
     dragStartRef.current = pt;
     setIsDraggingBox(true);
     setSelectedLayerId(null);
@@ -1533,9 +1649,11 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   const handleSubmitInlineLayerEdit = () => {
     const text = inlineComment.trim();
     if (!text || !activeTab) return;
+    const keepSuffix = inlineKeepText.trim() ? `（保持不变：${inlineKeepText.trim()}）` : '';
     const targetLayer = activeTab.layers.find((l) => l.id === selectedLayerId) || null;
+    setInlineKeepText('');
     void executeDesignPrompt({
-      prompt: text,
+      prompt: `${text}${keepSuffix}`,
       explicitIntent: 'inpaint',
       targetImageUrl: activeTab.imageUrl,
       targetLayer,
@@ -1642,26 +1760,24 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
       }
       const label = file.name.replace(/\.[^.]+$/, '');
       setAttachedImage({ url: finalUrl, label });
-      setWordStep('material');
       openImageInRightPane({
         id: `up-${Date.now()}`,
         title: label,
         tag: '文物原图',
         imageUrl: finalUrl,
       });
-      // Proactive Word-spec guidance right in the conversation stream!
       setTurns((prev) => [
         ...prev,
         {
           id: `up-guide-${Date.now()}`,
           role: 'assistant',
           timestamp: '刚刚',
-          text: `已导入文物参考图「${label}」并在右侧完成像素分层。按文创设计流程，下一步你可以直接选择：`,
+          text: `已导入文物参考图「${label}」并在右侧完成实心物体分层。按文创设计流程，你可以直接选择下一步：`,
           quickActions: [
             { label: '① 查知识库同类文物参考', action: 'knowledge' },
             { label: '② 提取轮廓与纹样线稿（FR-08）', action: 'lineart' },
             { label: '③ 生成文创概念方案', action: 'concept' },
-            { label: '打开 9 层部件真分层精修', action: 'parts' },
+            { label: '④ 填写打样工艺单与样品反馈', action: 'proofing' },
           ],
         },
       ]);
@@ -1673,20 +1789,23 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
   const handleAddRevisionNote = () => {
     if (!newRevContent.trim()) return;
-    const roleLabel =
-      newRevRole === 'museum' ? '博物馆意见' : newRevRole === 'lead' ? '设计主管' : '设计师自记';
     const note: RevisionNote = {
       id: `rev-${Date.now()}`,
-      source: roleLabel,
+      source: newRevRole,
+      reviewStage: newRevRole,
       author: newRevAuthor.trim() || currentUserName,
       versionRef: `v${(task.versions?.length || 0) + 1}.0`,
+      boundAssetTitle: activeTab?.kind === 'image' ? activeTab.title : undefined,
+      boundRegion: selectionRect
+        ? `${Math.round(selectionRect.x)}%,${Math.round(selectionRect.y)}%`
+        : undefined,
       content: newRevContent.trim(),
       resolved: false,
       createdAt: '刚刚',
     };
     onUpdateTask({ ...task, revisionNotes: [note, ...(task.revisionNotes || [])] });
     setNewRevContent('');
-    onNotify('已新增设计修改批注');
+    onNotify(`已登记「${newRevRole}」修改意见并绑定当前图稿`);
   };
 
   const handleDrawerHandoff = (target: HandoffTarget, asset: ProjectAssetItem) => {
@@ -1782,29 +1901,32 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           )}
           <button
             type="button"
-            onClick={() => openSpecialTab('parts')}
-            className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#2563EB] bg-[#EFF6FF] hover:bg-[#DBEAFE] px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+            onClick={() => setShowFeatureDrawer(true)}
+            className="inline-flex items-center gap-1.5 text-[12px] text-[#4B5563] hover:text-[#171717] hover:bg-black/[0.04] px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
           >
-            <Layers className="w-3.5 h-3.5" />
-            9 层部件真分层
+            <ShieldCheck className="w-3.5 h-3.5" />
+            特征档案
           </button>
-          {matchedStudy && (
-            <button
-              type="button"
-              onClick={() => openSpecialTab('study')}
-              className="hidden md:inline-flex items-center gap-1.5 text-[12px] text-[#4B5563] hover:text-[#171717] hover:bg-black/[0.04] px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              工艺推演
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => openSpecialTab('proofing')}
+            className="inline-flex items-center gap-1.5 text-[12px] text-[#4B5563] hover:text-[#171717] hover:bg-black/[0.04] px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+          >
+            <ClipboardCheck className="w-3.5 h-3.5" />
+            打样与样品
+            {(task.sampleRecords?.length || 0) > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-medium bg-[#F4F4F5] text-[#171717]">
+                {task.sampleRecords?.length}
+              </span>
+            )}
+          </button>
           <button
             type="button"
             onClick={() => setShowRevisionsDrawer(true)}
             className="inline-flex items-center gap-1.5 text-[12px] text-[#4B5563] hover:text-[#171717] hover:bg-black/[0.04] px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
           >
             <MessageSquare className="w-3.5 h-3.5" />
-            批注
+            批注与送审
             {openRevisions.length > 0 && (
               <span className="px-1.5 py-0.2 rounded-full text-[10px] font-medium bg-[#EFF6FF] text-[#2563EB]">
                 {openRevisions.length}
@@ -1817,7 +1939,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
             className="inline-flex items-center gap-1.5 text-[12px] text-[#4B5563] hover:text-[#171717] hover:bg-black/[0.04] px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
           >
             <Archive className="w-3.5 h-3.5" />
-            项目档案
+            素材池
           </button>
           <button
             type="button"
@@ -1830,41 +1952,6 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           </button>
         </div>
       </header>
-
-      {/* ==================== WORD-SPEC 6-STEP CONTINUOUS WORKFLOW RAIL ==================== */}
-      <nav
-        aria-label="文创设计六步流程"
-        className="h-9 shrink-0 px-4 bg-[#FAFAFB] border-b border-black/[0.06] flex items-center justify-between gap-3 overflow-x-auto"
-      >
-        <div className="flex items-center gap-1 shrink-0">
-          {WORD_FLOW_STEPS.map((st, idx) => {
-            const active = wordStep === st.id;
-            return (
-              <React.Fragment key={st.id}>
-                {idx > 0 && <ChevronRight className="w-3 h-3 text-black/[0.18] shrink-0" />}
-                <button
-                  type="button"
-                  title={st.hint}
-                  onClick={() => handleJumpWordStep(st.id)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11.5px] transition-colors cursor-pointer shrink-0 ${
-                    active
-                      ? 'bg-white text-[#171717] font-semibold shadow-[0_1px_2px_rgba(0,0,0,0.06)] border border-black/[0.07]'
-                      : 'text-[#6B7280] hover:text-[#171717] hover:bg-black/[0.04]'
-                  }`}
-                >
-                  <span className={`font-mono text-[10px] ${active ? 'text-[#2563EB]' : 'text-[#9CA3AF]'}`}>
-                    {st.num}
-                  </span>
-                  {st.title}
-                </button>
-              </React.Fragment>
-            );
-          })}
-        </div>
-        <span className="hidden xl:inline text-[11px] text-[#9CA3AF] truncate">
-          {WORD_FLOW_STEPS.find((s) => s.id === wordStep)?.hint}
-        </span>
-      </nav>
 
       {/* ==================== MAIN SPLIT WORKSPACE ==================== */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -1987,23 +2074,17 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                                 if (qa.action === 'knowledge') {
                                   onJumpToKnowledge();
                                 } else if (qa.action === 'lineart') {
-                                  setWordStep('lineart');
                                   void executeDesignPrompt({
                                     prompt: '由当前文物图提取轮廓与纹样生成干净线稿',
                                     explicitIntent: 'lineart',
                                   });
                                 } else if (qa.action === 'concept') {
-                                  setWordStep('concept');
                                   void executeDesignPrompt({
                                     prompt: `结合「${task.artifactName}」与已上传文物图，生成文创产品概念方案`,
                                     explicitIntent: 'concept',
                                   });
-                                } else if (qa.action === 'parts') {
-                                  setWordStep('deepen');
-                                  openSpecialTab('parts');
-                                } else if (qa.action === 'study') {
-                                  setWordStep('deepen');
-                                  openSpecialTab('study');
+                                } else if (qa.action === 'proofing') {
+                                  openSpecialTab('proofing');
                                 }
                               }}
                               className="px-2.5 py-1.5 rounded-xl text-[12px] font-medium bg-[#F4F4F5] hover:bg-[#EFF6FF] hover:text-[#2563EB] text-[#171717] border border-black/[0.06] transition-colors cursor-pointer"
@@ -2214,13 +2295,10 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
                           <div className="my-1 border-t border-black/[0.06]" />
                           <div className="px-2.5 py-1 text-[10.5px] font-medium text-[#9CA3AF]">
-                            部件分层与视觉工坊
+                            深化与专业工坊
                           </div>
                           {[
-                            { label: '9 层部件真分层精修', kind: 'parts' as const, icon: <Layers className="w-3.5 h-3.5 text-[#2563EB]" /> },
-                            ...(matchedStudy
-                              ? [{ label: '同源工艺推演与差分 PSD', kind: 'study' as const, icon: <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" /> }]
-                              : []),
+                            { label: '打样工艺单与样品对照', kind: 'proofing' as const, icon: <ClipboardCheck className="w-3.5 h-3.5 text-[#2563EB]" /> },
                             { label: '国风艺术字', kind: 'typography' as const, icon: <Type className="w-3.5 h-3.5" /> },
                             { label: '多图融图打光', kind: 'lighting' as const, icon: <Sun className="w-3.5 h-3.5" /> },
                             { label: '3D 建模预演', kind: '3d' as const, icon: <Box className="w-3.5 h-3.5" /> },
@@ -2422,6 +2500,24 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                       <SquareDashedMousePointer className="w-3.5 h-3.5" />
                       提出修改要求
                     </button>
+                    {activeTab.tag === '文物原图' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPinMode((v) => !v);
+                          setSelectMode(false);
+                          setSelectionRect(null);
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
+                          pinMode
+                            ? 'bg-[#171717] text-white'
+                            : 'bg-[#F4F4F5] text-[#374151] hover:bg-[#E5E7EB]'
+                        }`}
+                      >
+                        <MapPin className="w-3.5 h-3.5" />
+                        元素标注 ({task.elementPins?.length || 0})
+                      </button>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -2596,8 +2692,8 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
                 {/* CENTER ARTBOARD + RIGHT REAL LAYERS INSPECTOR */}
                 <div className="flex-1 min-h-0 flex overflow-hidden">
-                  {/* ARTBOARD STAGE */}
-                  <div className="flex-1 min-w-0 relative overflow-auto flex items-center justify-center p-6 md:p-8 bg-[#F7F7F8]">
+                  {/* ARTBOARD STAGE — Generous Figma/Photoshop proportion filling ~88% of viewport! */}
+                  <div className="flex-1 min-w-0 relative overflow-auto flex items-center justify-center p-4 md:p-5 bg-[#F7F7F8]">
                     <div
                       ref={canvasFrameRef}
                       onMouseDown={handleCanvasMouseDown}
@@ -2605,13 +2701,13 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                       onMouseUp={handleCanvasMouseUp}
                       onMouseLeave={handleCanvasMouseUp}
                       style={{
-                        width: `${Math.round(520 * (zoom / 100))}px`,
-                        maxWidth: zoom <= 100 ? '100%' : 'none',
+                        height: `calc(min(78vh, 760px) * ${zoom / 100})`,
+                        maxWidth: zoom <= 100 ? '96%' : 'none',
                         aspectRatio: `${activeTab.canvasWidth} / ${activeTab.canvasHeight}`,
                         ...CHECKERBOARD_STYLE,
                       }}
-                      className={`relative rounded-xl border border-black/[0.07] shadow-[0_2px_22px_rgba(0,0,0,0.06)] overflow-visible ${
-                        selectMode && !compareBefore ? 'cursor-crosshair' : 'cursor-default'
+                      className={`relative rounded-xl border border-black/[0.08] shadow-[0_4px_28px_rgba(0,0,0,0.07)] overflow-visible ${
+                        (selectMode || pinMode) && !compareBefore ? 'cursor-crosshair' : 'cursor-pointer'
                       }`}
                     >
                       {/* REAL PIXEL-DECOMPOSED LAYER STACK! */}
@@ -2685,6 +2781,39 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                         </div>
                       )}
 
+                      {/* Artifact Cultural Element Pins (Word Step 01!) */}
+                      {activeTab.tag === '文物原图' && !compareBefore && (task.elementPins || []).length > 0 && (
+                        <>
+                          {(task.elementPins || []).map((pin, pIdx) => (
+                            <div
+                              key={pin.id}
+                              style={{ left: `${pin.x}%`, top: `${pin.y}%` }}
+                              className="absolute z-25 -translate-x-1/2 -translate-y-1/2 group"
+                            >
+                              <div className="w-6 h-6 rounded-full bg-[#2563EB] text-white text-[11px] font-semibold flex items-center justify-center ring-2 ring-white shadow-md">
+                                {pIdx + 1}
+                              </div>
+                              <div className="absolute left-7 top-1/2 -translate-y-1/2 whitespace-nowrap bg-white/95 border border-black/[0.1] shadow-md rounded-lg px-2 py-1 text-[11px] text-[#171717] flex items-center gap-1.5">
+                                <span>{pin.label}</span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onUpdateTask({
+                                      ...task,
+                                      elementPins: (task.elementPins || []).filter((p) => p.id !== pin.id),
+                                    });
+                                  }}
+                                  className="text-[#9CA3AF] hover:text-red-500 cursor-pointer"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </>
+                      )}
+
                       {/* CODEX BLUE DASHED SELECTION BOX + TOP-RIGHT BLUE DOT + INLINE FLOATING PROMPT */}
                       {selectionRect && !compareBefore && (
                         <div
@@ -2748,7 +2877,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                                       setSelectedLayerId(null);
                                     }
                                   }}
-                                  placeholder="描述修改或提出问题"
+                                  placeholder="要改哪里（描述修改要求）"
                                   className="flex-1 text-[12.5px] text-[#171717] placeholder:text-[#9CA3AF] bg-[#F7F7F8] px-3 py-1.5 rounded-xl outline-none focus:bg-white focus:ring-1 focus:ring-[#2563EB]/40"
                                 />
                                 <button
@@ -2760,6 +2889,14 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                                   <Check className="w-3.5 h-3.5" />
                                 </button>
                               </div>
+
+                              <input
+                                type="text"
+                                value={inlineKeepText}
+                                onChange={(e) => setInlineKeepText(e.target.value)}
+                                placeholder="保持不变（选填，默认锁定其余未选图层与主轮廓）"
+                                className="w-full text-[11px] text-[#4B5563] placeholder:text-[#9CA3AF] bg-[#FAFAFB] px-2.5 py-1 rounded-lg border border-black/[0.06] outline-none focus:bg-white"
+                              />
 
                               <div className="flex flex-wrap gap-1 px-0.5">
                                 {(activeTab.isLineart
@@ -2992,7 +3129,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                           </div>
                         ) : (
                           <p className="text-[11px] text-[#6B7280] leading-relaxed">
-                            点击任意图层即可锁定该层、用保留高光色板一键换色，或打开「9 层部件真分层」逐部件精修。
+                            直接在画布上点击任意物件（或点上方图层）即可锁定该层、用保留高光色板一键换色或框选精修。
                           </p>
                         )}
                       </div>
@@ -3000,22 +3137,28 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                   )}
                 </div>
               </>
-            ) : activeTab.kind === 'parts' ? (
-              /* COLLEAGUE'S REAL 9-LAYER PHYSICAL PART EDITOR EMBEDDED DIRECTLY IN TAB! */
-              <div className="flex-1 min-h-0 overflow-y-auto bg-[#F8F6F1]">
-                <BookmarkWalkthrough
-                  initialMotifId="lotus"
-                  startInEditor={true}
-                  onExit={() => closeTab(activeTab.id)}
-                />
-              </div>
-            ) : activeTab.kind === 'study' ? (
-              /* COLLEAGUE'S 5-PROJECT LOSSLESS DIFF-LAYER STUDY EMBEDDED IN TAB! */
-              <div className="flex-1 min-h-0 overflow-y-auto bg-[#F8F6F1]">
-                <DesignStudy
-                  initialSlug={matchedStudy?.slug}
-                  onExit={() => closeTab(activeTab.id)}
-                />
+            ) : activeTab.kind === 'proofing' ? (
+              /* NATIVE WORD-SPEC PROOFING TECH PACK & SAMPLE COMPARISON PANEL */
+              <div className="flex-1 min-h-0 overflow-y-auto p-6 bg-[#F7F7F8]">
+                <div className="max-w-6xl mx-auto">
+                  <ProofingSpecPanel
+                    task={task}
+                    masterImage={
+                      matchedStudy
+                        ? studyImages(matchedStudy, 'main').main
+                        : masterConcept?.image || task.artifactImage
+                    }
+                    currentUserName={currentUserName}
+                    onUpdateTask={onUpdateTask}
+                    onJumpToReviseWithFeedback={(fb) => {
+                      setComposerText(fb);
+                      const mainCard = projectGallery[0];
+                      if (mainCard) openImageInRightPane(mainCard);
+                      onNotify('已将样品返工意见带入左侧对话，可直接提出修改');
+                    }}
+                    onNotify={onNotify}
+                  />
+                </div>
               </div>
             ) : (
               /* SPECIALIZED STUDIO TOOL EMBEDDED IN TAB */
@@ -3162,19 +3305,227 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         )}
       </div>
 
-      {/* ==================== REVISIONS DRAWER ==================== */}
-      {showRevisionsDrawer && (
-        <div className="fixed inset-0 z-50 bg-black/25 backdrop-blur-[1px] flex justify-end">
-          <div className="w-full max-w-[400px] bg-white h-full shadow-2xl border-l border-black/[0.08] flex flex-col">
+      {/* ==================== PRODUCT FEATURE PROFILE DRAWER (WORD P0: 产品特征档案与针对性纠偏) ==================== */}
+      {showFeatureDrawer && (
+        <div
+          className="fixed inset-0 z-50 bg-black/25 backdrop-blur-[1px] flex justify-end"
+          onClick={() => setShowFeatureDrawer(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[420px] bg-white h-full shadow-2xl border-l border-black/[0.08] flex flex-col"
+          >
             <div className="px-5 py-4 border-b border-black/[0.07] flex items-center justify-between">
-              <div className="text-[14px] font-semibold text-[#171717]">设计修改批注</div>
+              <div className="flex items-center gap-2 text-[14px] font-semibold text-[#171717]">
+                <ShieldCheck className="w-4 h-4 text-[#2563EB]" />
+                产品特征档案（一致性控制）
+              </div>
               <button
                 type="button"
-                onClick={() => setShowRevisionsDrawer(false)}
+                onClick={() => setShowFeatureDrawer(false)}
                 className="w-7 h-7 rounded-lg hover:bg-black/[0.05] flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4 text-[#6B7280]" />
               </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-5 text-[12px]">
+              <div className="p-3 rounded-xl bg-[#FAFAFB] border border-black/[0.07] space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[#6B7280]">特征种子号（可复现锁定）</span>
+                  <span className="font-mono font-semibold text-[#171717]">
+                    Seed #{task.consistency.seedLock}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[#6B7280]">参考图约束权重</span>
+                  <span className="font-mono text-[#171717]">
+                    {Math.round((task.consistency.refWeight || 0.85) * 100)}%
+                  </span>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[#6B7280] font-medium block">核心器型轮廓</label>
+                <input
+                  value={task.consistency.silhouette}
+                  onChange={(e) =>
+                    onUpdateTask({
+                      ...task,
+                      consistency: { ...task.consistency, silhouette: e.target.value },
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded-xl bg-[#FAFAFB] border border-black/[0.09] outline-none focus:bg-white focus:border-[#2563EB]"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[#6B7280] font-medium block">纹样位置与结构关系</label>
+                <input
+                  value={task.consistency.motifPlacement}
+                  onChange={(e) =>
+                    onUpdateTask({
+                      ...task,
+                      consistency: { ...task.consistency, motifPlacement: e.target.value },
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded-xl bg-[#FAFAFB] border border-black/[0.09] outline-none focus:bg-white focus:border-[#2563EB]"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-[#6B7280] font-medium">锁定主色卡</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(task.consistency.colorPalette || []).map((c) => (
+                    <span
+                      key={c.name}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FAFAFB] border border-black/[0.08]"
+                    >
+                      <span
+                        className="w-3 h-3 rounded-full border border-black/[0.15]"
+                        style={{ backgroundColor: c.hex }}
+                      />
+                      <span>{c.name}</span>
+                      <span className="font-mono text-[10.5px] text-[#9CA3AF]">{c.hex}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-[#6B7280] font-medium">不可变约束元素（生成/改图强制保留）</div>
+                <div className="space-y-1.5">
+                  {(task.consistency.immutableElements || []).map((el, idx) => (
+                    <div
+                      key={`${el}-${idx}`}
+                      className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#FAFAFB] border border-black/[0.07]"
+                    >
+                      <span className="text-[#171717]">{el}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateTask({
+                            ...task,
+                            consistency: {
+                              ...task.consistency,
+                              immutableElements: task.consistency.immutableElements.filter(
+                                (_, i) => i !== idx
+                              ),
+                            },
+                          })
+                        }
+                        className="text-[#9CA3AF] hover:text-red-500 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    value={newImmutableText}
+                    onChange={(e) => setNewImmutableText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && newImmutableText.trim()) {
+                        onUpdateTask({
+                          ...task,
+                          consistency: {
+                            ...task.consistency,
+                            immutableElements: [
+                              ...(task.consistency.immutableElements || []),
+                              newImmutableText.trim(),
+                            ],
+                          },
+                        });
+                        setNewImmutableText('');
+                      }
+                    }}
+                    placeholder="添加不可变约束（如：碗口双线金边不变）"
+                    className="flex-1 px-3 py-1.5 rounded-xl bg-white border border-black/[0.1] outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!newImmutableText.trim()) return;
+                      onUpdateTask({
+                        ...task,
+                        consistency: {
+                          ...task.consistency,
+                          immutableElements: [
+                            ...(task.consistency.immutableElements || []),
+                            newImmutableText.trim(),
+                          ],
+                        },
+                      });
+                      setNewImmutableText('');
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-[#171717] text-white cursor-pointer"
+                  >
+                    添加
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2 pt-3 border-t border-black/[0.07]">
+                <div className="text-[#6B7280] font-medium">
+                  针对失败原因快速纠偏（调整约束，避免重复抽卡）
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[
+                    { label: '纹样变形纠偏', fix: '锁定核心纹样对称比例与线条完整度，禁止纹样拉伸变形，其余结构保持不变' },
+                    { label: '釉色色偏纠偏', fix: `严格按锁定主色卡（${task.consistency.colorPalette.map((c) => c.name).join('、')}）校正发色，去除过饱和与偏灰` },
+                    { label: '材质失真纠偏', fix: `强化「${task.materials.join(' / ')}」真实材质质感与自然漫反射光影，消除塑料感` },
+                    { label: '三视图比例纠偏', fix: '严格对齐正视图、侧视图与背视图的器型高度、口径比例与纹样起止高度' },
+                  ].map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() => {
+                        setComposerText(item.fix);
+                        setShowFeatureDrawer(false);
+                        onNotify(`已将「${item.label}」约束带入对话`);
+                      }}
+                      className="px-2.5 py-2 rounded-xl bg-[#FAFAFB] hover:bg-[#EFF6FF] hover:text-[#2563EB] border border-black/[0.08] text-left transition-colors cursor-pointer"
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== REVISIONS & REVIEW PACKAGE DRAWER ==================== */}
+      {showRevisionsDrawer && (
+        <div
+          className="fixed inset-0 z-50 bg-black/25 backdrop-blur-[1px] flex justify-end"
+          onClick={() => setShowRevisionsDrawer(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[420px] bg-white h-full shadow-2xl border-l border-black/[0.08] flex flex-col"
+          >
+            <div className="px-5 py-4 border-b border-black/[0.07] flex items-center justify-between gap-2">
+              <div className="text-[14px] font-semibold text-[#171717]">审核批注与送审资料包</div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleExportReviewPackage}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#2563EB] text-[11.5px] font-medium cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  导出送审包
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowRevisionsDrawer(false)}
+                  className="w-7 h-7 rounded-lg hover:bg-black/[0.05] flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4 text-[#6B7280]" />
+                </button>
+              </div>
             </div>
             <div className="p-4 border-b border-black/[0.06] space-y-2.5 bg-[#FAFAFB]">
               <div className="flex gap-2">
@@ -3183,20 +3534,33 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                   value={newRevAuthor}
                   onChange={(e) => setNewRevAuthor(e.target.value)}
                   placeholder="提议人"
-                  className="w-28 text-[12px] px-2.5 py-1.5 rounded-lg bg-white border border-black/[0.1] outline-none"
+                  className="w-24 text-[12px] px-2.5 py-1.5 rounded-lg bg-white border border-black/[0.1] outline-none"
                 />
                 <StudioSelect
                   size="sm"
                   value={newRevRole}
-                  onChange={(v) => setNewRevRole(v as 'designer' | 'lead' | 'museum')}
+                  onChange={(v) =>
+                    setNewRevRole(
+                      v as '公司初审' | '公司二审' | '博物馆初审' | '博物馆终审' | '设计师自记' | '样品反馈'
+                    )
+                  }
                   options={[
-                    { value: 'designer', label: '设计师自记' },
-                    { value: 'lead', label: '设计主管' },
-                    { value: 'museum', label: '博物馆反馈' },
+                    { value: '公司初审', label: '公司初审' },
+                    { value: '公司二审', label: '公司二审' },
+                    { value: '博物馆初审', label: '博物馆初审' },
+                    { value: '博物馆终审', label: '博物馆终审' },
+                    { value: '设计师自记', label: '设计师自记' },
+                    { value: '样品反馈', label: '样品反馈' },
                   ]}
                   className="flex-1"
                 />
               </div>
+              {activeTab?.kind === 'image' && (
+                <div className="text-[11px] text-[#6B7280]">
+                  将自动绑定当前图稿：<span className="font-medium text-[#171717]">{activeTab.title}</span>
+                  {selectionRect ? `（选区 ${Math.round(selectionRect.x)}%, ${Math.round(selectionRect.y)}%）` : ''}
+                </div>
+              )}
               <textarea
                 rows={2}
                 value={newRevContent}
@@ -3209,13 +3573,13 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                 onClick={handleAddRevisionNote}
                 className="w-full py-1.5 rounded-xl bg-[#171717] text-white text-[12px] font-medium hover:bg-[#333333] cursor-pointer"
               >
-                添加修改批注
+                登记审核/修改意见
               </button>
             </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
               {(task.revisionNotes || []).length === 0 ? (
                 <div className="text-center py-12 text-[12px] text-[#9CA3AF]">
-                  暂无修改批注，可在此记录设计师或博物馆意见
+                  暂无审核批注，可在此登记公司初审/二审及博物馆意见
                 </div>
               ) : (
                 (task.revisionNotes || []).map((rev) => (
@@ -3227,12 +3591,21 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                         : 'bg-white border-black/[0.09]'
                     }`}
                   >
-                    <div className="flex items-center justify-between text-[11px] text-[#6B7280]">
-                      <span className="font-medium text-[#171717]">
-                        {rev.author || rev.source}
-                      </span>
-                      <span>{rev.createdAt || rev.versionRef}</span>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-[#6B7280]">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="px-1.5 py-0.5 rounded bg-[#F4F4F5] text-[#171717] font-medium shrink-0">
+                          {rev.reviewStage || rev.source}
+                        </span>
+                        <span className="truncate">{rev.author || currentUserName}</span>
+                      </div>
+                      <span className="shrink-0">{rev.createdAt || rev.versionRef}</span>
                     </div>
+                    {rev.boundAssetTitle && (
+                      <div className="text-[10.5px] text-[#2563EB]">
+                        绑定图稿：{rev.boundAssetTitle}
+                        {rev.boundRegion ? ` · 区域(${rev.boundRegion})` : ''}
+                      </div>
+                    )}
                     <p className="text-[12.5px] text-[#262626] leading-relaxed">{rev.content}</p>
                     <div className="flex items-center justify-end gap-2">
                       {!rev.resolved && (

@@ -52,7 +52,12 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
     item: AvailableModelOption;
     top: number;
   } | null>(null);
-  const [pos, setPos] = useState<{ top: number; left: number; width: number }>({
+  const [pos, setPos] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    width: number;
+  }>({
     top: 56,
     left: 16,
     width: 286,
@@ -135,13 +140,27 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
     const el = btnRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const menuWidth = 286;
-    const left = Math.max(12, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 12));
-    setPos({
-      top: rect.bottom + 8,
-      left,
-      width: menuWidth,
-    });
+    const menuWidth = 292;
+    const estHeight = 420;
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const openUpward = spaceBelow < estHeight && spaceAbove > spaceBelow;
+    // Align to button's left edge when on left half of screen, right edge when on right half
+    const preferredLeft = rect.left < window.innerWidth / 2 ? rect.left : rect.right - menuWidth;
+    const left = Math.max(12, Math.min(preferredLeft, window.innerWidth - menuWidth - 12));
+    if (openUpward) {
+      setPos({
+        bottom: Math.max(12, window.innerHeight - rect.top + 8),
+        left,
+        width: menuWidth,
+      });
+    } else {
+      setPos({
+        top: Math.max(12, Math.min(rect.bottom + 8, window.innerHeight - 240)),
+        left,
+        width: menuWidth,
+      });
+    }
   };
 
   useEffect(() => {
@@ -263,8 +282,13 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
             {/* Primary Light Warm Museum-Paper Popover */}
             <div
               ref={popRef}
-              style={{ top: pos.top, left: pos.left, width: pos.width }}
-              className="fixed z-[9998] rounded-2xl bg-[#FCFBF8]/98 text-[#1A1816] border border-[#1C1917]/[0.1] shadow-[0_18px_48px_rgba(28,25,23,0.14)] overflow-hidden backdrop-blur-xl"
+              style={{
+                ...(pos.bottom !== undefined ? { bottom: pos.bottom } : { top: pos.top }),
+                left: pos.left,
+                width: pos.width,
+                maxHeight: 'min(440px, calc(100vh - 28px))',
+              }}
+              className="fixed z-[9998] flex flex-col rounded-2xl bg-white/98 text-[#171717] border border-black/[0.1] shadow-[0_18px_48px_rgba(0,0,0,0.14)] overflow-hidden backdrop-blur-xl"
             >
               {/* Header */}
               <div className="px-3.5 pt-2.5 pb-2 flex items-center justify-between gap-2 border-b border-[#1C1917]/[0.06]">
@@ -442,8 +466,12 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
             {hoveredItem && (
               <div
                 ref={subRef}
-                style={{ top: hoveredItem.top, left: subLeft, width: subWidth }}
-                className="fixed z-[9999] rounded-2xl bg-[#FCFBF8]/98 text-[#1A1816] border border-[#1C1917]/[0.1] shadow-[0_18px_48px_rgba(28,25,23,0.14)] overflow-hidden backdrop-blur-xl"
+                style={{
+                  top: Math.max(12, Math.min(hoveredItem.top, window.innerHeight - 210)),
+                  left: subLeft,
+                  width: subWidth,
+                }}
+                className="fixed z-[9999] rounded-2xl bg-white/98 text-[#171717] border border-black/[0.1] shadow-[0_18px_48px_rgba(0,0,0,0.14)] overflow-hidden backdrop-blur-xl"
               >
                 <div className="px-3.5 pt-2.5 pb-1.5 border-b border-[#1C1917]/[0.06] flex items-center justify-between">
                   <span className="text-[11px] font-medium text-[#8C877E]">思考深度</span>
