@@ -1225,6 +1225,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
     setCanvasBg(color);
     c.backgroundColor = color;
     c.requestRenderAll();
+    recordCanvasHistory();
   };
 
   const exportHighResDataUrl = (): string | null => {

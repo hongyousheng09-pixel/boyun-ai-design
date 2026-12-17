@@ -281,11 +281,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const panDragRef = useRef<{ startX: number; startY: number; origPanX: number; origPanY: number } | null>(null);
   const nodeDragRef = useRef<{
-    nodeId: string;
+    items: { id: string; origX: number; origY: number }[];
     startClientX: number;
     startClientY: number;
-    origX: number;
-    origY: number;
     moved: boolean;
     beforeNodes: CanvasNode[];
     beforeEdges: CanvasEdge[];
@@ -349,11 +347,14 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const sampleUploadInputRef = useRef<HTMLInputElement | null>(null);
   const sampleTargetNodeRef = useRef<CanvasNode | null>(null);
 
-  // Auto-persist canvas state per project
+  // Auto-persist canvas state per project (protects against localStorage 5MB quota overflow from inline data URLs!)
   useEffect(() => {
     try {
+      const safeUrl = (u?: string) => (u && u.startsWith('data:') && u.length > 150000 ? '' : u);
       const cleanNodes = nodes.map((n) => ({
         ...n,
+        imageUrl: safeUrl(n.imageUrl),
+        beforeUrl: safeUrl(n.beforeUrl),
         loading: false,
         loadingText: undefined,
       }));
@@ -996,6 +997,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       loading: true,
       loadingText: mode === 'pitch' ? 'AI 正在提炼国风命名与文化典故...' : 'AI 正在起草工厂打样工艺标准...',
     };
+    pushUndoSnapshot(mode === 'pitch' ? '新建文化叙事卡' : '新建打样工艺单');
     setNodes((prev) => [...prev, placeholder]);
     if (anchor) {
       setEdges((prev) => [
@@ -1100,6 +1102,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       onNotify('只读审阅模式下不可上传图片');
       return;
     }
+    pushUndoSnapshot(asSampleFor ? '上传工厂打样照' : '上传本地参考图');
     let lastPlaced: { x: number; y: number } | null = null;
     for (let i = 0; i < fileArr.length; i++) {
       const file = fileArr[i];
@@ -1164,6 +1167,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   // ==================== FIGMA-STYLE REVIEW PINS ====================
   const handleSaveNewPin = () => {
     if (!pendingPinDraft || !pendingPinDraft.content.trim()) return;
+    pushUndoSnapshot('新增图钉批注');
     const newPin: CanvasReviewPin = {
       id: `pin-${Date.now()}`,
       xPct: pendingPinDraft.xPct,
@@ -1282,10 +1286,12 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         const curZoom = zoomRef.current || 1;
         const dx = (e.clientX - d.startClientX) / curZoom;
         const dy = (e.clientY - d.startClientY) / curZoom;
+        const itemMap = new Map(d.items.map((it) => [it.id, it]));
         setNodes((prev) =>
-          prev.map((n) =>
-            n.id === d.nodeId ? { ...n, x: Math.round(d.origX + dx), y: Math.round(d.origY + dy) } : n
-          )
+          prev.map((n) => {
+            const it = itemMap.get(n.id);
+            return it ? { ...n, x: Math.round(it.origX + dx), y: Math.round(it.origY + dy) } : n;
+          })
         );
         return;
       }
@@ -1777,7 +1783,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           }}
           className="absolute inset-0 pointer-events-none"
         >
-          {/* SVG Bezier Connection Lineage Curves */}
+          {/* Smart 4-Port SVG Bezier Connection Lineage Curves (never loops backwards!) */}
           <svg
             width="6000"
             height="6000"
@@ -1787,12 +1793,50 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               const fromNode = nodes.find((n) => n.id === edge.from);
               const toNode = nodes.find((n) => n.id === edge.to);
               if (!fromNode || !toNode) return null;
-              const x1 = fromNode.x + fromNode.width;
-              const y1 = fromNode.y + 150;
-              const x2 = toNode.x;
-              const y2 = toNode.y + 150;
-              const cx = Math.max(60, Math.abs(x2 - x1) * 0.45);
-              const path = `M ${x1} ${y1} C ${x1 + cx} ${y1}, ${x2 - cx} ${y2}, ${x2} ${y2}`;
+              const fH = fromNode.type === 'dna' ? 740 : fromNode.type === 'narrative' || fromNode.type === 'proofing' ? 440 : 375;
+              const tH = toNode.type === 'dna' ? 740 : toNode.type === 'narrative' || toNode.type === 'proofing' ? 440 : 375;
+              const fCx = fromNode.x + fromNode.width / 2;
+              const fCy = fromNode.y + fH / 2;
+              const tCx = toNode.x + toNode.width / 2;
+              const tCy = toNode.y + tH / 2;
+              const dx = tCx - fCx;
+              const dy = tCy - fCy;
+
+              let x1: number, y1: number, x2: number, y2: number, path: string;
+              if (Math.abs(dx) >= Math.abs(dy) * 0.85) {
+                // Horizontal connection: Right->Left or Left->Right
+                if (dx >= 0) {
+                  x1 = fromNode.x + fromNode.width;
+                  y1 = fromNode.y + Math.min(180, fH * 0.45);
+                  x2 = toNode.x;
+                  y2 = toNode.y + Math.min(180, tH * 0.45);
+                } else {
+                  x1 = fromNode.x;
+                  y1 = fromNode.y + Math.min(180, fH * 0.45);
+                  x2 = toNode.x + toNode.width;
+                  y2 = toNode.y + Math.min(180, tH * 0.45);
+                }
+                const bend = Math.max(48, Math.min(160, Math.abs(x2 - x1) * 0.42));
+                const dir = dx >= 0 ? 1 : -1;
+                path = `M ${x1} ${y1} C ${x1 + bend * dir} ${y1}, ${x2 - bend * dir} ${y2}, ${x2} ${y2}`;
+              } else {
+                // Vertical connection: Bottom->Top or Top->Bottom
+                if (dy >= 0) {
+                  x1 = fCx;
+                  y1 = fromNode.y + fH;
+                  x2 = tCx;
+                  y2 = toNode.y;
+                } else {
+                  x1 = fCx;
+                  y1 = fromNode.y;
+                  x2 = tCx;
+                  y2 = toNode.y + tH;
+                }
+                const bend = Math.max(40, Math.min(140, Math.abs(y2 - y1) * 0.45));
+                const dir = dy >= 0 ? 1 : -1;
+                path = `M ${x1} ${y1} C ${x1} ${y1 + bend * dir}, ${x2} ${y2 - bend * dir}, ${x2} ${y2}`;
+              }
+
               const isHighlighted = selectedIds.includes(edge.from) || selectedIds.includes(edge.to);
               const midX = (x1 + x2) / 2;
               const midY = (y1 + y2) / 2;
@@ -1855,15 +1899,18 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               const target = e.target as HTMLElement | null;
               if (target?.closest('button, input, textarea, select, a')) return;
               e.stopPropagation();
-              if (!selectedIds.includes(node.id) && !e.shiftKey) {
+              const alreadySelected = selectedIds.includes(node.id);
+              const dragIds = alreadySelected && selectedIds.length > 1 ? selectedIds : [node.id];
+              if (!alreadySelected && !e.shiftKey) {
                 setSelectedIds([node.id]);
               }
+              const items = nodesRef.current
+                .filter((n) => dragIds.includes(n.id))
+                .map((n) => ({ id: n.id, origX: n.x, origY: n.y }));
               nodeDragRef.current = {
-                nodeId: node.id,
+                items,
                 startClientX: e.clientX,
                 startClientY: e.clientY,
-                origX: node.x,
-                origY: node.y,
                 moved: false,
                 beforeNodes: nodesRef.current,
                 beforeEdges: edgesRef.current,
@@ -2785,29 +2832,55 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               {activePinPopover.pin.content}
             </p>
             <div className="flex items-center justify-between gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setNodes((prev) =>
-                    prev.map((n) =>
-                      n.id === activePinPopover.nodeId
-                        ? {
-                            ...n,
-                            pins: (n.pins || []).map((p) =>
-                              p.id === activePinPopover.pin.id ? { ...p, resolved: !p.resolved } : p
-                            ),
-                          }
-                        : n
-                    )
-                  );
-                  setActivePinPopover(null);
-                  onNotify('已更新批注解决状态');
-                }}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-black/12 text-xs text-[#1A1D1C] hover:bg-[#FAF8F4] cursor-pointer"
-              >
-                <ClipboardCheck className="w-3.5 h-3.5 text-[#135B56]" />
-                {activePinPopover.pin.resolved ? '重新打开' : '标记已修改'}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    pushUndoSnapshot('切换批注解决状态');
+                    setNodes((prev) =>
+                      prev.map((n) =>
+                        n.id === activePinPopover.nodeId
+                          ? {
+                              ...n,
+                              pins: (n.pins || []).map((p) =>
+                                p.id === activePinPopover.pin.id ? { ...p, resolved: !p.resolved } : p
+                              ),
+                            }
+                          : n
+                      )
+                    );
+                    setActivePinPopover(null);
+                    onNotify('已更新批注解决状态');
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-black/12 text-xs text-[#1A1D1C] hover:bg-[#FAF8F4] cursor-pointer"
+                >
+                  <ClipboardCheck className="w-3.5 h-3.5 text-[#135B56]" />
+                  {activePinPopover.pin.resolved ? '重新打开' : '标记已修改'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pinId = activePinPopover.pin.id;
+                    const nid = activePinPopover.nodeId;
+                    pushUndoSnapshot('删除图钉批注');
+                    setNodes((prev) =>
+                      prev.map((n) =>
+                        n.id === nid ? { ...n, pins: (n.pins || []).filter((p) => p.id !== pinId) } : n
+                      )
+                    );
+                    onUpdateTask({
+                      ...taskRef.current,
+                      revisionNotes: (taskRef.current.revisionNotes || []).filter((r) => r.id !== pinId),
+                    });
+                    setActivePinPopover(null);
+                    onNotify('已删除该条图钉批注（可按 Ctrl+Z 恢复）');
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-black/12 text-xs text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  删除批注
+                </button>
+              </div>
               {!reviewOnlyMode && (
                 <button
                   type="button"
@@ -2836,6 +2909,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           paletteHexes={(dnaNode?.dna?.colorPalette || []).map((c) => c.hex)}
           reviewOnlyMode={reviewOnlyMode}
           onAddMockupToCanvas={(imgUrl, title) => {
+            pushUndoSnapshot(`贴入样机「${title}」`);
             const pos = computeChildPosition(patternModalNode, 0);
             const nid = `node-pat-${Date.now()}`;
             setNodes((prev) => [
@@ -2877,6 +2951,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           modelVersion={selectedSubModelName || undefined}
           initialInstruction={pointEditModal.initialPrompt}
           onResultReady={(newUrl, title, prompt) => {
+            pushUndoSnapshot(`指哪改哪「${title}」`);
             const src = pointEditModal.node;
             const pos = computeChildPosition(src, 0);
             const nid = `node-edit-${Date.now()}`;
@@ -2935,6 +3010,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 initialTitle={layoutModalNode.title}
                 reviewOnlyMode={reviewOnlyMode}
                 onSaveBackToProject={(newUrl, title) => {
+                  pushUndoSnapshot(`排版回传「${title}」`);
                   const pos = computeChildPosition(layoutModalNode, 0);
                   const nid = `node-lay-${Date.now()}`;
                   setNodes((prev) => [
@@ -3051,6 +3127,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               onNotify('当前为只读审阅模式，无法向设计师画布写入参考图');
               return;
             }
+            pushUndoSnapshot(`引入知识库「${asset.title}」`);
             const pos = computeChildPosition(primarySelected || artifactNode || null, 0);
             const nid = `node-kb-${Date.now()}`;
             setNodes((prev) => [
