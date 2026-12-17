@@ -582,13 +582,13 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [task.id]);
 
-  const handleTidySelectedOrAll = () => {
-    const targets = selectedIds.length >= 2 ? selectedIds : nodes.map((n) => n.id);
+  const handleTidySelectedOrAll = (selectedOnly = false) => {
+    const targets = selectedOnly && selectedIds.length >= 2 ? selectedIds : nodes.map((n) => n.id);
     if (targets.length === 0) return;
-    pushUndoSnapshot('整理排布');
+    pushUndoSnapshot(selectedOnly && selectedIds.length >= 2 ? '对齐所选卡片' : '整理全部卡片');
     const targetNodes = nodes.filter((n) => targets.includes(n.id));
-    const startX = Math.min(...targetNodes.map((n) => n.x));
-    const startY = Math.min(...targetNodes.map((n) => n.y));
+    const startX = selectedOnly && selectedIds.length >= 2 ? Math.min(...targetNodes.map((n) => n.x)) : 60;
+    const startY = selectedOnly && selectedIds.length >= 2 ? Math.min(...targetNodes.map((n) => n.y)) : 80;
 
     // Measure exact rendered dimensions divided by current zoom so tall DNA cards NEVER overlap lower rows!
     const curZoom = zoomRef.current || 1;
@@ -1742,7 +1742,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           <button
             type="button"
             title="一键整齐排布所有卡片"
-            onClick={handleTidySelectedOrAll}
+            onClick={() => handleTidySelectedOrAll(false)}
             className="px-2 h-7 rounded-lg hover:bg-black/5 flex items-center gap-1 cursor-pointer"
           >
             <LayoutGrid className="w-3.5 h-3.5" />
@@ -2455,7 +2455,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 )}
                 <button
                   type="button"
-                  onClick={handleTidySelectedOrAll}
+                  onClick={() => handleTidySelectedOrAll(true)}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer"
                 >
                   <LayoutGrid className="w-3.5 h-3.5" />
