@@ -22,10 +22,8 @@ import {
   createQuickStudioTask,
   type QuickToolKey,
 } from '../utils/workflowPresets';
-import {
-  UnifiedStudioWorkspace,
-  type StudioToolMode,
-} from './UnifiedStudioWorkspace';
+import { CodexDesignWorkspace } from './CodexDesignWorkspace';
+import type { StudioToolMode } from './UnifiedStudioWorkspace';
 
 interface WorkbenchViewProps {
   tasks: DesignTask[];
@@ -328,9 +326,9 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     );
   }
 
-  // ==================== UNIFIED CONTINUOUS DESIGNER CANVAS ====================
+  // ==================== CODEX-STYLE CONVERSATION + LAYERED CANVAS WORKSPACE ====================
   return (
-    <UnifiedStudioWorkspace
+    <CodexDesignWorkspace
       key={task.id}
       task={task}
       tasks={tasks}
