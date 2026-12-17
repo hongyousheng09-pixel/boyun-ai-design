@@ -475,6 +475,78 @@ export async function executeLiveChat({ resolved, systemPrompt, messages }) {
 }
 
 /**
+ * Multimodal Vision Artifact Analyzer: inspects an uploaded museum artifact / reference photo
+ * and returns structured cultural-creative project metadata (artifactName, dynasty, museum,
+ * title, category, materials, constraints, brief, colorPalette) as JSON!
+ */
+export async function executeLiveArtifactVision({ resolved, imageBuffer, mimeType = 'image/jpeg', filename = '' }) {
+  if (!resolved?.activeKey || !imageBuffer) return null;
+  const { endpoint, activeKey, modelVersion, timeoutSec } = resolved;
+  const chatUrl = await assertSafeOutboundUrlResolved(resolveCompatibleRoute(endpoint, '/chat/completions'));
+  const dataUri = `data:${mimeType};base64,${imageBuffer.toString('base64')}`;
+
+  const visionModel =
+    modelVersion && !/image|dall/i.test(modelVersion)
+      ? modelVersion
+      : 'gpt-6.3-astra';
+
+  const promptText =
+    `请作为资深博物馆文创设计总监，仔细观察这张文物/参考图片（文件名参考：${filename || '未命名'}），` +
+    `仅输出一个合法的 JSON 对象（不要任何多余说明或 Markdown 代码块），字段必须完整包含：\n` +
+    `{\n` +
+    `  "artifactName": "准确的文物名称或器物名称（8-18字，如：元明青花山水楼阁纹梅瓶）",\n` +
+    `  "dynasty": "推断朝代或时期（如：明代、南宋、盛唐、新石器时代）",\n` +
+    `  "museum": "建议关联馆藏或来源（如：故宫博物院 / 景德镇陶瓷馆藏参考 / 浙江省博物馆）",\n` +
+    `  "title": "可直接立项的文创产品项目名称（14-26字，格式：朝代/纹样 · 文创品类名称）",\n` +
+    `  "category": "从以下最贴近的一项中选择：冰箱贴 / 金属文创、饰品 / 鎏金耳饰、茶具器物 / 陶瓷摆件、礼盒包装、书签 / 文具礼盒、桌面器物 / 香插镇纸",\n` +
+    `  "materials": "建议文创落地材质与工艺（用顿号分隔，15-30字）",\n` +
+    `  "constraints": "具体尺寸范围、核心纹样保留要求及 PS/AI 分层交付要求（25-50字）",\n` +
+    `  "brief": "结合该图片具体器型、釉色与纹样写 2-3 句专业文创设计方向与目标客群定位（50-100字）",\n` +
+    `  "imagePrompt": "一条可直接交给文生图/图生图模型执行的专业中文文创棚拍提示词（包含器型比例、核心纹样、材质釉色、布光展台、8K摄影质感，60-120字）",\n` +
+    `  "colorPalette": [{"name": "中文传统色名", "hex": "#RRGGBB"}, {"name": "辅色名", "hex": "#RRGGBB"}, {"name": "点缀色名", "hex": "#RRGGBB"}]\n` +
+    `}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 45, 45) * 1000);
+  try {
+    const resp = await fetch(chatUrl, {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${activeKey}`,
+      },
+      body: JSON.stringify({
+        model: visionModel,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: promptText },
+              { type: 'image_url', image_url: { url: dataUri } },
+            ],
+          },
+        ],
+        temperature: 0.35,
+      }),
+      signal: controller.signal,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(data?.error?.message || `识图接口返回 HTTP ${resp.status}`);
+    }
+    const raw = String(data?.choices?.[0]?.message?.content || '').trim();
+    const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) throw new Error('模型未返回有效 JSON 识别结果');
+    const parsed = JSON.parse(jsonMatch[0]);
+    return { analysis: parsed, modelUsed: visionModel };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Real text-to-image / img2img call for OpenAI / Ark (即梦/豆包) / Liblib / Roco-AI.
  * Returns { imageUrl } persisted in /uploads/, or null if no API key configured.
  */

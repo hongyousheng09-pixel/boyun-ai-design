@@ -359,6 +359,25 @@ export const api = {
     ),
 
   // Real AI Gateway Execution
+  aiAnalyzeArtifact: (payload: { imageUrl?: string; imageDataUrl?: string; filename?: string }) =>
+    apiFetch<{
+      ok: boolean;
+      analysis: {
+        artifactName?: string;
+        dynasty?: string;
+        museum?: string;
+        title?: string;
+        category?: string;
+        materials?: string;
+        constraints?: string;
+        brief?: string;
+        imagePrompt?: string;
+        colorPalette?: { name: string; hex: string }[];
+      };
+      modelUsed: string;
+      latencyMs: number;
+    }>('/api/ai/analyze-artifact', { method: 'POST', body: JSON.stringify(payload) }),
+
   aiChat: (payload: {
     taskId?: string;
     taskTitle?: string;

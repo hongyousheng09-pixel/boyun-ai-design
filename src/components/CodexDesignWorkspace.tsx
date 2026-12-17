@@ -123,6 +123,7 @@ interface ChatQuickAction {
     | 'proofing'
     | 'workflow_start'
     | 'workflow_next'
+    | 'dispatch_prompt_generate'
     | 'open_revisions'
     | 'export_review_pkg'
     | 'export_psd'
@@ -639,9 +640,16 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
             status: 'done',
           },
         ],
-        text: `已进入「${task.title}」连续设计空间。你可以直接输入「走全流程」让我按 6 个环节一步步带你做、每步停下来等你确认；也可以点击下方任意图稿在右侧展开像素分层画布、点选图层直接精修。`,
+        text: `已进入「${task.title}」连续设计空间。${masterConcept?.prompt ? `\n立项提示词已自动带入：「${masterConcept.prompt.slice(0, 90)}${masterConcept.prompt.length > 90 ? '...' : ''}」，可直接一键直出图或开启 6 步全流程。` : '你可以直接输入「走全流程」让我按 6 个环节一步步带你做、每步停下来等你确认；也可以点击下方任意图稿在右侧展开像素分层画布。'}`,
         quickActions: [
-          { label: '开启 6 步全流程（逐步确认）', action: 'workflow_start', primary: true },
+          ...(masterConcept?.prompt
+            ? [{ label: '按立项提示词直接出图', action: 'dispatch_prompt_generate' as const, primary: true }]
+            : []),
+          {
+            label: '开启 6 步全流程（逐步确认）',
+            action: 'workflow_start',
+            primary: !masterConcept?.prompt,
+          },
         ],
         outputs: projectGallery,
         outputsCollapsed: false,
@@ -2693,6 +2701,14 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                               onClick={() => {
                                 if (qa.action === 'knowledge') {
                                   onJumpToKnowledge();
+                                } else if (qa.action === 'dispatch_prompt_generate') {
+                                  const dispatchPrompt =
+                                    masterConcept?.prompt ||
+                                    `${task.artifactName}灵感${task.category}文创设计，${task.brief}`;
+                                  void executeDesignPrompt({
+                                    prompt: dispatchPrompt,
+                                    explicitIntent: 'concept',
+                                  });
                                 } else if (qa.action === 'workflow_start') {
                                   void executeDesignPrompt({
                                     prompt: '按 6 步文创设计全流程从第 1 步开始，每步做完先给我确认',

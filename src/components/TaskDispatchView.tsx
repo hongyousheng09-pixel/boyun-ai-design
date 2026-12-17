@@ -13,6 +13,9 @@ import {
   Pencil,
   Upload,
   Eye,
+  Sparkles,
+  Wand2,
+  Loader2,
 } from 'lucide-react';
 import type { DesignStage, DesignTask, PilotDesigner, TaskStatus, UserRole } from '../types';
 import { ImageLightbox } from './ImageLightbox';
@@ -116,7 +119,156 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
   const [customArtifactUrl, setCustomArtifactUrl] = useState<string | null>(null);
   const [customArtifactName, setCustomArtifactName] = useState<string>('');
   const [customMuseumName, setCustomMuseumName] = useState<string>('浙江省博物馆');
+  const [customDynasty, setCustomDynasty] = useState<string>('');
+  const [customColorPalette, setCustomColorPalette] = useState<{ name: string; hex: string }[] | null>(null);
+  const [readyPrompt, setReadyPrompt] = useState<string>('');
+  const [analyzingArtifact, setAnalyzingArtifact] = useState(false);
+  const [polishingBrief, setPolishingBrief] = useState(false);
+  const [analyzeStatusMsg, setAnalyzeStatusMsg] = useState<string>('');
   const [previewLightbox, setPreviewLightbox] = useState<{ src: string; title: string } | null>(null);
+
+  const CATEGORY_SPEC_PRESETS: { match: RegExp; materials: string; constraints: string }[] = [
+    {
+      match: /茶具|陶瓷|摆件|瓷|壶|杯/,
+      materials: '高温青白瓷、釉下矿物彩绘、仿古泥金描边、天然胡桃木配件',
+      constraints: '快客壶约 108×92×118mm、品茗杯约 62×50mm，烧制公差 ±1.5mm；需输出同源三视图与 300DPI 分层 PSD',
+    },
+    {
+      match: /饰品|耳饰|耳坠|吊坠|胸针|项链|香囊/,
+      materials: 'S925 银镀 18K 哑光古金、古法花丝镂空镶嵌、天然青白玉水滴珠',
+      constraints: '单只总长约 46mm、克重 ≤4.5g，防过敏防勾丝倒角；需输出 3D 预演结构与分层精修图',
+    },
+    {
+      match: /礼盒|包装|天地盖|艺术字/,
+      materials: '1200g 灰板裱 150g 艺术特种纸、局部烫哑光古金、高密度 EVA / 缎面内托',
+      constraints: '盒盖套接间隙 0.8~1.2mm，预留 3mm 出血与刀模线；需输出 AI 矢量刀模与 PS 立体样机',
+    },
+    {
+      match: /书签|文具|折扇|镇纸/,
+      materials: '0.5mm 腐蚀镂空 H62 黄铜镀古金、局部半透冷珐琅填色、手工真丝流苏挂绳',
+      constraints: '外廓约 130×36mm、边角全圆角防割处理；需输出闭合 AI 矢量线稿与 300DPI 分层 PSD',
+    },
+    {
+      match: /冰箱贴|金属|徽章|香插/,
+      materials: '仿古镀金锌合金压铸、半透矿物冷珐琅填釉、背嵌强力钕铁硼磁铁',
+      constraints: '外径约 68mm、厚度 4.5mm、压铸公差 ±0.15mm；需输出 AI 矢量线稿与分层 PSD',
+    },
+  ];
+
+  const handleCategoryChange = (nextCat: string) => {
+    setCategory(nextCat);
+    const matched = CATEGORY_SPEC_PRESETS.find((p) => p.match.test(nextCat));
+    if (matched) {
+      setMaterials(matched.materials);
+      setConstraints(matched.constraints);
+    }
+    const artName = customArtifactName.trim() || PROTOTYPE_PRESETS[presetIdx]?.name || '馆藏文物';
+    if (!title.trim() || title.includes('·')) {
+      const prefix = artName.slice(0, 10);
+      const shortCat = nextCat.split('/')[0].trim();
+      setTitle(`${prefix} · ${shortCat}文创设计`);
+    }
+    // Automatically refresh readyPrompt if it already existed so category & prompt stay 100% aligned
+    if (readyPrompt.trim()) {
+      const mText = matched?.materials || materials;
+      setReadyPrompt(
+        `${customDynasty || '馆藏'}${artName}灵感「${nextCat}」文创产品设计，核心材质：${mText}，保留文物经典器型轮廓与核心纹样比例，现代极简国风审美，博物馆级高端文创产品棚拍，暖米白石材展台，柔光箱漫反射自然光影，8K 超清材质细节`
+      );
+    }
+  };
+
+  const handleAiOptimizeBriefAndPrompt = async (mode: 'polish_all' | 'prompt_only') => {
+    setPolishingBrief(true);
+    const artName = customArtifactName.trim() || PROTOTYPE_PRESETS[presetIdx]?.name || '馆藏文物';
+    const museumName = customMuseumName.trim() || PROTOTYPE_PRESETS[presetIdx]?.museum || '博物馆';
+    try {
+      const sys =
+        mode === 'polish_all'
+          ? `你是资深博物馆文创设计总监。请根据立项信息，仅输出一个合法 JSON 对象（不要多余文字或 Markdown 围栏）：` +
+            `{"title":"优化后的项目名称(14-24字)","materials":"优化后的材质与工艺(用顿号分隔)","constraints":"精准的尺寸公差与PS/AI交付要求","brief":"专业润色后的设计方向说明(60-110字)","imagePrompt":"可直接交给 AI 生图引擎执行的专业中文棚拍生图提示词(70-130字，含主体、纹样、材质、展台、光影、构图)"}`
+          : `你是顶级博物馆文创 AI 生图提示词专家。请仅输出一条可直接交给生图引擎执行的专业中文棚拍提示词（不要引号、不要前缀解释、70-130字，包含器型结构、纹样转译、材质质感、展台光影、8K高清细节）。`;
+
+      const userMsg =
+        `文物原型：${artName}（${customDynasty || '传统馆藏'} · ${museumName}）\n` +
+        `文创品类：${category}\n` +
+        `当前材质工艺：${materials}\n` +
+        `当前尺寸要求：${constraints}\n` +
+        `主管/设计师输入的设计方向想法：${brief.trim() || `将「${artName}」转译为现代高质感${category}文创产品`}`;
+
+      const res = await api.aiChat({
+        taskTitle: title || artName,
+        museum: museumName,
+        artifactName: artName,
+        dynasty: customDynasty || '传统',
+        category,
+        modelId: 'chatgpt',
+        modelVersion: 'gpt-6.3-astra',
+        systemInstruction: sys,
+        messages: [{ role: 'user', content: userMsg }],
+      });
+
+      const raw = (res.reply || '').trim();
+      if (mode === 'polish_all') {
+        const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+        const jm = cleaned.match(/\{[\s\S]*\}/);
+        if (jm) {
+          const parsed = JSON.parse(jm[0]);
+          if (parsed.title) setTitle(parsed.title);
+          if (parsed.materials) setMaterials(parsed.materials);
+          if (parsed.constraints) setConstraints(parsed.constraints);
+          if (parsed.brief) setBrief(parsed.brief);
+          if (parsed.imagePrompt) setReadyPrompt(parsed.imagePrompt);
+          setAnalyzeStatusMsg('已按当前品类与设计方向完成 AI 美化、工艺优化与提示词生成');
+        } else if (raw) {
+          setBrief(raw);
+        }
+      } else if (raw) {
+        setReadyPrompt(raw.replace(/^提示词[：:]\s*/, '').replace(/^["「]|["」]$/g, ''));
+        setAnalyzeStatusMsg('已生成专属生图提示词，设计师接单后进工作台可一键直出图');
+      }
+    } catch {
+      const fallbackPrompt = `${customDynasty || '馆藏'}${artName}灵感「${category}」高端文创产品，${brief.trim() ? `${brief.trim()}，` : ''}采用${materials}工艺，严格保留原器经典轮廓与核心纹样比例，博物馆级商业静物棚拍，暖米白石材展台，柔光箱漫反射主光，细腻釉面/金属质感，8K超清细节`;
+      setReadyPrompt(fallbackPrompt);
+      setAnalyzeStatusMsg('已按当前品类与材质生成标准生图提示词');
+    } finally {
+      setPolishingBrief(false);
+    }
+  };
+
+  const runArtifactAiAutofill = async (url: string, filename = '', dataUrl?: string) => {
+    setAnalyzingArtifact(true);
+    setAnalyzeStatusMsg('AI 正在识别文物器型、朝代与工艺并自动填写表单...');
+    try {
+      const res = await api.aiAnalyzeArtifact({
+        imageUrl: url.startsWith('blob:') ? '' : url,
+        imageDataUrl: dataUrl,
+        filename,
+      });
+      const a = res.analysis;
+      if (a) {
+        if (a.artifactName) setCustomArtifactName(a.artifactName);
+        if (a.museum) setCustomMuseumName(a.museum);
+        if (a.dynasty) setCustomDynasty(a.dynasty);
+        if (a.title) setTitle(a.title);
+        if (a.category) {
+          setCategory(a.category);
+          setCustomCategories((prev) => (prev.includes(a.category!) ? prev : [...prev, a.category!]));
+        }
+        if (a.materials) setMaterials(a.materials);
+        if (a.constraints) setConstraints(a.constraints);
+        if (a.brief) setBrief(a.brief);
+        if (a.imagePrompt) setReadyPrompt(a.imagePrompt);
+        if (Array.isArray(a.colorPalette) && a.colorPalette.length > 0) {
+          setCustomColorPalette(a.colorPalette);
+        }
+        setAnalyzeStatusMsg(`已由 ${res.modelUsed} 自动识别并填好全部项目字段与生图提示词（可随时微调）`);
+      }
+    } catch (err) {
+      setAnalyzeStatusMsg(err instanceof Error ? `识图未完成：${err.message}` : '识图失败，可手动填写');
+    } finally {
+      setAnalyzingArtifact(false);
+    }
+  };
 
   const assignableDesigners = designers.filter((d) => d.status === 'active');
   const defaultAssigneeId =
@@ -180,6 +332,10 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
     setMeetingNotesFile('');
     setCustomArtifactUrl(null);
     setCustomArtifactName('');
+    setCustomDynasty('');
+    setCustomColorPalette(null);
+    setReadyPrompt('');
+    setAnalyzeStatusMsg('');
     setAddingCustomCat(false);
     setNewCatInput('');
     setShowCreateDrawer(true);
@@ -250,7 +406,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
       title: finalTitle,
       museum: finalMuseum,
       artifactName: finalArtifactName,
-      dynasty: preset.dynasty,
+      dynasty: customDynasty || preset.dynasty,
       authScope,
       category,
       materials: materials.split(/[、,，]/).map((s) => s.trim()).filter(Boolean),
@@ -277,7 +433,9 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
           styleTag: category,
           image: customArtifactUrl || preset.defaultConcept,
           modelId: workflowPreset.recommendedModel,
-          prompt: `${finalArtifactName}灵感文创，${category}，材质：${materials}，博物馆文创高端棚拍`,
+          prompt:
+            readyPrompt.trim() ||
+            `${finalArtifactName}灵感文创，${category}，材质：${materials}，博物馆文创高端棚拍`,
           seed: Math.floor(10000000 + Math.random() * 89999999),
           aspectRatio: '1:1',
           createdAt: '刚刚',
@@ -289,10 +447,13 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
         masterConceptId: '',
         silhouette: '选定主方案后自动提取器型轮廓约束',
         motifPlacement: `保留 ${finalArtifactName} 核心纹样排布`,
-        colorPalette: [
-          { name: '主釉色', hex: '#4E7D75' },
-          { name: '仿古金', hex: '#B89352' },
-        ],
+        colorPalette:
+          customColorPalette && customColorPalette.length > 0
+            ? customColorPalette
+            : [
+                { name: '主釉色', hex: '#4E7D75' },
+                { name: '仿古金', hex: '#B89352' },
+              ],
         materialFinish: materials,
         immutableElements: ['文物核心纹样比例不可变形', '预留 PS/Ai 精修分层'],
         seedLock: Math.floor(10000000 + Math.random() * 89999999),
@@ -760,13 +921,20 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                         onChange={async (e) => {
                           const f = e.target.files?.[0];
                           if (f) {
+                            const fallbackName = f.name.replace(/\.[^.]+$/, '');
+                            setCustomArtifactName(fallbackName);
                             try {
                               const uploaded = await api.uploadFile(f);
                               setCustomArtifactUrl(uploaded.url);
-                              setCustomArtifactName(f.name.replace(/\.[^.]+$/, ''));
+                              void runArtifactAiAutofill(uploaded.url, f.name);
                             } catch {
-                              setCustomArtifactUrl(URL.createObjectURL(f));
-                              setCustomArtifactName(f.name.replace(/\.[^.]+$/, ''));
+                              const dataUrl = await new Promise<string>((resolve) => {
+                                const r = new FileReader();
+                                r.onload = () => resolve(String(r.result || ''));
+                                r.readAsDataURL(f);
+                              });
+                              setCustomArtifactUrl(dataUrl);
+                              void runArtifactAiAutofill('', f.name, dataUrl);
                             }
                           }
                           e.target.value = '';
@@ -815,6 +983,21 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                           />
                           <button
                             type="button"
+                            disabled={analyzingArtifact}
+                            onClick={() =>
+                              void runArtifactAiAutofill(
+                                customArtifactUrl,
+                                customArtifactName,
+                                customArtifactUrl.startsWith('data:image/') ? customArtifactUrl : undefined
+                              )
+                            }
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#2563EB] hover:underline shrink-0 cursor-pointer disabled:opacity-50"
+                          >
+                            <Sparkles className="w-3 h-3" />
+                            {analyzingArtifact ? '识别中...' : 'AI 识图填表'}
+                          </button>
+                          <button
+                            type="button"
                             onClick={() =>
                               setPreviewLightbox({
                                 src: customArtifactUrl,
@@ -826,6 +1009,11 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                             看原图
                           </button>
                         </div>
+                        {analyzeStatusMsg && (
+                          <div className="text-[10.5px] text-[#0F5F5B] leading-snug pt-0.5">
+                            {analyzeStatusMsg}
+                          </div>
+                        )}
                       </div>
                       <button
                         type="button"
@@ -912,7 +1100,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                                 if (!customCategories.includes(clean)) {
                                   setCustomCategories((prev) => [...prev, clean]);
                                 }
-                                setCategory(clean);
+                                handleCategoryChange(clean);
                               }
                               setAddingCustomCat(false);
                             } else if (e.key === 'Escape') {
@@ -949,7 +1137,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                     ) : (
                       <StudioSelect
                         value={category}
-                        onChange={(val) => setCategory(val)}
+                        onChange={(val) => handleCategoryChange(val)}
                         className="w-full"
                         options={customCategories.map((c) => ({ value: c, label: c }))}
                       />
@@ -1024,13 +1212,60 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-[#111318] mb-1.5">设计方向说明</label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="text-xs font-medium text-[#111318]">设计方向说明</label>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={polishingBrief}
+                        onClick={() => void handleAiOptimizeBriefAndPrompt('polish_all')}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#E9F3F1] hover:bg-[#DCECE9] text-[#135B56] text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        {polishingBrief ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Wand2 className="w-3 h-3" />
+                        )}
+                        AI 美化并联动优化
+                      </button>
+                      <button
+                        type="button"
+                        disabled={polishingBrief}
+                        onClick={() => void handleAiOptimizeBriefAndPrompt('prompt_only')}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#2563EB] text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        生成生图提示词
+                      </button>
+                    </div>
+                  </div>
                   <textarea
                     rows={3}
                     value={brief}
                     onChange={(e) => setBrief(e.target.value)}
-                    placeholder="填写文物元素提取方向、客群定位及设计重点..."
+                    placeholder="随手输入你的想法（如：想做成青花瓷便携茶具送礼），点右上角「AI 美化并联动优化」自动润色方向、匹配材质尺寸并生成提示词..."
                     className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                  />
+                </div>
+
+                <div className="rounded-xl border border-[#135B56]/20 bg-[#F7FAF9] p-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#135B56]">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      立项生图提示词（设计师接单后可直接一键出图）
+                    </span>
+                    {readyPrompt && (
+                      <span className="text-[10px] text-[#0F5F5B] bg-white px-2 py-0.5 rounded-full border border-[#135B56]/15">
+                        已就绪
+                      </span>
+                    )}
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={readyPrompt}
+                    onChange={(e) => setReadyPrompt(e.target.value)}
+                    placeholder="上传文物图自动识别、或点上方「生成生图提示词」自动生成；派发后设计师进工作台无需重写即可一键出图..."
+                    className="w-full px-2.5 py-2 rounded-lg border border-black/[0.08] bg-white text-[11.5px] text-[#171717] focus:outline-none focus:border-[#135B56] leading-relaxed"
                   />
                 </div>
 

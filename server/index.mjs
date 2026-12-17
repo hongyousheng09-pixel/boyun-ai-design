@@ -22,6 +22,7 @@ import {
   verifyPassword,
 } from './crypto.mjs';
 import {
+  executeLiveArtifactVision,
   executeLiveChat,
   executeLiveImageGeneration,
   executeLiveInpaint,
@@ -1353,6 +1354,91 @@ app.post('/api/models/:id/test', requireAuth, async (req, res) => {
 });
 
 // ==================== REAL AI GATEWAY EXECUTION ROUTES ====================
+
+// 0. Multimodal Vision Artifact Recognition & Auto-Fill Project Form
+app.post('/api/ai/analyze-artifact', requireAuth, async (req, res) => {
+  const { imageUrl = '', imageDataUrl = '', filename = '' } = req.body || {};
+  const started = Date.now();
+  let imgBuf = null;
+  let mimeType = 'image/jpeg';
+
+  if (imageDataUrl && String(imageDataUrl).startsWith('data:image/')) {
+    const m = String(imageDataUrl).match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (m) {
+      mimeType = m[1];
+      imgBuf = Buffer.from(m[2], 'base64');
+    }
+  } else if (imageUrl) {
+    imgBuf = readLocalAssetBuffer(imageUrl);
+    if (String(imageUrl).toLowerCase().endsWith('.png')) mimeType = 'image/png';
+    else if (String(imageUrl).toLowerCase().endsWith('.webp')) mimeType = 'image/webp';
+  }
+
+  if (!imgBuf) {
+    return res.status(400).json({ error: '无法读取上传的图片，请重新上传后再试' });
+  }
+
+  // Pick best vision-capable configured provider (prefer chatgpt / gpt-6.3-astra, then doubao / custom openai_compat)
+  const candidateIds = ['chatgpt', 'doubao', 'gemini', 'claude', 'deepseek'];
+  let visionResolved = null;
+  for (const cid of candidateIds) {
+    const r = resolveExecutionKey(req.user.id, cid);
+    if (r?.activeKey && r.model?.enabled) {
+      visionResolved = r;
+      break;
+    }
+  }
+  if (!visionResolved) {
+    const allModels = db.prepare('SELECT id FROM ai_models WHERE enabled = 1').all();
+    for (const row of allModels) {
+      const r = resolveExecutionKey(req.user.id, row.id);
+      if (r?.activeKey) {
+        visionResolved = r;
+        break;
+      }
+    }
+  }
+
+  if (!visionResolved) {
+    return res.status(400).json({ error: '尚未配置支持视觉识图的模型 Key，请先在「模型中心」接入后再试' });
+  }
+
+  try {
+    const result = await executeLiveArtifactVision({
+      resolved: visionResolved,
+      imageBuffer: imgBuf,
+      mimeType,
+      filename,
+    });
+    const latencyMs = Date.now() - started;
+    recordAiCallLog({
+      userId: req.user.id,
+      userName: req.user.name,
+      taskId: '',
+      taskTitle: result?.analysis?.title || filename || '文物识图建档',
+      action: 'AI 识图自动填表',
+      modelId: visionResolved.model.id,
+      keySource: visionResolved.keySource || 'company',
+      executionMode: 'live',
+      status: 'success',
+      latencyMs,
+      promptSummary: `识图建档：${filename || imageUrl}`,
+      errorMessage: '',
+    });
+    res.json({
+      ok: true,
+      analysis: result.analysis,
+      modelUsed: result.modelUsed,
+      latencyMs,
+    });
+  } catch (err) {
+    const latencyMs = Date.now() - started;
+    res.status(502).json({
+      error: err?.message || 'AI 识图识别失败，请稍后重试',
+      latencyMs,
+    });
+  }
+});
 
 // 1. Cultural Creative Chat & Prompt Assistant (ChatGPT / Doubao)
 app.post('/api/ai/chat', requireAuth, async (req, res) => {
