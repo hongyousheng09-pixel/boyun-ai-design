@@ -765,6 +765,149 @@ export async function executeLiveArtifactVision({ resolved, imageBuffer, mimeTyp
 }
 
 /**
+ * Multimodal Artifact DNA Deconstruction + 4 Master-Grade Cultural-Creative Proposals.
+ */
+export async function executeLiveArtifactDna({
+  resolved,
+  imageBuffer,
+  mimeType = 'image/jpeg',
+  artifactName = '',
+  museum = '',
+}) {
+  if (!resolved?.activeKey || !imageBuffer) return null;
+  const { endpoint, activeKey, modelVersion, timeoutSec } = resolved;
+  const chatUrl = await assertSafeOutboundUrlResolved(resolveCompatibleRoute(endpoint, '/chat/completions'));
+  const dataUri = `data:${mimeType};base64,${imageBuffer.toString('base64')}`;
+  const visionModel = modelVersion && !/image|dall/i.test(modelVersion) ? modelVersion : 'gpt-6.3-astra';
+
+  const promptText =
+    `你是中国顶级博物馆文创爆款总监（擅长故宫/国博/浙博爆款开发）。请深度解构这张文物图（已知参考：${artifactName || '未命名文物'} / ${museum || '馆藏文物'}），` +
+    `仅输出合法 JSON（严禁任何 Markdown 代码块或多余文字）：\n` +
+    `{\n` +
+    `  "artifactName": "精准文物名（8-18字）",\n` +
+    `  "dynasty": "朝代/时期",\n` +
+    `  "silhouette": "核心器型与体态特征（15-30字）",\n` +
+    `  "culturalStory": "简明优雅的文化寓意与历史亮点（45-90字，可直接给馆长看）",\n` +
+    `  "motifs": ["核心可提取纹样1（如昂首行龙）", "纹样2", "纹样3", "纹样4"],\n` +
+    `  "colorPalette": [\n` +
+    `    {"name": "传统主色名", "hex": "#RRGGBB"},\n` +
+    `    {"name": "辅色名", "hex": "#RRGGBB"},\n` +
+    `    {"name": "点缀色名", "hex": "#RRGGBB"},\n` +
+    `    {"name": "底衬色名", "hex": "#RRGGBB"}\n` +
+    `  ],\n` +
+    `  "proposals": [\n` +
+    `    {\n` +
+    `      "id": "p1",\n` +
+    `      "name": "雅致国风系列名（4-8字，如：龙跃青云）",\n` +
+    `      "category": "主打高客单品类（如：新中式功夫茶具 / 陶瓷摆件）",\n` +
+    `      "priceTier": "价格带定位（如：¥498-898 礼盒级）",\n` +
+    `      "material": "核心材质工艺（如：高温青白瓷+古法泥金描边+黑胡桃木）",\n` +
+    `      "hook": "一句话爆款卖点（15-28字）",\n` +
+    `      "imagePrompt": "大师级中文文创棚拍出图提示词（严格保留原图核心纹样与器型基因、高级展台柔光摄影、真实材质微距质感、禁止任何文字/水印/UI框，80-130字）"\n` +
+    `    },\n` +
+    `    { "id": "p2", "name": "...", "category": "走量引流款（如：立体鎏金冰箱贴/书签）", "priceTier": "¥49-99 伴手礼", "material": "...", "hook": "...", "imagePrompt": "..." },\n` +
+    `    { "id": "p3", "name": "...", "category": "轻奢穿戴/配饰（如：掐丝珐琅胸针/耳饰/丝巾）", "priceTier": "¥168-328 礼赠", "material": "...", "hook": "...", "imagePrompt": "..." },\n` +
+    `    { "id": "p4", "name": "...", "category": "雅致桌面/香器（如：琉璃香插/镇纸/氛围灯）", "priceTier": "¥228-468 雅玩", "material": "...", "hook": "...", "imagePrompt": "..." }\n` +
+    `  ]\n` +
+    `}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 45, 45) * 1000);
+  try {
+    const resp = await fetch(chatUrl, {
+      method: 'POST',
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeKey}` },
+      body: JSON.stringify({
+        model: visionModel,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: promptText },
+              { type: 'image_url', image_url: { url: dataUri } },
+            ],
+          },
+        ],
+        temperature: 0.5,
+      }),
+      signal: controller.signal,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data?.error?.message || `文物基因解析接口返回 HTTP ${resp.status}`);
+    const raw = String(data?.choices?.[0]?.message?.content || '').trim();
+    const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) throw new Error('模型未返回有效的文物基因 JSON');
+    return { dna: JSON.parse(jsonMatch[0]), modelUsed: visionModel };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Cultural Narrative & Museum Curator Pitch / Factory Proofing Spec Generator.
+ */
+export async function executeLiveCulturalNarrative({
+  resolved,
+  imageBuffer = null,
+  mimeType = 'image/jpeg',
+  mode = 'pitch',
+  taskTitle = '',
+  museum = '',
+  artifactName = '',
+  dynasty = '',
+  materials = '',
+  selectedCardTitles = [],
+}) {
+  if (!resolved?.activeKey) return null;
+  const { endpoint, activeKey, modelVersion, timeoutSec } = resolved;
+  const chatUrl = await assertSafeOutboundUrlResolved(resolveCompatibleRoute(endpoint, '/chat/completions'));
+  const visionModel = modelVersion && !/image|dall/i.test(modelVersion) ? modelVersion : 'gpt-6.3-astra';
+
+  const promptText =
+    mode === 'proofing'
+      ? `你是资深博物馆文创打样工艺师。请针对当前定稿方案（项目：${taskTitle}，文物：${dynasty} ${artifactName}，材质：${materials}，关联图稿：${selectedCardTitles.join('、')}）` +
+        `输出可直接交付工厂核对的打样工艺说明（严格 JSON，不要 Markdown）：\n` +
+        `{"title":"打样工艺单标题","dimensions":"建议成品参考尺寸（标注需工程实测复核）","materialSpec":"主材质与配件工艺标准","surfaceCraft":"表面釉色/电镀/描金/印刷工艺与公差控制要点","colorStandard":"Pantone/传统色号核色要求","packagingSpec":"内托/礼盒/刀模与防摔打样要求","qcChecklist":["首样验收核查点1","核查点2","核查点3","核查点4"]}`
+      : `你是中国顶级博物馆文创策划总监。请结合图片与文物背景（项目：${taskTitle}，馆藏：${museum} · ${dynasty} ${artifactName}，材质：${materials}，入选展示图：${selectedCardTitles.join('、')}）` +
+        `写一份能让博物馆馆长与消费市场双双心动的文化叙事提案（严格 JSON，不要 Markdown）：\n` +
+        `{"seriesNames":["雅致国风命名1（附4字副标）","命名2","命名3"],"culturalOrigin":"文物历史出处与文化典故背书（80-130字，严谨雅致）","designTranslation":"造型与纹样的当代转译逻辑（60-100字）","sellingPoints":["核心卖点1","卖点2","卖点3"],"socialCopy":"一段可直接发小红书/公众号的高审美种草文案（80-120字，带3个话题标签）"}`;
+
+  const content = imageBuffer
+    ? [
+        { type: 'text', text: promptText },
+        { type: 'image_url', image_url: { url: `data:${mimeType};base64,${imageBuffer.toString('base64')}` } },
+      ]
+    : promptText;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 45, 45) * 1000);
+  try {
+    const resp = await fetch(chatUrl, {
+      method: 'POST',
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeKey}` },
+      body: JSON.stringify({
+        model: visionModel,
+        messages: [{ role: 'user', content }],
+        temperature: 0.55,
+      }),
+      signal: controller.signal,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data?.error?.message || `文化叙事生成返回 HTTP ${resp.status}`);
+    const raw = String(data?.choices?.[0]?.message?.content || '').trim();
+    const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) throw new Error('模型未返回有效 JSON 内容');
+    return { payload: JSON.parse(jsonMatch[0]), modelUsed: visionModel };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Real text-to-image / img2img call for OpenAI / Ark (即梦/豆包) / Liblib / Roco-AI.
  * Returns { imageUrl } persisted in /uploads/, or null if no API key configured.
  */

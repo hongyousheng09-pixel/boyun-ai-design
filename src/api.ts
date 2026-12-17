@@ -495,6 +495,57 @@ export const api = {
       latencyMs: number;
     }>('/api/ai/detect-parts', { method: 'POST', body: JSON.stringify(payload) }),
 
+  aiArtifactDna: (payload: {
+    taskId?: string;
+    imageUrl: string;
+    artifactName?: string;
+    museum?: string;
+    modelId?: ModelId;
+    modelVersion?: string;
+  }) =>
+    apiFetch<{
+      ok: boolean;
+      dna: {
+        artifactName: string;
+        dynasty: string;
+        silhouette: string;
+        culturalStory: string;
+        motifs: string[];
+        colorPalette: { name: string; hex: string }[];
+        proposals: {
+          id: string;
+          name: string;
+          category: string;
+          priceTier: string;
+          material: string;
+          hook: string;
+          imagePrompt: string;
+        }[];
+      };
+      modelUsed?: string;
+      latencyMs: number;
+    }>('/api/ai/artifact-dna', { method: 'POST', body: JSON.stringify(payload) }),
+
+  aiCulturalNarrative: (payload: {
+    taskId?: string;
+    mode: 'pitch' | 'proofing';
+    imageUrl?: string;
+    taskTitle?: string;
+    museum?: string;
+    artifactName?: string;
+    dynasty?: string;
+    materials?: string;
+    selectedCardTitles?: string[];
+    modelId?: ModelId;
+    modelVersion?: string;
+  }) =>
+    apiFetch<{
+      ok: boolean;
+      payload: Record<string, unknown>;
+      modelUsed?: string;
+      latencyMs: number;
+    }>('/api/ai/cultural-narrative', { method: 'POST', body: JSON.stringify(payload) }),
+
   aiChat: (payload: {
     taskId?: string;
     taskTitle?: string;

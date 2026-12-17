@@ -25,7 +25,7 @@ import {
   createQuickStudioTask,
   type QuickToolKey,
 } from '../utils/workflowPresets';
-import { CodexDesignWorkspace } from './CodexDesignWorkspace';
+import { FreeformCanvasWorkspace } from './FreeformCanvasWorkspace';
 import type { StudioToolMode } from './UnifiedStudioWorkspace';
 
 interface WorkbenchViewProps {
@@ -426,9 +426,9 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     );
   }
 
-  // ==================== CODEX-STYLE CONVERSATION + LAYERED CANVAS WORKSPACE ====================
+  // ==================== FREEFORM INFINITE CULTURAL-CREATIVE CANVAS WORKSPACE ====================
   return (
-    <CodexDesignWorkspace
+    <FreeformCanvasWorkspace
       key={task.id}
       task={task}
       tasks={tasks}

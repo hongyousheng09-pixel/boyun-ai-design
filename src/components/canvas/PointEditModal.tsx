@@ -1,0 +1,295 @@
+import React, { useState } from 'react';
+import { ArrowUp, Loader2, Sparkles, Target, X } from 'lucide-react';
+import { api } from '../../api';
+import type { ModelId } from '../../types';
+
+interface DetectedPart {
+  id: string;
+  name: string;
+  kind: 'object' | 'detail';
+  box: { x: number; y: number; w: number; h: number };
+}
+
+interface PointEditModalProps {
+  taskId: string;
+  sourceImageUrl: string;
+  sourceTitle: string;
+  modelId: ModelId;
+  modelVersion?: string;
+  initialInstruction?: string;
+  onResultReady: (newImageUrl: string, title: string, prompt: string) => void;
+  onClose: () => void;
+  onNotify: (msg: string) => void;
+  onAiCallCompleted?: () => void;
+}
+
+const CACHE_KEY = 'boyun_detected_parts_cache';
+
+function loadCachedParts(url: string): DetectedPart[] {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    if (!raw) return [];
+    const map = JSON.parse(raw) || {};
+    return Array.isArray(map[url]) ? map[url] : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCachedParts(url: string, parts: DetectedPart[]) {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY);
+    const map = raw ? JSON.parse(raw) || {} : {};
+    map[url] = parts;
+    const keys = Object.keys(map);
+    if (keys.length > 40) delete map[keys[0]];
+    localStorage.setItem(CACHE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+export const PointEditModal: React.FC<PointEditModalProps> = ({
+  taskId,
+  sourceImageUrl,
+  sourceTitle,
+  modelId,
+  modelVersion,
+  initialInstruction = '',
+  onResultReady,
+  onClose,
+  onNotify,
+  onAiCallCompleted,
+}) => {
+  const [parts, setParts] = useState<DetectedPart[]>(() => loadCachedParts(sourceImageUrl));
+  const [selectedPart, setSelectedPart] = useState<DetectedPart | null>(null);
+  const [detecting, setDetecting] = useState(false);
+  const [clickProbe, setClickProbe] = useState<{ x: number; y: number } | null>(null);
+  const [instruction, setInstruction] = useState(initialInstruction);
+  const [keepText, setKeepText] = useState('');
+  const [generating, setGenerating] = useState(false);
+
+  const handleImageClick = async (e: React.MouseEvent<HTMLDivElement>) => {
+    if (detecting || generating) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const xPct = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
+    const yPct = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100));
+
+    // Check cached parts first (0 API calls!)
+    if (parts.length > 0) {
+      const hits = parts
+        .filter((p) => xPct >= p.box.x - 1.5 && xPct <= p.box.x + p.box.w + 1.5 && yPct >= p.box.y - 1.5 && yPct <= p.box.y + p.box.h + 1.5)
+        .sort((a, b) => a.box.w * a.box.h - b.box.w * b.box.h);
+      if (hits.length > 0) {
+        setSelectedPart(hits[0]);
+        return;
+      }
+    }
+
+    setClickProbe({ x: xPct, y: yPct });
+    setDetecting(true);
+    try {
+      const res = await api.aiDetectParts({
+        taskId,
+        imageUrl: sourceImageUrl,
+        clickPoint: { x: Math.round(xPct * 10), y: Math.round(yPct * 10) },
+        modelId,
+        modelVersion,
+      });
+      onAiCallCompleted?.();
+      if (res.parts?.length) {
+        setParts(res.parts);
+        saveCachedParts(sourceImageUrl, res.parts);
+        const picked = res.clickedPart || res.parts[0];
+        setSelectedPart(picked);
+        onNotify(`已自动识别并选中「${picked.name}」（全图共 ${res.parts.length} 个独立器物，已缓存免重复识别）`);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? `识别失败：${err.message}` : '识别失败');
+    } finally {
+      setDetecting(false);
+      setClickProbe(null);
+    }
+  };
+
+  const handleRunEdit = async () => {
+    const clean = instruction.trim();
+    if (!clean || generating) return;
+    setGenerating(true);
+    try {
+      const regionLabel = selectedPart?.name || '画面指定主体';
+      const prompt = `仅针对画面中的「${regionLabel}」执行局部修改：${clean}。${
+        keepText.trim() ? `必须严格保留：${keepText.trim()}。` : ''
+      }画面其余所有器物、构图、背景光影与文物核心基因必须保持 100% 像素级一致。`;
+
+      const res = await api.aiInpaint({
+        taskId,
+        sourceImageUrl,
+        prompt,
+        keepPrompt: keepText.trim() || undefined,
+        modelId,
+        modelVersion,
+      });
+      onAiCallCompleted?.();
+      if (!res.resultUrl) {
+        throw new Error(res.notice || '模型未返回修改后的图片');
+      }
+      onResultReady(res.resultUrl, `${sourceTitle.slice(0, 12)} · 改「${regionLabel}」`, clean);
+      onClose();
+    } catch (err) {
+      onNotify(err instanceof Error ? `局部改稿失败：${err.message}` : '局部改稿失败');
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4">
+      <div className="w-full max-w-[920px] max-h-[90vh] bg-white rounded-2xl shadow-2xl border border-black/10 overflow-hidden flex flex-col">
+        <div className="h-12 px-4 border-b border-black/[0.07] flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#2563EB]/10 text-[#1D4ED8] text-xs font-semibold">
+              <Target className="w-3.5 h-3.5" />
+              指哪改哪 · AI 自动识物局部精修
+            </span>
+            <span className="text-xs text-[#6B7280]">直接点击画面中的任意器物或部位即可选中</span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-7 h-7 rounded-lg hover:bg-black/5 flex items-center justify-center text-[#6B7280] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Detected part pills */}
+        {parts.length > 0 && (
+          <div className="px-4 py-2 bg-[#EFF6FF]/75 border-b border-[#2563EB]/15 flex items-center gap-1.5 overflow-x-auto">
+            <span className="text-[11px] font-medium text-[#1D4ED8] shrink-0">已识别部位（点击切换）：</span>
+            {parts.map((p) => {
+              const active = selectedPart?.id === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setSelectedPart(p)}
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium cursor-pointer shrink-0 transition-all ${
+                    active ? 'bg-[#2563EB] text-white shadow-xs' : 'bg-white text-[#1D4ED8] border border-[#2563EB]/25 hover:bg-[#DBEAFE]'
+                  }`}
+                >
+                  {p.name}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Interactive Image Stage */}
+        <div className="flex-1 min-h-0 bg-[#ECEAE4] flex items-center justify-center p-5 overflow-auto">
+          <div
+            onClick={(e) => void handleImageClick(e)}
+            className="relative inline-block max-h-[52vh] select-none cursor-crosshair rounded-xl overflow-hidden shadow-lg ring-1 ring-black/10"
+          >
+            <img
+              src={sourceImageUrl}
+              alt={sourceTitle}
+              draggable={false}
+              className="max-h-[52vh] max-w-full w-auto h-auto block"
+            />
+            {parts.map((p) => {
+              const isSel = selectedPart?.id === p.id;
+              return (
+                <div
+                  key={p.id}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedPart(p);
+                  }}
+                  style={{
+                    left: `${p.box.x}%`,
+                    top: `${p.box.y}%`,
+                    width: `${p.box.w}%`,
+                    height: `${p.box.h}%`,
+                  }}
+                  className={`absolute rounded-lg transition-all cursor-pointer ${
+                    isSel
+                      ? 'border-2 border-[#2563EB] bg-[#2563EB]/12 shadow-[0_0_0_2px_rgba(255,255,255,0.85)]'
+                      : 'border border-dashed border-[#2563EB]/45 hover:border-[#2563EB] hover:bg-[#2563EB]/8'
+                  }`}
+                >
+                  <span
+                    className={`absolute -top-5 left-0 px-1.5 py-0.5 rounded text-[10px] font-medium whitespace-nowrap ${
+                      isSel ? 'bg-[#2563EB] text-white' : 'bg-white/90 text-[#1D4ED8] border border-[#2563EB]/30'
+                    }`}
+                  >
+                    {p.name}
+                  </span>
+                </div>
+              );
+            })}
+
+            {detecting && clickProbe && (
+              <div
+                style={{ left: `${clickProbe.x}%`, top: `${clickProbe.y}%` }}
+                className="absolute -translate-x-1/2 -translate-y-1/2 px-3 py-1.5 rounded-full bg-black/80 text-white text-xs flex items-center gap-1.5 shadow-lg pointer-events-none"
+              >
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                AI 正在识别你点击的物体...
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Bottom Instruction Composer */}
+        <div className="p-4 bg-white border-t border-black/[0.08] space-y-2.5">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="px-2 py-0.5 rounded-md bg-[#EFF6FF] text-[#1D4ED8] font-semibold">
+              当前目标：{selectedPart ? selectedPart.name : '整图 / 点击上方画面选中具体器物'}
+            </span>
+            {['改汝窑天青釉', '描金纹样更立体', '材质改古法鎏金', '背景调更干净柔光'].map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => setInstruction((prev) => (prev ? `${prev}，${chip}` : chip))}
+                className="px-2 py-0.5 rounded-full bg-[#F4F4F5] hover:bg-[#E5E7EB] text-[#374151] cursor-pointer"
+              >
+                + {chip}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={instruction}
+              onChange={(e) => setInstruction(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleRunEdit();
+              }}
+              placeholder={selectedPart ? `告诉 AI 把「${selectedPart.name}」改成什么样...` : '描述你想修改的地方（可先点击图片选中器物）...'}
+              className="flex-1 h-10 px-3.5 rounded-xl border border-black/15 text-sm outline-none focus:border-[#2563EB]"
+            />
+            <input
+              type="text"
+              value={keepText}
+              onChange={(e) => setKeepText(e.target.value)}
+              placeholder="保持不变（选填，默认锁死其余器物）"
+              className="w-[220px] hidden sm:block h-10 px-3 rounded-xl border border-black/10 bg-[#FAF9F6] text-xs outline-none focus:border-[#2563EB]"
+            />
+            <button
+              type="button"
+              disabled={!instruction.trim() || generating}
+              onClick={() => void handleRunEdit()}
+              className="h-10 px-4 rounded-xl bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 shrink-0"
+            >
+              {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+              {generating ? 'AI 精修中...' : '生成修改版'}
+              {!generating && <ArrowUp className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

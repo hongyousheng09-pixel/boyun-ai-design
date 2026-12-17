@@ -1,0 +1,2557 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowUp,
+  BookOpen,
+  BookmarkPlus,
+  Check,
+  CheckCircle2,
+  ClipboardCheck,
+  Columns2,
+  Expand,
+  FileText,
+  Grid,
+  History,
+  ImagePlus,
+  Layers,
+  LayoutGrid,
+  LayoutTemplate,
+  Loader2,
+  Lock,
+  MapPin,
+  Maximize2,
+  Minus,
+  Package,
+  Palette,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Star,
+  Target,
+  Trash2,
+  Upload,
+  Wand2,
+  X,
+} from 'lucide-react';
+import { api } from '../api';
+import type {
+  AIModelConfig,
+  ConceptVariant,
+  DesignStage,
+  DesignTask,
+  KnowledgeAsset,
+  ModelId,
+  PilotDesigner,
+  RevisionNote,
+  StageRoutingRule,
+  UserRole,
+} from '../types';
+import { WorkbenchModelSwitcher, type ThinkingEffort } from './WorkbenchModelSwitcher';
+import { KnowledgePickerDrawer, type KnowledgeImportMode } from './studio/KnowledgePickerDrawer';
+import { CanvaLayoutPanel } from './studio/CanvaLayoutPanel';
+import { ImageLightbox } from './ImageLightbox';
+import { PatternMockupModal } from './canvas/PatternMockupModal';
+import { PointEditModal } from './canvas/PointEditModal';
+import {
+  CRAFT_MATERIALS,
+  SERIES_MATRIX_PRESETS,
+  buildInitialCanvasFromTask,
+  type ArtifactProposal,
+  type CanvasEdge,
+  type CanvasNode,
+  type CanvasReviewPin,
+  type NarrativeCardData,
+  type ProofingCardData,
+} from './canvas/types';
+import { buildSingleImagePsdBuffer } from '../utils/psdExporter';
+import { triggerBlobDownload } from '../utils/zipBuilder';
+
+interface FreeformCanvasWorkspaceProps {
+  task: DesignTask;
+  tasks: DesignTask[];
+  isQuickMode: boolean;
+  initialStage: DesignStage;
+  initialTool?: string;
+  externalOpenToolRequest?: { kind: 'canva'; nonce: number } | null;
+  models: AIModelConfig[];
+  routingRules: StageRoutingRule[];
+  assignee: PilotDesigner;
+  currentUserId?: string;
+  currentUserName: string;
+  currentUserRole?: UserRole;
+  existingKnowledge?: KnowledgeAsset[];
+  reusedPromptBanner: {
+    title: string;
+    prompt: string;
+    modelId?: ModelId;
+    image?: string;
+    museum?: string;
+    category?: string;
+    tags?: string[];
+  } | null;
+  onClearReusedBanner: () => void;
+  onBackToHub: () => void;
+  onChangeStage: (stage: DesignStage) => void;
+  onUpdateTask: (updated: DesignTask) => void;
+  onArchiveQuickToProject: (targetTaskId: string) => void;
+  onArchiveToKnowledge: (asset: KnowledgeAsset) => void;
+  onJumpToKnowledge: () => void;
+  onJumpToModels?: () => void;
+  onAiCallCompleted?: () => void;
+  onNotify: (msg: string) => void;
+}
+
+type OpenMenu = 'none' | 'pattern' | 'material' | 'scene_land';
+
+export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = ({
+  task,
+  isQuickMode,
+  initialStage,
+  externalOpenToolRequest,
+  models,
+  routingRules,
+  currentUserId,
+  currentUserName,
+  currentUserRole,
+  existingKnowledge = [],
+  reusedPromptBanner,
+  onClearReusedBanner,
+  onBackToHub,
+  onUpdateTask,
+  onArchiveToKnowledge,
+  onJumpToKnowledge,
+  onJumpToModels,
+  onAiCallCompleted,
+  onNotify,
+}) => {
+  const storageKey = `boyun_freeform_canvas_v1_${task.id}`;
+
+  // ==================== PERSISTED FREEFORM CANVAS STATE ====================
+  const initialGraph = useMemo(() => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed?.nodes) && parsed.nodes.length > 0) {
+          return {
+            nodes: parsed.nodes.map((n: CanvasNode) => ({ ...n, loading: false })) as CanvasNode[],
+            edges: (Array.isArray(parsed.edges) ? parsed.edges : []) as CanvasEdge[],
+          };
+        }
+      }
+    } catch {
+      // fallback to task hydration
+    }
+    return buildInitialCanvasFromTask(task);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storageKey]);
+
+  const [nodes, setNodes] = useState<CanvasNode[]>(initialGraph.nodes);
+  const [edges, setEdges] = useState<CanvasEdge[]>(initialGraph.edges);
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => {
+    const master = initialGraph.nodes.find((n) => n.isMaster);
+    return [master?.id || initialGraph.nodes[0]?.id || ''].filter(Boolean);
+  });
+
+  // Infinite Canvas Viewport (pan + zoom)
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 40, y: 24 });
+  const [zoom, setZoom] = useState<number>(0.86);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const panDragRef = useRef<{ startX: number; startY: number; origPanX: number; origPanY: number } | null>(null);
+  const nodeDragRef = useRef<{
+    nodeId: string;
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
+
+  // Supervisor read-only review protection
+  const isReviewingOthers =
+    currentUserRole === 'lead' && !isQuickMode && Boolean(currentUserId) && task.assigneeId !== currentUserId;
+  const [reviewOnlyMode, setReviewOnlyMode] = useState<boolean>(isReviewingOthers);
+  useEffect(() => {
+    setReviewOnlyMode(isReviewingOthers);
+  }, [task.id, isReviewingOthers]);
+
+  // Model selector state (persisted manual lock)
+  const savedManualPref = (() => {
+    try {
+      const raw = localStorage.getItem('boyun_manual_model_pref');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  })();
+  const [thinkingEffort, setThinkingEffort] = useState<ThinkingEffort>(savedManualPref?.effort || 'High');
+  const [autoRouteEnabled, setAutoRouteEnabled] = useState<boolean>(!savedManualPref);
+  const [selectedModelId, setSelectedModelId] = useState<ModelId>(() => {
+    if (savedManualPref?.providerId && models.some((m) => m.id === savedManualPref.providerId && m.enabled)) {
+      return savedManualPref.providerId as ModelId;
+    }
+    const rule = routingRules.find((r) => r.id === initialStage);
+    return rule?.primaryModelId || models.find((m) => m.enabled)?.id || 'chatgpt';
+  });
+  const [selectedSubModelName, setSelectedSubModelName] = useState<string>(savedManualPref?.modelVersion || '');
+
+  // Command dock & menus
+  const [commandInput, setCommandInput] = useState('');
+  const [isCommandRunning, setIsCommandRunning] = useState(false);
+  const [openMenu, setOpenMenu] = useState<OpenMenu>('none');
+  const [pickedMaterials, setPickedMaterials] = useState<string[]>(['celadon', 'gilded_bronze', 'cloisonne']);
+  const [analyzingDna, setAnalyzingDna] = useState(false);
+  const [pinMode, setPinMode] = useState(false);
+  const [pinStage, setPinStage] = useState<CanvasReviewPin['stage']>('公司初审');
+  const [activePinPopover, setActivePinPopover] = useState<{ nodeId: string; pin: CanvasReviewPin } | null>(null);
+  const [pendingPinDraft, setPendingPinDraft] = useState<{
+    nodeId: string;
+    xPct: number;
+    yPct: number;
+    content: string;
+  } | null>(null);
+
+  // Modals & drawers
+  const [showKnowledgeDrawer, setShowKnowledgeDrawer] = useState(false);
+  const [showSnapshotsDrawer, setShowSnapshotsDrawer] = useState(false);
+  const [snapshots, setSnapshots] = useState<
+    { id: number; operatorName: string; actionLabel: string; rev: number; createdAt: string }[]
+  >([]);
+  const [loadingSnapshots, setLoadingSnapshots] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<{ src: string; title: string } | null>(null);
+  const [compareModalPair, setCompareModalPair] = useState<{ left: CanvasNode; right: CanvasNode } | null>(null);
+  const [compareSlider, setCompareSlider] = useState(50);
+  const [patternModalNode, setPatternModalNode] = useState<CanvasNode | null>(null);
+  const [pointEditModal, setPointEditModal] = useState<{ node: CanvasNode; initialPrompt?: string } | null>(null);
+  const [layoutModalNode, setLayoutModalNode] = useState<CanvasNode | null>(null);
+  const [isDragOverFile, setIsDragOverFile] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const sampleUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const sampleTargetNodeRef = useRef<CanvasNode | null>(null);
+
+  // Auto-persist canvas state per project
+  useEffect(() => {
+    try {
+      const cleanNodes = nodes.map((n) => ({
+        ...n,
+        loading: false,
+        loadingText: undefined,
+      }));
+      localStorage.setItem(storageKey, JSON.stringify({ nodes: cleanNodes, edges, savedAt: Date.now() }));
+    } catch {
+      // ignore storage quota
+    }
+  }, [nodes, edges, storageKey]);
+
+  // Handle reused knowledge banner -> immediately drop onto canvas!
+  useEffect(() => {
+    if (!reusedPromptBanner) return;
+    if (reusedPromptBanner.image) {
+      const id = `node-ref-${Date.now()}`;
+      setNodes((prev) => [
+        ...prev,
+        {
+          id,
+          type: 'image',
+          role: 'reference',
+          title: `灵感参考 · ${reusedPromptBanner.title}`,
+          badge: '知识库参考',
+          x: 60,
+          y: 820,
+          width: 280,
+          imageUrl: reusedPromptBanner.image,
+          prompt: reusedPromptBanner.prompt,
+          pins: [],
+        },
+      ]);
+      setSelectedIds([id]);
+      onNotify(`已将知识库灵感「${reusedPromptBanner.title}」放入画布，按住 Shift 选中它与文物图即可跨图混搭！`);
+    } else if (reusedPromptBanner.prompt) {
+      setCommandInput(reusedPromptBanner.prompt);
+    }
+    onClearReusedBanner();
+  }, [reusedPromptBanner, onClearReusedBanner, onNotify]);
+
+  // Open Fabric layout canvas when sidebar shortcut clicked
+  useEffect(() => {
+    if (externalOpenToolRequest?.kind === 'canva') {
+      const target =
+        nodes.find((n) => selectedIds.includes(n.id) && n.imageUrl) ||
+        nodes.find((n) => n.isMaster && n.imageUrl) ||
+        nodes.find((n) => n.imageUrl);
+      if (target) setLayoutModalNode(target);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalOpenToolRequest?.nonce]);
+
+  const selectedNodes = useMemo(
+    () => nodes.filter((n) => selectedIds.includes(n.id)),
+    [nodes, selectedIds]
+  );
+  const primarySelected = selectedNodes[0] || null;
+  const dnaNode = useMemo(() => nodes.find((n) => n.type === 'dna') || null, [nodes]);
+  const artifactNode = useMemo(() => nodes.find((n) => n.type === 'artifact') || null, [nodes]);
+  const masterNode = useMemo(
+    () => nodes.find((n) => n.isMaster && n.imageUrl) || artifactNode || null,
+    [nodes, artifactNode]
+  );
+
+  // ==================== HELPER: PLACE NEW CHILD NODE SMARTLY WITHOUT OVERLAP ====================
+  const computeChildPosition = useCallback(
+    (parent: CanvasNode | null, offsetIndex = 0): { x: number; y: number } => {
+      const baseX = parent ? parent.x + parent.width + 80 : 420;
+      const baseY = parent ? parent.y + offsetIndex * 370 : 120 + offsetIndex * 370;
+      let x = baseX;
+      let y = baseY;
+      // Gently nudge down if another card occupies nearly the same spot
+      for (let tries = 0; tries < 12; tries++) {
+        const hit = nodes.some((n) => Math.abs(n.x - x) < 160 && Math.abs(n.y - y) < 160);
+        if (!hit) break;
+        y += 365;
+      }
+      return { x, y };
+    },
+    [nodes]
+  );
+
+  // Sync generated image into SQLite task cleanly so project gallery & version history always stay up-to-date
+  const persistImageIntoTask = useCallback(
+    (
+      imageUrl: string,
+      title: string,
+      role: CanvasNode['role'],
+      prompt: string,
+      isMaster = false
+    ) => {
+      if (reviewOnlyMode) return;
+      const variant: ConceptVariant = {
+        id: `c-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+        title,
+        image: imageUrl,
+        modelId: selectedModelId,
+        prompt,
+        seed: Math.floor(10000000 + Math.random() * 89999999),
+        aspectRatio: '1:1',
+        isMaster,
+        createdAt: '刚刚',
+        styleTag: role,
+      };
+      const snap = {
+        id: `v-${Date.now()}`,
+        version: `v${(task.versions?.length || 0) + 1}.0`,
+        stage: (role === 'lineart' ? 'lineart' : role === 'multiview' || role === 'packaging' ? 'deepen' : 'concept') as DesignStage,
+        title,
+        image: imageUrl,
+        modelId: selectedModelId,
+        author: currentUserName,
+        timestamp: '刚刚',
+        note: prompt.slice(0, 60),
+      };
+      const patch: Partial<DesignTask> = {
+        concepts: [variant, ...(task.concepts || []).map((c) => (isMaster ? { ...c, isMaster: false } : c))],
+        versions: [snap, ...(task.versions || [])],
+      };
+      if (role === 'lineart') patch.lineartImage = imageUrl;
+      if (role === 'multiview') patch.multiviewImage = imageUrl;
+      if (role === 'packaging') patch.packagingImage = imageUrl;
+      onUpdateTask({ ...task, ...patch });
+    },
+    [reviewOnlyMode, selectedModelId, task, currentUserName, onUpdateTask]
+  );
+
+  // ==================== FIT ALL NODES IN VIEWPORT ====================
+  const handleFitAll = useCallback(() => {
+    const vp = viewportRef.current;
+    if (!vp || nodes.length === 0) return;
+    const minX = Math.min(...nodes.map((n) => n.x)) - 40;
+    const minY = Math.min(...nodes.map((n) => n.y)) - 40;
+    const maxX = Math.max(...nodes.map((n) => n.x + n.width)) + 40;
+    const maxY = Math.max(...nodes.map((n) => n.y + 380)) + 40;
+    const contentW = Math.max(400, maxX - minX);
+    const contentH = Math.max(320, maxY - minY);
+    const vpW = vp.clientWidth;
+    const vpH = vp.clientHeight - 90;
+    const nextZoom = Math.max(0.35, Math.min(1.05, Math.min(vpW / contentW, vpH / contentH)));
+    setZoom(Number(nextZoom.toFixed(2)));
+    setPan({
+      x: Math.round((vpW - contentW * nextZoom) / 2 - minX * nextZoom),
+      y: Math.round((vpH - contentH * nextZoom) / 2 - minY * nextZoom),
+    });
+  }, [nodes]);
+
+  const handleTidySelectedOrAll = () => {
+    const targets = selectedIds.length >= 2 ? selectedIds : nodes.map((n) => n.id);
+    if (targets.length === 0) return;
+    const startX = selectedIds.length >= 2 ? Math.min(...nodes.filter((n) => targets.includes(n.id)).map((n) => n.x)) : 60;
+    const startY = selectedIds.length >= 2 ? Math.min(...nodes.filter((n) => targets.includes(n.id)).map((n) => n.y)) : 80;
+    let idx = 0;
+    setNodes((prev) =>
+      prev.map((n) => {
+        if (!targets.includes(n.id)) return n;
+        const col = idx % 4;
+        const row = Math.floor(idx / 4);
+        idx++;
+        return { ...n, x: startX + col * 340, y: startY + row * 390 };
+      })
+    );
+    onNotify('已将卡片整齐排布');
+  };
+
+  // ==================== SUPERPOWER 1: AI ARTIFACT DNA DECONSTRUCTION ====================
+  const handleAnalyzeArtifactDna = async () => {
+    const targetImg = artifactNode?.imageUrl || task.artifactImage;
+    if (!targetImg || analyzingDna) return;
+    setAnalyzingDna(true);
+    try {
+      const res = await api.aiArtifactDna({
+        taskId: task.id,
+        imageUrl: targetImg,
+        artifactName: task.artifactName,
+        museum: task.museum,
+        modelId: selectedModelId,
+        modelVersion: selectedSubModelName || undefined,
+      });
+      onAiCallCompleted?.();
+      if (res.dna) {
+        const nextDna = {
+          ...res.dna,
+          activeMotifs: (res.dna.motifs || []).slice(0, 3),
+          analyzedByAi: true,
+        };
+        setNodes((prev) =>
+          prev.map((n) => (n.type === 'dna' ? { ...n, dna: nextDna } : n))
+        );
+        onNotify(`AI 已解构「${res.dna.artifactName}」核心纹样与色卡，并生成 4 个爆款文创方向！`);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? `文物基因解析失败：${err.message}` : '文物基因解析失败');
+    } finally {
+      setAnalyzingDna(false);
+    }
+  };
+
+  // ==================== CORE REAL IMAGE GENERATOR SPAWNING A CONNECTED CANVAS NODE ====================
+  const spawnGeneratedNode = async (opts: {
+    parentIds: string[];
+    edgeLabel: string;
+    role: CanvasNode['role'];
+    title: string;
+    badge: string;
+    prompt: string;
+    referenceImageUrl: string;
+    styleRefImageUrl?: string;
+    priceTier?: string;
+    offsetIndex?: number;
+    stageHint?: DesignStage;
+  }): Promise<CanvasNode | null> => {
+    if (reviewOnlyMode) {
+      onNotify('当前为只读审阅防误改模式，无法生图；可扎图钉批注，或点右上角「切换编辑」');
+      return null;
+    }
+    const primaryParent = nodes.find((n) => n.id === opts.parentIds[0]) || null;
+    const pos = computeChildPosition(primaryParent, opts.offsetIndex || 0);
+    const nodeId = `node-gen-${Date.now()}-${Math.floor(Math.random() * 9999)}`;
+
+    // Inject active DNA motifs cleanly so EVERY generation inherits the real artifact DNA!
+    const activeMotifs = dnaNode?.dna?.activeMotifs || [];
+    const motifClause =
+      activeMotifs.length > 0 ? `【核心保留文物基因：${activeMotifs.join('、')}】` : '';
+    const finalPrompt = `${motifClause}${opts.prompt}。严格禁止在画面中生成任何文字、水印、标签或UI界面框。`;
+
+    const placeholder: CanvasNode = {
+      id: nodeId,
+      type: 'image',
+      role: opts.role,
+      title: opts.title,
+      badge: opts.badge,
+      x: pos.x,
+      y: pos.y,
+      width: 300,
+      beforeUrl: opts.referenceImageUrl,
+      prompt: finalPrompt,
+      priceTier: opts.priceTier,
+      loading: true,
+      loadingText: `正在生成「${opts.title}」...`,
+      pins: [],
+    };
+
+    const newEdges: CanvasEdge[] = opts.parentIds
+      .filter(Boolean)
+      .map((pid, i) => ({
+        id: `edge-${pid}-${nodeId}-${i}`,
+        from: pid,
+        to: nodeId,
+        label: i === 0 ? opts.edgeLabel : '混搭参考',
+      }));
+
+    setNodes((prev) => [...prev, placeholder]);
+    setEdges((prev) => [...prev, ...newEdges]);
+
+    try {
+      const res = await api.aiGenerate({
+        taskId: task.id,
+        prompt: finalPrompt,
+        modelId: selectedModelId,
+        modelVersion: selectedSubModelName || undefined,
+        aspectRatio: '1:1',
+        styleTag: opts.badge,
+        referenceImageUrl: opts.referenceImageUrl,
+        styleRefImageUrl: opts.styleRefImageUrl,
+      });
+      onAiCallCompleted?.();
+      const imageUrl = res.variant?.image;
+      if (!imageUrl) {
+        throw new Error(res.errorMessage || '模型未返回图片');
+      }
+      const completed: CanvasNode = {
+        ...placeholder,
+        imageUrl,
+        loading: false,
+        loadingText: undefined,
+        errorText: undefined,
+        modelLabel: selectedSubModelName || selectedModelId,
+      };
+      setNodes((prev) => prev.map((n) => (n.id === nodeId ? completed : n)));
+      persistImageIntoTask(imageUrl, opts.title, opts.role, finalPrompt, false);
+      return completed;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '生成失败';
+      setNodes((prev) =>
+        prev.map((n) =>
+          n.id === nodeId ? { ...n, loading: false, loadingText: undefined, errorText: msg } : n
+        )
+      );
+      onNotify(`「${opts.title}」生成失败：${msg}`);
+      return null;
+    }
+  };
+
+  // ==================== SUPERPOWER 2: ONE ARTIFACT -> FULL SERIES MATRIX (一器生万物) ====================
+  const handleExplodeSeriesMatrix = async (sourceNode: CanvasNode) => {
+    if (!sourceNode.imageUrl) return;
+    setOpenMenu('none');
+    onNotify('正在基于同一文物基因错峰裂变整套文创系列（主品 → 冰箱贴 → 丝巾/礼袋 → 礼盒）...');
+    for (let i = 0; i < SERIES_MATRIX_PRESETS.length; i++) {
+      const item = SERIES_MATRIX_PRESETS[i];
+      const res = await spawnGeneratedNode({
+        parentIds: [sourceNode.id],
+        edgeLabel: item.category,
+        role: 'series',
+        title: `${(task.artifactName || task.title).slice(0, 8)} · ${item.label}`,
+        badge: '系列矩阵',
+        priceTier: item.priceTier,
+        prompt: `基于参考文物图「${task.artifactName}」的统一视觉基因、核心纹样与传统配色，设计整套博物馆联名系列中的「${item.label}」：${item.promptHint}`,
+        referenceImageUrl: sourceNode.imageUrl,
+        offsetIndex: i,
+        stageHint: 'concept',
+      });
+      // Stop early on 429 rate limit to protect user's API quota
+      if (!res) break;
+    }
+  };
+
+  // ==================== SUPERPOWER 3: CRAFT MATERIAL FITTING ROOM (6 大非遗与工业材质试衣间) ====================
+  const handleRunMaterialFitting = async (sourceNode: CanvasNode) => {
+    if (!sourceNode.imageUrl || pickedMaterials.length === 0) return;
+    setOpenMenu('none');
+    const chosen = CRAFT_MATERIALS.filter((m) => pickedMaterials.includes(m.id));
+    onNotify(`正在锁死当前器型，同屏试穿 ${chosen.length} 种非遗/工业材质...`);
+    for (let i = 0; i < chosen.length; i++) {
+      const mat = chosen[i];
+      const res = await spawnGeneratedNode({
+        parentIds: [sourceNode.id],
+        edgeLabel: mat.name,
+        role: 'material',
+        title: `${sourceNode.title.slice(0, 10)} · ${mat.name}`,
+        badge: mat.name,
+        priceTier: mat.tier,
+        prompt: `严格锁死参考图的器型轮廓、视角构图与核心纹样布局保持 100% 不变，仅替换产品本体材质工艺：${mat.promptSuffix}，顶级博物馆文创商业棚拍柔光，8K真实微距肌理`,
+        referenceImageUrl: sourceNode.imageUrl,
+        offsetIndex: i,
+        stageHint: 'deepen',
+      });
+      if (!res) break;
+    }
+  };
+
+  // ==================== SUPERPOWER 4: CROSS-IMAGE FUSION (跨文物 / 爆款结构借壳混搭) ====================
+  const handleMultiCardFusion = async (customHint?: string) => {
+    const imgCards = selectedNodes.filter((n) => Boolean(n.imageUrl));
+    if (imgCards.length < 2) {
+      onNotify('请按住 Shift 选中至少 2 张图片卡（例如：1 张文物图 + 1 张爆款参考图）后再融图');
+      return;
+    }
+    const base = imgCards[0];
+    const ref = imgCards[1];
+    const hint =
+      customHint?.trim() ||
+      `将「${base.title}」的文物核心纹样、文化基因与配色，与「${ref.title}」的现代器型结构与陈列质感深度融合，创作一款高审美博物馆联名爆款成品，高级棚拍柔光，8K微距材质细节`;
+    await spawnGeneratedNode({
+      parentIds: [base.id, ref.id],
+      edgeLabel: '跨图混搭',
+      role: 'concept',
+      title: `跨图融创 · ${base.title.slice(0, 6)}×${ref.title.slice(0, 6)}`,
+      badge: '跨图混搭',
+      prompt: hint,
+      referenceImageUrl: base.imageUrl!,
+      styleRefImageUrl: ref.imageUrl!,
+      stageHint: 'concept',
+    });
+  };
+
+  // ==================== SUPERPOWER 5: LINEART / SEAMLESS PATTERN EXTRACTION ====================
+  const handleExtractLineartOrPattern = async (sourceNode: CanvasNode, mode: 'lineart' | 'pattern') => {
+    if (!sourceNode.imageUrl) return;
+    setOpenMenu('none');
+    const created = await spawnGeneratedNode({
+      parentIds: [sourceNode.id],
+      edgeLabel: mode === 'lineart' ? '提取线稿' : '扒取纹样',
+      role: mode,
+      title: mode === 'lineart' ? `${sourceNode.title.slice(0, 10)} · 白描线稿` : `${sourceNode.title.slice(0, 10)} · 高清平面纹样`,
+      badge: mode === 'lineart' ? '白描线稿' : '四方纹样母版',
+      prompt:
+        mode === 'lineart'
+          ? `严格依据参考图提取高精度纯黑白中国传统白描轮廓线稿与核心纹样线，纯白纸底、纯黑均匀闭合清晰线条、去背景、无阴影、无色块、无渐变`
+          : `从参考文物图中精准扒取最具代表性的核心花纹与吉祥纹样，拉平去透视重绘为一张正面平视、对称工整、可直接四方连续无缝平铺的高清国风装饰纹样母版，色彩纯粹饱满，边缘干净利落`,
+      referenceImageUrl: sourceNode.imageUrl,
+      stageHint: 'lineart',
+    });
+    if (created && mode === 'pattern') {
+      setPatternModalNode(created);
+    }
+  };
+
+  // ==================== SUPERPOWER 6: SCENE / MODEL WEAR / MULTIVIEW / EXPLODED / PACKAGING ====================
+  const handleSpawnDerivedView = async (
+    sourceNode: CanvasNode,
+    kind: 'exhibition' | 'model_wear' | 'multiview' | 'exploded' | 'packaging'
+  ) => {
+    if (!sourceNode.imageUrl) return;
+    setOpenMenu('none');
+    const cfg = {
+      exhibition: {
+        title: `${sourceNode.title.slice(0, 10)} · 展柜/茶席氛围`,
+        badge: '展陈实拍',
+        edgeLabel: '场景陈列',
+        role: 'scene' as const,
+        prompt: `将参考图中的文创产品保持 100% 外观、纹样与比例不变，置入高端博物馆文创展厅与新中式禅意茶席氛围场景中，柔和射灯与温润自然光影，电影级静物商业陈列摄影`,
+      },
+      model_wear: {
+        title: `${sourceNode.title.slice(0, 10)} · 上身/手持实拍`,
+        badge: '实拍种草',
+        edgeLabel: '手持佩戴',
+        role: 'scene' as const,
+        prompt: `将参考图中的文创产品保持 100% 原貌不变，拍摄极具高级感的新中式生活实拍图（如穿素雅国风服饰的模特优雅佩戴/温润素手轻捧茶器或展品），小红书杂志级自然光人像静物摄影`,
+      },
+      multiview: {
+        title: `${sourceNode.title.slice(0, 10)} · 同源三视图`,
+        badge: '同源三视图',
+        edgeLabel: '三视图',
+        role: 'multiview' as const,
+        prompt: `严格锚定参考图的同一件文创产品，严禁变形或改色，输出工业设计标准多视角三视图合集（正视图、侧视图、背视图、俯视图规范排列），纯白无影背景，清晰一致的器型比例与纹样衔接`,
+      },
+      exploded: {
+        title: `${sourceNode.title.slice(0, 10)} · 拆分爆炸图`,
+        badge: '结构拆分',
+        edgeLabel: '爆炸拆解',
+        role: 'exploded' as const,
+        prompt: `严格锚定参考图的同一件文创产品，输出工业设计结构拆分组合爆炸图，清晰展示主体、盖件、装饰纹样件、底座及配件之间的空间装配关系，纯白无影棚拍背景`,
+      },
+      packaging: {
+        title: `${sourceNode.title.slice(0, 10)} · 配套礼盒包装`,
+        badge: '配套礼盒',
+        edgeLabel: '礼盒包装',
+        role: 'packaging' as const,
+        prompt: `为参考图中的同一件文创产品延展高端博物馆联名特种纸烫金礼盒包装，礼盒半开启展示定制绒布/EVA内托与盒内完全一致的同源文创成品，高级商业包装摄影`,
+      },
+    }[kind];
+
+    await spawnGeneratedNode({
+      parentIds: [sourceNode.id],
+      edgeLabel: cfg.edgeLabel,
+      role: cfg.role,
+      title: cfg.title,
+      badge: cfg.badge,
+      prompt: cfg.prompt,
+      referenceImageUrl: sourceNode.imageUrl,
+      stageHint: 'deepen',
+    });
+  };
+
+  // ==================== SUPERPOWER 7: CULTURAL NARRATIVE PITCH & FACTORY PROOFING CARD ====================
+  const handleSpawnNarrativeOrProofing = async (mode: 'pitch' | 'proofing') => {
+    if (reviewOnlyMode) {
+      onNotify('只读审阅模式下不可新建卡片');
+      return;
+    }
+    setOpenMenu('none');
+    const anchor = primarySelected || masterNode || artifactNode;
+    const pos = computeChildPosition(anchor, 0);
+    const nodeId = `node-${mode}-${Date.now()}`;
+    const placeholder: CanvasNode = {
+      id: nodeId,
+      type: mode === 'pitch' ? 'narrative' : 'proofing',
+      role: 'edited',
+      title: mode === 'pitch' ? '文化叙事与馆长提案卡' : '工厂打样工艺说明卡',
+      badge: mode === 'pitch' ? '文化叙事' : '打样工艺单',
+      x: pos.x,
+      y: pos.y,
+      width: 350,
+      loading: true,
+      loadingText: mode === 'pitch' ? 'AI 正在提炼国风命名与文化典故...' : 'AI 正在起草工厂打样工艺标准...',
+    };
+    setNodes((prev) => [...prev, placeholder]);
+    if (anchor) {
+      setEdges((prev) => [
+        ...prev,
+        { id: `e-${anchor.id}-${nodeId}`, from: anchor.id, to: nodeId, label: mode === 'pitch' ? '文化叙事' : '打样单' },
+      ]);
+    }
+    try {
+      const res = await api.aiCulturalNarrative({
+        taskId: task.id,
+        mode,
+        imageUrl: anchor?.imageUrl || masterNode?.imageUrl || task.artifactImage,
+        taskTitle: task.title,
+        museum: task.museum,
+        artifactName: task.artifactName,
+        dynasty: task.dynasty,
+        materials: (task.materials || []).join('、'),
+        selectedCardTitles: selectedNodes.map((n) => n.title),
+        modelId: selectedModelId,
+        modelVersion: selectedSubModelName || undefined,
+      });
+      onAiCallCompleted?.();
+      setNodes((prev) =>
+        prev.map((n) =>
+          n.id === nodeId
+            ? {
+                ...n,
+                loading: false,
+                loadingText: undefined,
+                narrative: mode === 'pitch' ? (res.payload as unknown as NarrativeCardData) : undefined,
+                proofing: mode === 'proofing' ? (res.payload as unknown as ProofingCardData) : undefined,
+              }
+            : n
+        )
+      );
+      setSelectedIds([nodeId]);
+      onNotify(mode === 'pitch' ? '已生成文化命名、典故背书与卖点提案卡' : '已生成工厂打样工艺说明卡（尺寸公差请人工复核）');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '生成失败';
+      setNodes((prev) =>
+        prev.map((n) => (n.id === nodeId ? { ...n, loading: false, errorText: msg } : n))
+      );
+      onNotify(`生成失败：${msg}`);
+    }
+  };
+
+  // ==================== BOTTOM FLOATING LOVART COMMAND DOCK ====================
+  const handleRunFreeformCommand = async () => {
+    const text = commandInput.trim();
+    if (!text || isCommandRunning) return;
+    if (reviewOnlyMode) {
+      onNotify('只读审阅模式下不可直接生图；请点击「扎钉批注」在图上留审阅意见，或点右上角「切换编辑」');
+      return;
+    }
+    setIsCommandRunning(true);
+    setCommandInput('');
+    try {
+      // Multi-selected fusion command
+      const selectedImgs = selectedNodes.filter((n) => Boolean(n.imageUrl));
+      if (selectedImgs.length >= 2) {
+        await handleMultiCardFusion(text);
+        return;
+      }
+
+      // Narrative / naming / proofing intent shortcut
+      if (/命名|文案|故事|典故|卖点|提案/.test(text) && !/画|生成.*图|设计一个|改成/.test(text)) {
+        await handleSpawnNarrativeOrProofing('pitch');
+        return;
+      }
+      if (/打样|工艺单|工厂|尺寸|公差/.test(text) && !/画|生成.*图/.test(text)) {
+        await handleSpawnNarrativeOrProofing('proofing');
+        return;
+      }
+
+      const anchor = selectedImgs[0] || masterNode || artifactNode;
+      if (!anchor?.imageUrl) {
+        onNotify('请先向画布拖入一张文物或参考图片');
+        return;
+      }
+
+      // Direct AI generation anchored tightly on selected card's pixels + active DNA motifs!
+      await spawnGeneratedNode({
+        parentIds: [anchor.id],
+        edgeLabel: text.slice(0, 8),
+        role: 'concept',
+        title: `${text.slice(0, 14)}`,
+        badge: 'AI 自由创作',
+        prompt: `严格参考并锚定输入图片的文物基因与核心视觉特征，响应设计师指令：${text}。输出高审美博物馆文创级成品棚拍图，8K真实材质光影`,
+        referenceImageUrl: anchor.imageUrl,
+        stageHint: 'concept',
+      });
+    } finally {
+      setIsCommandRunning(false);
+    }
+  };
+
+  // ==================== LOCAL FILE UPLOAD (DROP ONTO CANVAS OR SAMPLE UPLOAD) ====================
+  const handleUploadImageFiles = async (files: FileList | null, asSampleFor?: CanvasNode | null) => {
+    if (!files || files.length === 0) return;
+    if (reviewOnlyMode) {
+      onNotify('只读审阅模式下不可上传图片');
+      return;
+    }
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      if (!file.type.startsWith('image/')) continue;
+      try {
+        const uploaded = await api.uploadFile(file);
+        const cleanTitle = file.name.replace(/\.[^.]+$/, '');
+        const pos = computeChildPosition(asSampleFor || primarySelected || null, i);
+        const nid = `node-up-${Date.now()}-${i}`;
+        const newNode: CanvasNode = {
+          id: nid,
+          type: 'image',
+          role: asSampleFor ? 'sample' : 'reference',
+          title: asSampleFor ? `工厂打样实物 · ${cleanTitle}` : `上传参考 · ${cleanTitle}`,
+          badge: asSampleFor ? '工厂实物样' : '本地拖入',
+          x: pos.x,
+          y: pos.y,
+          width: 300,
+          imageUrl: uploaded.url,
+          beforeUrl: asSampleFor?.imageUrl,
+          pins: [],
+        };
+        setNodes((prev) => [...prev, newNode]);
+        if (asSampleFor) {
+          setEdges((prev) => [
+            ...prev,
+            { id: `e-smp-${asSampleFor.id}-${nid}`, from: asSampleFor.id, to: nid, label: '实物打样对照' },
+          ]);
+          setCompareModalPair({ left: asSampleFor, right: newNode });
+          onNotify('已贴入工厂实物打样照并开启定稿↔实物并排验收！');
+        } else {
+          setSelectedIds([nid]);
+          onNotify(`已将「${cleanTitle}」放入自由画布（按住 Shift 多选即可跨图混搭融图）`);
+        }
+      } catch (err) {
+        onNotify(err instanceof Error ? `上传失败：${err.message}` : '上传失败');
+      }
+    }
+  };
+
+  // ==================== FIGMA-STYLE REVIEW PINS ====================
+  const handleSaveNewPin = () => {
+    if (!pendingPinDraft || !pendingPinDraft.content.trim()) return;
+    const newPin: CanvasReviewPin = {
+      id: `pin-${Date.now()}`,
+      xPct: pendingPinDraft.xPct,
+      yPct: pendingPinDraft.yPct,
+      stage: pinStage,
+      author: currentUserName,
+      content: pendingPinDraft.content.trim(),
+      resolved: false,
+      createdAt: '刚刚',
+    };
+    setNodes((prev) =>
+      prev.map((n) => (n.id === pendingPinDraft.nodeId ? { ...n, pins: [...(n.pins || []), newPin] } : n))
+    );
+    const targetNode = nodes.find((n) => n.id === pendingPinDraft.nodeId);
+    const revNote: RevisionNote = {
+      id: newPin.id,
+      source: pinStage,
+      reviewStage: pinStage,
+      author: currentUserName,
+      versionRef: `v${(task.versions?.length || 0) + 1}.0`,
+      boundAssetTitle: targetNode?.title || task.title,
+      boundRegion: `坐标(${Math.round(newPin.xPct)}%, ${Math.round(newPin.yPct)}%)`,
+      content: newPin.content,
+      resolved: false,
+      createdAt: '刚刚',
+    };
+    onUpdateTask({ ...task, revisionNotes: [revNote, ...(task.revisionNotes || [])] });
+    setPendingPinDraft(null);
+    setPinMode(false);
+    onNotify(`已在该位置扎下「${pinStage}」批注图钉（原图保持未动）`);
+  };
+
+  // ==================== EXPORT PRINTABLE CURATOR PROPOSAL BOARD ====================
+  const handleExportProposalBoard = () => {
+    const safe = (s: string) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const pickedImgs =
+      selectedNodes.filter((n) => n.imageUrl).length > 0
+        ? selectedNodes.filter((n) => n.imageUrl)
+        : nodes.filter((n) => n.imageUrl).slice(0, 6);
+    const narrative = nodes.find((n) => n.type === 'narrative')?.narrative;
+    const dna = dnaNode?.dna;
+    const origin = window.location.origin;
+    const absUrl = (u?: string) => (!u ? '' : u.startsWith('http') || u.startsWith('data:') ? u : `${origin}${u}`);
+
+    const html = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>${safe(task.title)} · 博物馆文创提案板</title>
+<style>
+  body { font-family: "Songti SC", "PingFang SC", "Microsoft YaHei", serif; background: #F5F2EA; color: #1A1D1C; margin: 0; padding: 36px; }
+  .board { max-width: 1020px; margin: 0 auto; background: #FFFDF9; border: 1px solid #D8CEBC; padding: 40px 44px; box-shadow: 0 12px 40px rgba(0,0,0,0.06); }
+  .eyebrow { font-family: sans-serif; font-size: 11px; letter-spacing: 3px; color: #B58E49; text-transform: uppercase; }
+  h1 { font-size: 30px; margin: 8px 0 6px; letter-spacing: 1px; }
+  .meta { font-family: sans-serif; font-size: 13px; color: #6A6E6B; border-bottom: 1px solid #E8E1D3; padding-bottom: 16px; margin-bottom: 24px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 20px 0; }
+  .card { border: 1px solid #E5DFD3; background: #fff; padding: 10px; border-radius: 8px; }
+  .card img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 4px; display: block; }
+  .card .cap { font-family: sans-serif; font-size: 12px; font-weight: 600; margin-top: 8px; }
+  .card .sub { font-family: sans-serif; font-size: 11px; color: #7A7F7C; }
+  .story { background: #FAF7F0; border-left: 3px solid #135B56; padding: 16px 20px; margin: 20px 0; font-size: 14px; line-height: 1.8; }
+  .swatches { display: flex; gap: 10px; margin-top: 12px; font-family: sans-serif; font-size: 11px; }
+  .sw { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid #E5DFD3; border-radius: 99px; background: #fff; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+  @media print { body { background: #fff; padding: 0; } .board { border: none; box-shadow: none; } }
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="eyebrow">BOYUN MUSEUM CULTURAL CREATIVE PROPOSAL · 博韵云创</div>
+  <h1>${safe(narrative?.seriesNames?.[0] || task.title)}</h1>
+  <div class="meta">馆藏出处：${safe(task.museum)} · ${safe(task.dynasty)}「${safe(task.artifactName)}」 ｜ 主创：${safe(currentUserName)} ｜ 导出日期：${new Date().toISOString().slice(0, 10)}</div>
+  <div class="story">
+    <strong>文化基因与转译叙事：</strong><br/>
+    ${safe(narrative?.culturalOrigin || dna?.culturalStory || task.brief)}
+    ${narrative?.designTranslation ? `<br/><br/><strong>当代转译逻辑：</strong>${safe(narrative.designTranslation)}` : ''}
+    ${dna?.colorPalette?.length ? `<div class="swatches">${dna.colorPalette.map((c) => `<span class="sw"><span class="dot" style="background:${safe(c.hex)}"></span>${safe(c.name)} ${safe(c.hex)}</span>`).join('')}</div>` : ''}
+  </div>
+  <div class="grid">
+    ${pickedImgs.map((n) => `<div class="card"><img src="${safe(absUrl(n.imageUrl))}" /><div class="cap">${safe(n.title)}</div><div class="sub">${safe(n.badge)}${n.priceTier ? ` · ${safe(n.priceTier)}` : ''}</div></div>`).join('')}
+  </div>
+</div>
+</body>
+</html>`;
+    triggerBlobDownload(new Blob([html], { type: 'text/html;charset=utf-8' }), `${task.title.slice(0, 18)}_馆长提案板.html`);
+    onNotify('已导出 A4 打印级《博物馆文创提案板》，浏览器打开即可直接给馆长汇报或打印 PDF');
+  };
+
+  // ==================== EXPORT SINGLE NODE PSD ====================
+  const handleQuickExportPsd = async (node: CanvasNode) => {
+    if (!node.imageUrl) return;
+    try {
+      const res = await buildSingleImagePsdBuffer({
+        imageSrc: node.imageUrl,
+        layerTitle: node.title,
+        projectTitle: task.title,
+        task,
+        isLineart: node.role === 'lineart',
+      });
+      triggerBlobDownload(new Blob([res.buffer], { type: 'application/octet-stream' }), `${node.title.slice(0, 18)}.psd`);
+      onNotify(`已导出「${node.title}」PSD 文件，可直接拖入本地 Photoshop 精修`);
+    } catch (err) {
+      onNotify(err instanceof Error ? `导出 PSD 失败：${err.message}` : '导出 PSD 失败');
+    }
+  };
+
+  // ==================== POINTER HANDLERS FOR INFINITE CANVAS PAN & NODE DRAG ====================
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
+    setOpenMenu('none');
+    setActivePinPopover(null);
+    if (!e.shiftKey) setSelectedIds([]);
+    panDragRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      origPanX: pan.x,
+      origPanY: pan.y,
+    };
+  };
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (nodeDragRef.current) {
+      const d = nodeDragRef.current;
+      const dx = (e.clientX - d.startClientX) / zoom;
+      const dy = (e.clientY - d.startClientY) / zoom;
+      setNodes((prev) =>
+        prev.map((n) => (n.id === d.nodeId ? { ...n, x: Math.round(d.origX + dx), y: Math.round(d.origY + dy) } : n))
+      );
+      return;
+    }
+    if (panDragRef.current) {
+      const p = panDragRef.current;
+      setPan({
+        x: Math.round(p.origPanX + (e.clientX - p.startX)),
+        y: Math.round(p.origPanY + (e.clientY - p.startY)),
+      });
+    }
+  };
+
+  const handleCanvasPointerUp = () => {
+    panDragRef.current = null;
+    nodeDragRef.current = null;
+  };
+
+  const handleCanvasWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.08 : -0.08;
+      setZoom((z) => Number(Math.max(0.32, Math.min(1.65, z + delta)).toFixed(2)));
+    } else {
+      setPan((p) => ({ x: Math.round(p.x - e.deltaX * 0.7), y: Math.round(p.y - e.deltaY * 0.7) }));
+    }
+  };
+
+  const loadSnapshots = async () => {
+    if (isQuickMode) return;
+    setLoadingSnapshots(true);
+    try {
+      const res = await api.getTaskSnapshots(task.id);
+      setSnapshots(res.snapshots || []);
+    } catch {
+      setSnapshots([]);
+    } finally {
+      setLoadingSnapshots(false);
+    }
+  };
+
+  const totalPinCount = useMemo(
+    () => nodes.reduce((acc, n) => acc + (n.pins?.filter((p) => !p.resolved).length || 0), 0),
+    [nodes]
+  );
+
+  return (
+    <div
+      className="h-full w-full flex flex-col bg-[#F4F3EF] relative overflow-hidden select-none"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDragOverFile(true);
+      }}
+      onDragLeave={() => setIsDragOverFile(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsDragOverFile(false);
+        void handleUploadImageFiles(e.dataTransfer.files);
+      }}
+    >
+      {/* ==================== TOP SLIM FLOATING HEADER ==================== */}
+      <header className="h-12 shrink-0 px-3.5 bg-white/95 backdrop-blur-md border-b border-[#1A1D1C]/[0.07] flex items-center justify-between gap-3 z-30">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={onBackToHub}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-[#545956] hover:text-[#1A1D1C] hover:bg-black/[0.04] cursor-pointer shrink-0"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            返回
+          </button>
+          <span className="h-4 w-px bg-black/10 shrink-0" />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-semibold text-[#1A1D1C] truncate max-w-[220px] xl:max-w-[320px]">
+                {task.title}
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-[#135B56]/10 text-[#135B56] text-[10px] font-semibold shrink-0">
+                自由画布
+              </span>
+            </div>
+          </div>
+
+          <div className="hidden md:block ml-1">
+            <WorkbenchModelSwitcher
+              models={models}
+              selectedModelId={selectedModelId}
+              selectedModelVersion={selectedSubModelName}
+              thinkingEffort={thinkingEffort}
+              isAutoRouted={autoRouteEnabled}
+              onResetAutoRoute={() => {
+                setAutoRouteEnabled(true);
+                try {
+                  localStorage.removeItem('boyun_manual_model_pref');
+                } catch {
+                  // ignore
+                }
+                onNotify('已恢复自动推荐模型');
+              }}
+              onSelectModel={(pid, mVer, dispLabel, eff) => {
+                setSelectedModelId(pid);
+                setSelectedSubModelName(mVer);
+                setThinkingEffort(eff);
+                setAutoRouteEnabled(false);
+                try {
+                  localStorage.setItem(
+                    'boyun_manual_model_pref',
+                    JSON.stringify({ providerId: pid, modelVersion: mVer, displayLabel: dispLabel, effort: eff })
+                  );
+                } catch {
+                  // ignore
+                }
+              }}
+              onOpenModelCenter={() => onJumpToModels?.()}
+            />
+          </div>
+        </div>
+
+        {/* Right Clean Utility Strip (4 actions only) */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {isReviewingOthers && (
+            <button
+              type="button"
+              onClick={() => setReviewOnlyMode((v) => !v)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
+                reviewOnlyMode
+                  ? 'bg-[#FEF3C7] text-[#B45309] border border-[#F59E0B]/40'
+                  : 'bg-[#E9F3F1] text-[#135B56] border border-[#135B56]/25'
+              }`}
+            >
+              <Lock className="w-3 h-3" />
+              {reviewOnlyMode ? '只读审阅中 · 点此切换编辑' : '主管编辑模式'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium text-[#1A1D1C] bg-[#FAF8F4] border border-black/[0.08] hover:border-[#135B56]/40 cursor-pointer"
+          >
+            <ImagePlus className="w-3.5 h-3.5 text-[#135B56]" />
+            拖入参考图
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              void handleUploadImageFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
+          <input
+            ref={sampleUploadInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              void handleUploadImageFiles(e.target.files, sampleTargetNodeRef.current);
+              e.target.value = '';
+            }}
+          />
+
+          <button
+            type="button"
+            onClick={() => setShowKnowledgeDrawer(true)}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium text-[#545956] hover:text-[#1A1D1C] hover:bg-black/[0.04] cursor-pointer"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            知识库
+          </button>
+
+          {!isQuickMode && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowSnapshotsDrawer(true);
+                void loadSnapshots();
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium text-[#545956] hover:text-[#1A1D1C] hover:bg-black/[0.04] cursor-pointer"
+            >
+              <History className="w-3.5 h-3.5" />
+              历史回滚
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleExportProposalBoard}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-[11.5px] font-medium cursor-pointer"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            导出提案板
+          </button>
+        </div>
+      </header>
+
+      {/* ==================== INFINITE VISUAL DOT-GRID CANVAS ==================== */}
+      <div
+        ref={viewportRef}
+        onPointerDown={handleCanvasPointerDown}
+        onPointerMove={handleCanvasPointerMove}
+        onPointerUp={handleCanvasPointerUp}
+        onWheel={handleCanvasWheel}
+        className={`flex-1 min-h-0 relative overflow-hidden ${
+          panDragRef.current ? 'cursor-grabbing' : pinMode ? 'cursor-crosshair' : 'cursor-grab'
+        }`}
+        style={{
+          backgroundColor: '#F3F1EC',
+          backgroundImage: 'radial-gradient(rgba(26,29,28,0.12) 1.15px, transparent 1.15px)',
+          backgroundSize: `${Math.round(22 * zoom)}px ${Math.round(22 * zoom)}px`,
+          backgroundPosition: `${pan.x}px ${pan.y}px`,
+        }}
+      >
+        {/* Subtle top-left quick stats & hint pill */}
+        <div className="absolute top-3 left-3.5 z-20 flex items-center gap-2 pointer-events-none">
+          <div className="pointer-events-auto inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/90 backdrop-blur-md border border-black/[0.07] shadow-xs text-[11px] text-[#545956]">
+            <span>画布节点 <strong className="text-[#1A1D1C]">{nodes.length}</strong></span>
+            {totalPinCount > 0 && (
+              <>
+                <span className="w-px h-3 bg-black/10" />
+                <span className="text-[#D97706] font-medium">待处理批注 {totalPinCount}</span>
+              </>
+            )}
+            <span className="w-px h-3 bg-black/10 hidden sm:inline" />
+            <span className="text-[#868B87] hidden sm:inline">
+              拖拽空白平移 · 按住 Shift 多选可跨图混搭 · 直接拖入本地图
+            </span>
+          </div>
+        </div>
+
+        {/* Pin mode active banner */}
+        {pinMode && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1A1D1C] text-white text-xs shadow-lg">
+            <MapPin className="w-3.5 h-3.5 text-[#FBBF24]" />
+            <span>请直接点击任意图片卡片上的具体位置扎钉批注</span>
+            <select
+              value={pinStage}
+              onChange={(e) => setPinStage(e.target.value as CanvasReviewPin['stage'])}
+              className="bg-white/15 text-white text-[11px] rounded-md px-1.5 py-0.5 outline-none"
+            >
+              <option value="公司初审" className="text-black">公司初审</option>
+              <option value="公司二审" className="text-black">公司二审</option>
+              <option value="博物馆初审" className="text-black">博物馆初审</option>
+              <option value="博物馆终审" className="text-black">博物馆终审</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => setPinMode(false)}
+              className="ml-1 px-2 py-0.5 rounded bg-white/15 hover:bg-white/25 text-[11px] cursor-pointer"
+            >
+              取消
+            </button>
+          </div>
+        )}
+
+        {/* World Space Transform Layer */}
+        <div
+          style={{
+            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+            transformOrigin: '0 0',
+          }}
+          className="absolute inset-0 pointer-events-none"
+        >
+          {/* SVG Bezier Connection Lineage Curves */}
+          <svg
+            width="6000"
+            height="6000"
+            className="absolute top-0 left-0 overflow-visible pointer-events-none"
+          >
+            {edges.map((edge) => {
+              const fromNode = nodes.find((n) => n.id === edge.from);
+              const toNode = nodes.find((n) => n.id === edge.to);
+              if (!fromNode || !toNode) return null;
+              const x1 = fromNode.x + fromNode.width;
+              const y1 = fromNode.y + 150;
+              const x2 = toNode.x;
+              const y2 = toNode.y + 150;
+              const cx = Math.max(60, Math.abs(x2 - x1) * 0.45);
+              const path = `M ${x1} ${y1} C ${x1 + cx} ${y1}, ${x2 - cx} ${y2}, ${x2} ${y2}`;
+              const isHighlighted = selectedIds.includes(edge.from) || selectedIds.includes(edge.to);
+              const midX = (x1 + x2) / 2;
+              const midY = (y1 + y2) / 2;
+              return (
+                <g key={edge.id}>
+                  <path
+                    d={path}
+                    fill="none"
+                    stroke={isHighlighted ? '#135B56' : '#C5BFB3'}
+                    strokeWidth={isHighlighted ? 2.4 : 1.7}
+                    strokeDasharray={edge.label === '混搭参考' ? '6 4' : undefined}
+                  />
+                  <circle cx={x2} cy={y2} r={4} fill={isHighlighted ? '#135B56' : '#B5AFA3'} />
+                  {edge.label && (
+                    <g transform={`translate(${midX}, ${midY})`}>
+                      <rect
+                        x={-36}
+                        y={-11}
+                        width={72}
+                        height={22}
+                        rx={11}
+                        fill="#FFFFFF"
+                        stroke={isHighlighted ? '#135B56' : '#DDD7CA'}
+                        strokeWidth={1}
+                      />
+                      <text
+                        x={0}
+                        y={4}
+                        textAnchor="middle"
+                        fontSize={10.5}
+                        fill={isHighlighted ? '#135B56' : '#6A6E6B'}
+                        fontWeight={600}
+                      >
+                        {edge.label.slice(0, 6)}
+                      </text>
+                    </g>
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+
+          {/* Canvas Cards */}
+          {nodes.map((node) => {
+            const isSel = selectedIds.includes(node.id);
+            const toggleSelect = (e: React.MouseEvent) => {
+              e.stopPropagation();
+              if (e.shiftKey) {
+                setSelectedIds((prev) =>
+                  prev.includes(node.id) ? prev.filter((id) => id !== node.id) : [...prev, node.id]
+                );
+              } else {
+                setSelectedIds([node.id]);
+              }
+            };
+
+            const startDragNode = (e: React.PointerEvent) => {
+              e.stopPropagation();
+              if (!selectedIds.includes(node.id) && !e.shiftKey) {
+                setSelectedIds([node.id]);
+              }
+              nodeDragRef.current = {
+                nodeId: node.id,
+                startClientX: e.clientX,
+                startClientY: e.clientY,
+                origX: node.x,
+                origY: node.y,
+              };
+            };
+
+            return (
+              <div
+                key={node.id}
+                onClick={toggleSelect}
+                style={{
+                  left: node.x,
+                  top: node.y,
+                  width: node.width,
+                }}
+                className={`absolute pointer-events-auto rounded-2xl bg-white transition-shadow ${
+                  node.isMaster
+                    ? isSel
+                      ? 'ring-2 ring-[#C8A35F] shadow-[0_14px_38px_rgba(200,163,95,0.28)]'
+                      : 'ring-2 ring-[#C8A35F]/75 shadow-[0_10px_28px_rgba(200,163,95,0.18)]'
+                    : isSel
+                      ? 'ring-2 ring-[#135B56] shadow-[0_14px_38px_rgba(19,91,86,0.18)]'
+                      : 'ring-1 ring-black/[0.08] shadow-[0_6px_22px_rgba(26,29,28,0.07)] hover:ring-black/20'
+                }`}
+              >
+                {/* Draggable Card Header */}
+                <div
+                  onPointerDown={startDragNode}
+                  className="px-3 py-2 border-b border-black/[0.06] flex items-center justify-between gap-2 cursor-move rounded-t-2xl bg-[#FAF9F6]"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <button
+                      type="button"
+                      title="勾选多选用于跨图混搭或生成提案板"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedIds((prev) =>
+                          prev.includes(node.id) ? prev.filter((id) => id !== node.id) : [...prev, node.id]
+                        );
+                      }}
+                      className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 cursor-pointer ${
+                        isSel ? 'bg-[#135B56] border-[#135B56] text-white' : 'border-black/20 bg-white'
+                      }`}
+                    >
+                      {isSel && <Check className="w-2.5 h-2.5" />}
+                    </button>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0 ${
+                        node.isMaster
+                          ? 'bg-[#FEF3C7] text-[#B45309]'
+                          : node.type === 'artifact'
+                            ? 'bg-[#1A1D1C] text-[#F6EBD4]'
+                            : node.type === 'dna'
+                              ? 'bg-[#135B56] text-white'
+                              : 'bg-[#E9F3F1] text-[#135B56]'
+                      }`}
+                    >
+                      {node.badge}
+                    </span>
+                    <span className="text-[11.5px] font-semibold text-[#1A1D1C] truncate">{node.title}</span>
+                  </div>
+
+                  {/* Quick hover actions on image cards */}
+                  {node.imageUrl && !node.loading && (
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        title="放大查看"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setLightboxImage({ src: node.imageUrl!, title: node.title });
+                        }}
+                        className="p-1 rounded hover:bg-black/5 text-[#6E7370] cursor-pointer"
+                      >
+                        <Maximize2 className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        title="星标沉淀到企业知识库"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onArchiveToKnowledge({
+                            id: `ka-${Date.now()}`,
+                            type: 'case',
+                            title: node.title,
+                            museum: task.museum,
+                            dynasty: task.dynasty,
+                            category: task.category,
+                            image: node.imageUrl!,
+                            prompt: node.prompt || `${task.title} · ${node.title}`,
+                            designPhilosophy: dnaNode?.dna?.culturalStory || task.brief,
+                            modelId: selectedModelId,
+                            author: currentUserName,
+                            department: '设计部',
+                            scope: 'department',
+                            tags: [task.dynasty, task.category, node.badge].filter(Boolean),
+                            reuseCount: 0,
+                            createdAt: new Date().toISOString().slice(0, 10),
+                          });
+                          onNotify(`已将「${node.title}」一键沉淀入企业知识库`);
+                        }}
+                        className="p-1 rounded hover:bg-black/5 text-[#B58E49] cursor-pointer"
+                      >
+                        <BookmarkPlus className="w-3 h-3" />
+                      </button>
+                      {node.type !== 'artifact' && !reviewOnlyMode && (
+                        <button
+                          type="button"
+                          title="从画布移除"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setNodes((prev) => prev.filter((x) => x.id !== node.id));
+                            setEdges((prev) => prev.filter((ed) => ed.from !== node.id && ed.to !== node.id));
+                            setSelectedIds((prev) => prev.filter((id) => id !== node.id));
+                          }}
+                          className="p-1 rounded hover:bg-[#FEF2F2] text-[#9CA3AF] hover:text-[#B91C1C] cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* ==================== BODY BY NODE TYPE ==================== */}
+                {/* 1. ARTIFACT DNA & 4 PROPOSAL CARDS */}
+                {node.type === 'dna' && node.dna && (
+                  <div className="p-3.5 space-y-3 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-bold text-[#1A1D1C] text-[13px]">{node.dna.artifactName}</div>
+                        <div className="text-[11px] text-[#7A7F7C] mt-0.5">{node.dna.dynasty} · {node.dna.silhouette}</div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={analyzingDna}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleAnalyzeArtifactDna();
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] text-[10.5px] font-semibold cursor-pointer shrink-0 disabled:opacity-50"
+                      >
+                        {analyzingDna ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                        {node.dna.analyzedByAi ? '重析基因' : 'AI 深度识图'}
+                      </button>
+                    </div>
+
+                    <p className="text-[11px] text-[#545956] leading-relaxed bg-[#FAF8F4] p-2 rounded-xl border border-black/[0.04]">
+                      {node.dna.culturalStory}
+                    </p>
+
+                    {/* Toggleable Motif DNA Chips */}
+                    <div>
+                      <div className="text-[10.5px] font-semibold text-[#6E7370] mb-1.5">
+                        核心纹样基因（点击开关，生图自动锚定）
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {node.dna.motifs.map((m) => {
+                          const active = node.dna!.activeMotifs.includes(m);
+                          return (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setNodes((prev) =>
+                                  prev.map((item) => {
+                                    if (item.id !== node.id || !item.dna) return item;
+                                    const next = item.dna.activeMotifs.includes(m)
+                                      ? item.dna.activeMotifs.filter((x) => x !== m)
+                                      : [...item.dna.activeMotifs, m];
+                                    return { ...item, dna: { ...item.dna, activeMotifs: next } };
+                                  })
+                                );
+                              }}
+                              className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium cursor-pointer transition-all ${
+                                active
+                                  ? 'bg-[#135B56] text-white'
+                                  : 'bg-[#F3F2EE] text-[#7A7F7C] line-through'
+                              }`}
+                            >
+                              {m}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Extracted Traditional Color Swatches */}
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {node.dna.colorPalette.map((c) => (
+                        <span
+                          key={`${c.name}-${c.hex}`}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#FAF8F4] border border-black/[0.06] text-[10px] text-[#545956]"
+                        >
+                          <span className="w-2.5 h-2.5 rounded-full border border-black/15" style={{ backgroundColor: c.hex }} />
+                          {c.name}
+                        </span>
+                      ))}
+                    </div>
+
+                    {/* 4 One-Click Cultural-Creative Direction Cards */}
+                    <div className="pt-1 border-t border-black/[0.06] space-y-1.5">
+                      <div className="text-[10.5px] font-semibold text-[#135B56] flex items-center gap-1">
+                        <Sparkles className="w-3 h-3" />
+                        点一下直接出高审美爆款成品（免写长提示词）
+                      </div>
+                      {node.dna.proposals.map((prop: ArtifactProposal, idx: number) => (
+                        <button
+                          key={prop.id}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const srcUrl = artifactNode?.imageUrl || task.artifactImage;
+                            if (!srcUrl) return;
+                            void spawnGeneratedNode({
+                              parentIds: [node.id],
+                              edgeLabel: prop.category.slice(0, 6),
+                              role: 'concept',
+                              title: prop.name,
+                              badge: prop.category.slice(0, 8),
+                              priceTier: prop.priceTier,
+                              prompt: prop.imagePrompt,
+                              referenceImageUrl: srcUrl,
+                              offsetIndex: idx,
+                              stageHint: 'concept',
+                            });
+                          }}
+                          className="w-full text-left p-2 rounded-xl border border-black/[0.08] hover:border-[#135B56] hover:bg-[#135B56]/[0.04] transition-all cursor-pointer group"
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-semibold text-[#1A1D1C] group-hover:text-[#135B56] text-[11.5px]">
+                              {prop.name}
+                            </span>
+                            <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-[#FAF3E3] text-[#9A712C] font-medium shrink-0">
+                              {prop.priceTier}
+                            </span>
+                          </div>
+                          <div className="text-[10.5px] text-[#6E7370] mt-0.5 line-clamp-2">{prop.hook}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* 2. CULTURAL NARRATIVE CARD */}
+                {node.type === 'narrative' && (
+                  <div className="p-3.5 text-xs space-y-2.5">
+                    {node.loading ? (
+                      <div className="py-10 flex flex-col items-center gap-2 text-[#135B56]">
+                        <Loader2 className="w-5 h-5 animate-spin" />
+                        <span>{node.loadingText}</span>
+                      </div>
+                    ) : node.errorText ? (
+                      <div className="py-6 text-center text-[#B91C1C]">{node.errorText}</div>
+                    ) : node.narrative ? (
+                      <>
+                        <div>
+                          <div className="text-[10px] font-semibold text-[#B58E49] uppercase">推荐雅致系列命名</div>
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {(node.narrative.seriesNames || []).map((nm) => (
+                              <span key={nm} className="px-2 py-0.5 rounded-md bg-[#FAF3E3] text-[#7A571A] font-semibold text-[11px]">
+                                {nm}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="bg-[#FAF8F4] p-2.5 rounded-xl text-[11px] leading-relaxed text-[#3C403E]">
+                          <strong>文物典故背书：</strong>{node.narrative.culturalOrigin}
+                        </div>
+                        <div className="text-[11px] leading-relaxed text-[#545956]">
+                          <strong>当代转译：</strong>{node.narrative.designTranslation}
+                        </div>
+                        <div className="space-y-1">
+                          {(node.narrative.sellingPoints || []).map((pt, i) => (
+                            <div key={i} className="text-[11px] text-[#135B56] flex items-start gap-1">
+                              <span>✦</span>
+                              <span>{pt}</span>
+                            </div>
+                          ))}
+                        </div>
+                        {node.narrative.socialCopy && (
+                          <div className="p-2 rounded-lg bg-[#F4F3EF] text-[10.5px] text-[#545956] leading-relaxed">
+                            <strong>种草文案：</strong>{node.narrative.socialCopy}
+                          </div>
+                        )}
+                      </>
+                    ) : null}
+                  </div>
+                )}
+
+                {/* 3. FACTORY PROOFING SPEC CARD */}
+                {node.type === 'proofing' && (
+                  <div className="p-3.5 text-xs space-y-2">
+                    {node.loading ? (
+                      <div className="py-10 flex flex-col items-center gap-2 text-[#135B56]">
+                        <Loader2 className="w-5 h-5 animate-spin" />
+                        <span>{node.loadingText}</span>
+                      </div>
+                    ) : node.errorText ? (
+                      <div className="py-6 text-center text-[#B91C1C]">{node.errorText}</div>
+                    ) : node.proofing ? (
+                      <>
+                        <div className="font-bold text-[#1A1D1C] text-[12.5px]">{node.proofing.title}</div>
+                        <div className="space-y-1.5 text-[11px] text-[#4C514E]">
+                          <div><strong>参考尺寸：</strong>{node.proofing.dimensions}</div>
+                          <div><strong>材质标准：</strong>{node.proofing.materialSpec}</div>
+                          <div><strong>表面工艺：</strong>{node.proofing.surfaceCraft}</div>
+                          <div><strong>色号要求：</strong>{node.proofing.colorStandard}</div>
+                          <div><strong>包装刀模：</strong>{node.proofing.packagingSpec}</div>
+                        </div>
+                        <div className="pt-1.5 border-t border-black/[0.06] space-y-1">
+                          <div className="text-[10.5px] font-semibold text-[#135B56]">首样验收核查清单：</div>
+                          {(node.proofing.qcChecklist || []).map((item, i) => (
+                            <div key={i} className="text-[10.5px] text-[#545956]">☐ {item}</div>
+                          ))}
+                        </div>
+                        <div className="text-[10px] text-[#B45309] bg-[#FEF3C7]/60 px-2 py-1 rounded">
+                          注：AI 辅助工艺说明不代替工程图纸，尺寸公差须由工艺师与工厂实测确认。
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
+                )}
+
+                {/* 4. ARTIFACT & DESIGN IMAGE CARDS */}
+                {(node.type === 'artifact' || node.type === 'image') && (
+                  <div className="p-2">
+                    <div
+                      onClick={(e) => {
+                        if (!pinMode || !node.imageUrl) return;
+                        e.stopPropagation();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const xPct = Math.max(4, Math.min(96, ((e.clientX - rect.left) / rect.width) * 100));
+                        const yPct = Math.max(4, Math.min(96, ((e.clientY - rect.top) / rect.height) * 100));
+                        setPendingPinDraft({ nodeId: node.id, xPct, yPct, content: '' });
+                      }}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        if (node.imageUrl && !pinMode) {
+                          setPointEditModal({ node });
+                        }
+                      }}
+                      className="relative w-full aspect-square rounded-xl overflow-hidden bg-[#ECEAE4] flex items-center justify-center"
+                    >
+                      {node.loading ? (
+                        <div className="flex flex-col items-center gap-2 text-[#135B56] px-4 text-center">
+                          <Loader2 className="w-6 h-6 animate-spin" />
+                          <span className="text-xs font-medium">{node.loadingText || 'AI 正在生成中...'}</span>
+                        </div>
+                      ) : node.errorText ? (
+                        <div className="p-4 text-center space-y-2">
+                          <div className="text-xs font-semibold text-[#B91C1C]">生成未成功</div>
+                          <div className="text-[10.5px] text-[#6B7280] line-clamp-4">{node.errorText}</div>
+                        </div>
+                      ) : node.imageUrl ? (
+                        <img
+                          src={node.imageUrl}
+                          alt={node.title}
+                          draggable={false}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : null}
+
+                      {/* Figma-Style Review Pins directly on image */}
+                      {(node.pins || []).map((pin, idx) => (
+                        <button
+                          key={pin.id}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setActivePinPopover({ nodeId: node.id, pin });
+                          }}
+                          style={{ left: `${pin.xPct}%`, top: `${pin.yPct}%` }}
+                          className={`absolute -translate-x-1/2 -translate-y-1/2 w-6 h-6 rounded-full text-[10px] font-bold flex items-center justify-center shadow-md ring-2 ring-white cursor-pointer transition-transform hover:scale-110 ${
+                            pin.resolved ? 'bg-[#10B981] text-white' : 'bg-[#F59E0B] text-white'
+                          }`}
+                        >
+                          {idx + 1}
+                        </button>
+                      ))}
+
+                      {node.isFinalApproved && (
+                        <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#135B56] text-white text-[10px] font-semibold shadow-sm">
+                          <CheckCircle2 className="w-3 h-3" />
+                          终审定稿
+                        </span>
+                      )}
+                      {node.priceTier && (
+                        <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-black/65 backdrop-blur-xs text-[#F6EBD4] text-[10px] font-medium">
+                          {node.priceTier}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Footer quick tags on image card */}
+                    {node.imageUrl && !node.loading && (
+                      <div className="mt-2 px-1 flex items-center justify-between gap-1 text-[10.5px] text-[#7A7F7C]">
+                        <span className="truncate">{node.modelLabel || '已锚定原图基因'}</span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {node.beforeUrl && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setCompareModalPair({
+                                  left: { ...node, title: '修改前 / 原参考', imageUrl: node.beforeUrl },
+                                  right: node,
+                                });
+                              }}
+                              className="hover:text-[#135B56] font-medium cursor-pointer"
+                            >
+                              对照
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleQuickExportPsd(node);
+                            }}
+                            className="hover:text-[#135B56] font-medium cursor-pointer"
+                          >
+                            PSD
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* ==================== FLOATING CONTEXT ACTION BAR (LOVART / FIGMA MAGIC) ==================== */}
+        {selectedNodes.length > 0 && (
+          <div className="absolute bottom-[82px] left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-2 py-1.5 rounded-2xl bg-[#1A1D1C]/95 text-white shadow-[0_14px_38px_rgba(0,0,0,0.28)] backdrop-blur-md border border-white/10">
+            {selectedNodes.length >= 2 ? (
+              /* MULTI-SELECT ACTION BAR */
+              <>
+                <span className="px-2 text-[11px] text-white/70">已选 {selectedNodes.length} 张</span>
+                <button
+                  type="button"
+                  onClick={() => void handleMultiCardFusion()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#135B56] hover:bg-[#19726C] text-xs font-semibold cursor-pointer"
+                >
+                  <Wand2 className="w-3.5 h-3.5" />
+                  跨图混搭融图
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSpawnNarrativeOrProofing('pitch')}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#FBBF24]" />
+                  AI 文化叙事
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportProposalBoard}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  生成馆长提案板
+                </button>
+                {selectedNodes.filter((n) => n.imageUrl).length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const imgs = selectedNodes.filter((n) => n.imageUrl);
+                      setCompareModalPair({ left: imgs[0], right: imgs[1] });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer"
+                  >
+                    <Columns2 className="w-3.5 h-3.5" />
+                    并排对比
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleTidySelectedOrAll}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer"
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  对齐
+                </button>
+              </>
+            ) : primarySelected?.imageUrl ? (
+              /* SINGLE IMAGE CARD 6 SUPERPOWERS BAR */
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleExplodeSeriesMatrix(primarySelected)}
+                  title="一器生万物：一键裂变出同一视觉基因的茶具/冰箱贴/丝巾/礼盒整套系列"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#135B56] hover:bg-[#19726C] text-xs font-semibold cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#FBBF24]" />
+                  裂变全系列
+                </button>
+
+                {/* Pattern / Lineart Popover */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setOpenMenu((m) => (m === 'pattern' ? 'none' : 'pattern'))}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer"
+                  >
+                    <Grid className="w-3.5 h-3.5 text-[#5EEAD4]" />
+                    纹样 / 线稿
+                  </button>
+                  {openMenu === 'pattern' && (
+                    <div className="absolute bottom-11 left-0 w-[230px] rounded-2xl bg-white text-[#1A1D1C] shadow-2xl border border-black/10 p-1.5 space-y-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleExtractLineartOrPattern(primarySelected, 'lineart')}
+                        className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#F4F3EF] cursor-pointer"
+                      >
+                        <div className="text-xs font-semibold">提取高精度白描线稿</div>
+                        <div className="text-[10px] text-[#7A7F7C]">纯白底闭合黑线，可导 PSD/手绘</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleExtractLineartOrPattern(primarySelected, 'pattern')}
+                        className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#F4F3EF] cursor-pointer"
+                      >
+                        <div className="text-xs font-semibold">AI 扒取平面纹样 + 四方样机</div>
+                        <div className="text-[10px] text-[#7A7F7C]">拉平花纹，实时贴丝巾/礼盒/杯身</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenMenu('none');
+                          setPatternModalNode(primarySelected);
+                        }}
+                        className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#E9F3F1] text-[#135B56] cursor-pointer"
+                      >
+                        <div className="text-xs font-semibold">直接用此图做四方连续样机</div>
+                        <div className="text-[10px] text-[#545956]">本地秒出丝巾/茶杯/帆布袋/手机壳</div>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Craft Material Fitting Room Popover */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setOpenMenu((m) => (m === 'material' ? 'none' : 'material'))}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer"
+                  >
+                    <Palette className="w-3.5 h-3.5 text-[#FCD34D]" />
+                    材质试衣间
+                  </button>
+                  {openMenu === 'material' && (
+                    <div className="absolute bottom-11 left-0 w-[290px] rounded-2xl bg-white text-[#1A1D1C] shadow-2xl border border-black/10 p-3 space-y-2.5">
+                      <div className="text-xs font-bold">锁死当前器型，同屏试穿多种工艺材质</div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {CRAFT_MATERIALS.map((mat) => {
+                          const checked = pickedMaterials.includes(mat.id);
+                          return (
+                            <button
+                              key={mat.id}
+                              type="button"
+                              onClick={() =>
+                                setPickedMaterials((prev) =>
+                                  prev.includes(mat.id) ? prev.filter((x) => x !== mat.id) : [...prev, mat.id].slice(0, 4)
+                                )
+                              }
+                              className={`p-2 rounded-xl border text-left cursor-pointer transition-all ${
+                                checked ? 'border-[#135B56] bg-[#135B56]/[0.06]' : 'border-black/10 hover:border-black/25'
+                              }`}
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: mat.swatch }} />
+                                <span className="text-[11px] font-semibold truncate">{mat.name}</span>
+                              </div>
+                              <div className="text-[9.5px] text-[#868B87] mt-0.5">{mat.tier}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={pickedMaterials.length === 0}
+                        onClick={() => void handleRunMaterialFitting(primarySelected)}
+                        className="w-full py-2 rounded-xl bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold cursor-pointer disabled:opacity-45"
+                      >
+                        一键试穿所选 {pickedMaterials.length} 种材质
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Point & Edit */}
+                <button
+                  type="button"
+                  onClick={() => setPointEditModal({ node: primarySelected })}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer"
+                >
+                  <Target className="w-3.5 h-3.5 text-[#93C5FD]" />
+                  指哪改哪
+                </button>
+
+                {/* Scene, Deepen & Production Popover */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setOpenMenu((m) => (m === 'scene_land' ? 'none' : 'scene_land'))}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer"
+                  >
+                    <Package className="w-3.5 h-3.5 text-[#FDBA74]" />
+                    展陈与落地
+                  </button>
+                  {openMenu === 'scene_land' && (
+                    <div className="absolute bottom-11 right-0 w-[245px] rounded-2xl bg-white text-[#1A1D1C] shadow-2xl border border-black/10 p-1.5 space-y-0.5">
+                      <div className="px-2.5 py-1 text-[10px] font-semibold text-[#9CA3AF]">卖相展示与氛围实拍</div>
+                      <button
+                        type="button"
+                        onClick={() => void handleSpawnDerivedView(primarySelected, 'exhibition')}
+                        className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
+                      >
+                        🏛️ 放进博物馆展柜 / 茶席氛围
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSpawnDerivedView(primarySelected, 'model_wear')}
+                        className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
+                      >
+                        ✨ 模特佩戴 / 手持实拍种草图
+                      </button>
+                      <div className="my-1 border-t border-black/[0.06]" />
+                      <div className="px-2.5 py-1 text-[10px] font-semibold text-[#9CA3AF]">同源深化与工厂打样</div>
+                      <button
+                        type="button"
+                        onClick={() => void handleSpawnDerivedView(primarySelected, 'multiview')}
+                        className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
+                      >
+                        📐 同源多视角三视图
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSpawnDerivedView(primarySelected, 'exploded')}
+                        className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
+                      >
+                        🧩 结构拆分爆炸图
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSpawnDerivedView(primarySelected, 'packaging')}
+                        className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
+                      >
+                        🎁 配套特种纸烫金礼盒
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSpawnNarrativeOrProofing('proofing')}
+                        className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
+                      >
+                        📋 AI 起草工厂打样工艺单
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenMenu('none');
+                          sampleTargetNodeRef.current = primarySelected;
+                          sampleUploadInputRef.current?.click();
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
+                      >
+                        📷 上传工厂首样与定稿并排验收
+                      </button>
+                      <div className="my-1 border-t border-black/[0.06]" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenMenu('none');
+                          setLayoutModalNode(primarySelected);
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#E9F3F1] text-[#135B56] font-semibold text-xs cursor-pointer flex items-center gap-1.5"
+                      >
+                        <LayoutTemplate className="w-3.5 h-3.5" />
+                        精修排版画布（去白底/真分层PSD）
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <span className="h-4 w-px bg-white/15 mx-0.5" />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (reviewOnlyMode) {
+                      onNotify('只读审阅模式下不可变更主基准');
+                      return;
+                    }
+                    setNodes((prev) =>
+                      prev.map((n) => ({
+                        ...n,
+                        isMaster: n.id === primarySelected.id,
+                        badge: n.id === primarySelected.id ? '主基准 ★' : n.badge === '主基准 ★' ? '创意方案' : n.badge,
+                      }))
+                    );
+                    onNotify(`已将「${primarySelected.title}」锚定为本项目视觉主基准`);
+                  }}
+                  title="锁定为视觉主基准"
+                  className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs cursor-pointer ${
+                    primarySelected.isMaster ? 'bg-[#C8A35F]/25 text-[#FCD34D]' : 'hover:bg-white/10'
+                  }`}
+                >
+                  <Star className="w-3.5 h-3.5" />
+                  基准
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPinMode((v) => !v)}
+                  title="Figma 式在图片具体位置扎钉留批注"
+                  className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs cursor-pointer ${
+                    pinMode ? 'bg-[#F59E0B] text-white' : 'hover:bg-white/10'
+                  }`}
+                >
+                  <MapPin className="w-3.5 h-3.5" />
+                  批注
+                </button>
+              </>
+            ) : null}
+          </div>
+        )}
+
+        {/* ==================== BOTTOM-CENTER FLOATING LOVART AI COMMAND DOCK ==================== */}
+        <div className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-30 w-[min(740px,calc(100%-32px))]">
+          <div className="bg-white/95 backdrop-blur-md rounded-2xl shadow-[0_12px_36px_rgba(26,29,28,0.14)] border border-black/[0.09] px-3 py-2 flex items-center gap-2">
+            {/* Selected Anchor Chip */}
+            <div className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-xl bg-[#FAF8F4] border border-black/[0.07] text-[11px] text-[#545956] shrink-0 max-w-[190px]">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#135B56] shrink-0" />
+              <span className="truncate">
+                {selectedNodes.length >= 2
+                  ? `混搭 ${selectedNodes.length} 张图`
+                  : primarySelected
+                    ? `锚定: ${primarySelected.title.slice(0, 10)}`
+                    : '全局文物基因'}
+              </span>
+            </div>
+
+            <input
+              type="text"
+              value={commandInput}
+              onChange={(e) => setCommandInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleRunFreeformCommand();
+              }}
+              placeholder={
+                selectedNodes.length >= 2
+                  ? '输入混搭想法（如：取图1的龙纹配色，融合图2的极简杯型结构）...'
+                  : '说大白话即可创作（如：把这件文物做成百元伴手礼冰箱贴 / 写一份馆长汇报命名文案）...'
+              }
+              className="flex-1 bg-transparent text-xs sm:text-[13px] text-[#1A1D1C] placeholder:text-[#9CA3AF] outline-none"
+            />
+
+            <button
+              type="button"
+              disabled={!commandInput.trim() || isCommandRunning}
+              onClick={() => void handleRunFreeformCommand()}
+              className="w-8 h-8 rounded-xl bg-[#135B56] hover:bg-[#0F4945] text-white flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40 transition-colors"
+            >
+              {isCommandRunning ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowUp className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+
+        {/* ==================== BOTTOM-RIGHT ZOOM & VIEW CONTROLS ==================== */}
+        <div className="absolute bottom-4 right-4 z-20 flex items-center gap-1 bg-white/90 backdrop-blur-md rounded-xl border border-black/[0.08] shadow-sm p-1 text-[11px] text-[#545956]">
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Number(Math.max(0.32, z - 0.12).toFixed(2)))}
+            className="w-7 h-7 rounded-lg hover:bg-black/5 flex items-center justify-center cursor-pointer"
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
+          <span className="w-10 text-center font-mono text-[11px]">{Math.round(zoom * 100)}%</span>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Number(Math.min(1.65, z + 0.12).toFixed(2)))}
+            className="w-7 h-7 rounded-lg hover:bg-black/5 flex items-center justify-center cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+          </button>
+          <span className="w-px h-4 bg-black/10 mx-0.5" />
+          <button
+            type="button"
+            title="全景适应画布"
+            onClick={handleFitAll}
+            className="px-2 h-7 rounded-lg hover:bg-black/5 flex items-center gap-1 cursor-pointer"
+          >
+            <Expand className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">全景</span>
+          </button>
+          <button
+            type="button"
+            title="整齐排布所有卡片"
+            onClick={handleTidySelectedOrAll}
+            className="px-2 h-7 rounded-lg hover:bg-black/5 flex items-center gap-1 cursor-pointer"
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {/* Drag-over local image file overlay */}
+        {isDragOverFile && (
+          <div className="absolute inset-0 z-40 bg-[#135B56]/12 border-2 border-dashed border-[#135B56] flex items-center justify-center pointer-events-none">
+            <div className="px-6 py-4 rounded-2xl bg-white shadow-xl flex items-center gap-3 text-sm font-semibold text-[#135B56]">
+              <Upload className="w-5 h-5" />
+              松手将文物图 / 爆款参考图 / 工厂实物图直接放入自由画布
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ==================== POPOVER: CREATE NEW REVIEW PIN ==================== */}
+      {pendingPinDraft && (
+        <div className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4">
+          <div className="w-full max-w-[380px] bg-white rounded-2xl shadow-2xl border border-black/10 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-[#1A1D1C] flex items-center gap-1.5">
+                <MapPin className="w-4 h-4 text-[#F59E0B]" />
+                添加「{pinStage}」图钉批注
+              </span>
+              <button
+                type="button"
+                onClick={() => setPendingPinDraft(null)}
+                className="p-1 rounded hover:bg-black/5 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <textarea
+              rows={3}
+              autoFocus
+              value={pendingPinDraft.content}
+              onChange={(e) => setPendingPinDraft({ ...pendingPinDraft, content: e.target.value })}
+              placeholder="写下此处修改建议（例如：此处龙纹鳞片再清晰些，釉色偏冷建议调暖）..."
+              className="w-full p-2.5 rounded-xl border border-black/15 text-xs outline-none focus:border-[#135B56]"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingPinDraft(null)}
+                className="px-3 py-1.5 rounded-lg text-xs text-[#6B7280] hover:bg-black/5 cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveNewPin}
+                className="px-4 py-1.5 rounded-lg bg-[#135B56] text-white text-xs font-semibold cursor-pointer"
+              >
+                确认扎钉
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== POPOVER: VIEW & ACT ON EXISTING REVIEW PIN ==================== */}
+      {activePinPopover && (
+        <div className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4">
+          <div className="w-full max-w-[400px] bg-white rounded-2xl shadow-2xl border border-black/10 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="px-2 py-0.5 rounded-md bg-[#FEF3C7] text-[#B45309] text-[11px] font-semibold">
+                {activePinPopover.pin.stage} · {activePinPopover.pin.author}
+              </span>
+              <button
+                type="button"
+                onClick={() => setActivePinPopover(null)}
+                className="p-1 rounded hover:bg-black/5 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-[#1A1D1C] leading-relaxed bg-[#FAF8F4] p-3 rounded-xl">
+              {activePinPopover.pin.content}
+            </p>
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setNodes((prev) =>
+                    prev.map((n) =>
+                      n.id === activePinPopover.nodeId
+                        ? {
+                            ...n,
+                            pins: (n.pins || []).map((p) =>
+                              p.id === activePinPopover.pin.id ? { ...p, resolved: !p.resolved } : p
+                            ),
+                          }
+                        : n
+                    )
+                  );
+                  setActivePinPopover(null);
+                  onNotify('已更新批注解决状态');
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-black/12 text-xs text-[#1A1D1C] hover:bg-[#FAF8F4] cursor-pointer"
+              >
+                <ClipboardCheck className="w-3.5 h-3.5 text-[#135B56]" />
+                {activePinPopover.pin.resolved ? '重新打开' : '标记已修改'}
+              </button>
+              {!reviewOnlyMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = nodes.find((n) => n.id === activePinPopover.nodeId);
+                    const content = activePinPopover.pin.content;
+                    setActivePinPopover(null);
+                    if (target) setPointEditModal({ node: target, initialPrompt: content });
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  一键按批注 AI 改稿
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: SEAMLESS PATTERN & REAL CARRIER MOCKUP ==================== */}
+      {patternModalNode?.imageUrl && (
+        <PatternMockupModal
+          sourceImageUrl={patternModalNode.imageUrl}
+          sourceTitle={patternModalNode.title}
+          paletteHexes={(dnaNode?.dna?.colorPalette || []).map((c) => c.hex)}
+          reviewOnlyMode={reviewOnlyMode}
+          onAddMockupToCanvas={(imgUrl, title) => {
+            const pos = computeChildPosition(patternModalNode, 0);
+            const nid = `node-pat-${Date.now()}`;
+            setNodes((prev) => [
+              ...prev,
+              {
+                id: nid,
+                type: 'image',
+                role: 'pattern',
+                title,
+                badge: '纹样样机',
+                x: pos.x,
+                y: pos.y,
+                width: 300,
+                imageUrl: imgUrl,
+                beforeUrl: patternModalNode.imageUrl,
+                pins: [],
+              },
+            ]);
+            setEdges((prev) => [
+              ...prev,
+              { id: `e-pat-${patternModalNode.id}-${nid}`, from: patternModalNode.id, to: nid, label: '实物贴图' },
+            ]);
+            persistImageIntoTask(imgUrl, title, 'pattern', `四方连续纹样样机：${title}`, false);
+            setSelectedIds([nid]);
+            onNotify(`已将「${title}」贴入自由画布！`);
+          }}
+          onClose={() => setPatternModalNode(null)}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* ==================== MODAL: POINT-AND-EDIT (指哪改哪) ==================== */}
+      {pointEditModal?.node.imageUrl && (
+        <PointEditModal
+          taskId={task.id}
+          sourceImageUrl={pointEditModal.node.imageUrl}
+          sourceTitle={pointEditModal.node.title}
+          modelId={selectedModelId}
+          modelVersion={selectedSubModelName || undefined}
+          initialInstruction={pointEditModal.initialPrompt}
+          onResultReady={(newUrl, title, prompt) => {
+            const src = pointEditModal.node;
+            const pos = computeChildPosition(src, 0);
+            const nid = `node-edit-${Date.now()}`;
+            setNodes((prev) => [
+              ...prev,
+              {
+                id: nid,
+                type: 'image',
+                role: 'edited',
+                title,
+                badge: '局部精修',
+                x: pos.x,
+                y: pos.y,
+                width: 300,
+                imageUrl: newUrl,
+                beforeUrl: src.imageUrl,
+                prompt,
+                pins: [],
+              },
+            ]);
+            setEdges((prev) => [
+              ...prev,
+              { id: `e-ed-${src.id}-${nid}`, from: src.id, to: nid, label: '局部精修' },
+            ]);
+            persistImageIntoTask(newUrl, title, 'edited', prompt, false);
+            setSelectedIds([nid]);
+            onNotify(`局部改稿完成，已作为新版本连线贴在「${src.title}」右侧！`);
+          }}
+          onClose={() => setPointEditModal(null)}
+          onNotify={onNotify}
+          onAiCallCompleted={onAiCallCompleted}
+        />
+      )}
+
+      {/* ==================== MODAL: FABRIC.JS RETOUCH, LAYOUT & LAYERED PSD ==================== */}
+      {layoutModalNode?.imageUrl && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3">
+          <div className="w-full h-full max-w-[1320px] max-h-[92vh] bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-black/15">
+            <div className="h-10 px-3.5 bg-[#1A1D1C] text-white flex items-center justify-between text-xs shrink-0">
+              <span className="flex items-center gap-1.5 font-semibold">
+                <Layers className="w-3.5 h-3.5 text-[#5EEAD4]" />
+                精修与排版画布 · 去白底 / 调色 / 印章 / 导出真分层 PSD
+              </span>
+              <button
+                type="button"
+                onClick={() => setLayoutModalNode(null)}
+                className="px-2 py-0.5 rounded bg-white/15 hover:bg-white/25 cursor-pointer"
+              >
+                返回自由画布
+              </button>
+            </div>
+            <div className="flex-1 min-h-0">
+              <CanvaLayoutPanel
+                task={task}
+                initialImageUrl={layoutModalNode.imageUrl}
+                initialTitle={layoutModalNode.title}
+                reviewOnlyMode={reviewOnlyMode}
+                onSaveBackToProject={(newUrl, title) => {
+                  const pos = computeChildPosition(layoutModalNode, 0);
+                  const nid = `node-lay-${Date.now()}`;
+                  setNodes((prev) => [
+                    ...prev,
+                    {
+                      id: nid,
+                      type: 'image',
+                      role: 'edited',
+                      title,
+                      badge: '精修排版',
+                      x: pos.x,
+                      y: pos.y,
+                      width: 300,
+                      imageUrl: newUrl,
+                      beforeUrl: layoutModalNode.imageUrl,
+                      pins: [],
+                    },
+                  ]);
+                  setEdges((prev) => [
+                    ...prev,
+                    { id: `e-lay-${layoutModalNode.id}-${nid}`, from: layoutModalNode.id, to: nid, label: '排版定稿' },
+                  ]);
+                  persistImageIntoTask(newUrl, title, 'edited', title, false);
+                  setLayoutModalNode(null);
+                  setSelectedIds([nid]);
+                }}
+                onNotify={onNotify}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: SIDE-BY-SIDE & SLIDER COMPARISON ==================== */}
+      {compareModalPair && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-[920px] bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col">
+            <div className="h-12 px-4 border-b border-black/[0.07] flex items-center justify-between">
+              <span className="text-xs font-bold text-[#1A1D1C]">
+                并排与滑块对照：{compareModalPair.left.title} ↔ {compareModalPair.right.title}
+              </span>
+              <button
+                type="button"
+                onClick={() => setCompareModalPair(null)}
+                className="p-1.5 rounded-lg hover:bg-black/5 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 bg-[#ECEAE4] grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-[#545956]">{compareModalPair.left.title}</div>
+                <img
+                  src={compareModalPair.left.imageUrl}
+                  alt={compareModalPair.left.title}
+                  className="w-full aspect-square object-cover rounded-xl shadow border border-black/10 bg-white"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-[#135B56]">{compareModalPair.right.title}</div>
+                <div className="relative w-full aspect-square rounded-xl overflow-hidden shadow border border-black/10 bg-white">
+                  <img
+                    src={compareModalPair.right.imageUrl}
+                    alt={compareModalPair.right.title}
+                    className="w-full h-full object-cover"
+                  />
+                  <div
+                    style={{ clipPath: `inset(0 ${100 - compareSlider}% 0 0)` }}
+                    className="absolute inset-0"
+                  >
+                    <img
+                      src={compareModalPair.left.imageUrl}
+                      alt="before"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div
+                    style={{ left: `${compareSlider}%` }}
+                    className="absolute top-0 bottom-0 w-0.5 bg-white shadow"
+                  />
+                </div>
+                <div className="flex items-center gap-2 pt-1 text-[11px] text-[#545956]">
+                  <span>左图</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={compareSlider}
+                    onChange={(e) => setCompareSlider(Number(e.target.value))}
+                    className="flex-1 accent-[#135B56] cursor-pointer"
+                  />
+                  <span>右图</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== DRAWER: KNOWLEDGE PICKER ==================== */}
+      {showKnowledgeDrawer && (
+        <KnowledgePickerDrawer
+          open={showKnowledgeDrawer}
+          assets={existingKnowledge}
+          currentTaskTitle={task.title}
+          currentCanvasImage={primarySelected?.imageUrl || artifactNode?.imageUrl || task.artifactImage}
+          onClose={() => setShowKnowledgeDrawer(false)}
+          onOpenFullKnowledge={() => {
+            setShowKnowledgeDrawer(false);
+            onJumpToKnowledge();
+          }}
+          onImport={(asset: KnowledgeAsset, _mode: KnowledgeImportMode) => {
+            const pos = computeChildPosition(primarySelected || artifactNode || null, 0);
+            const nid = `node-kb-${Date.now()}`;
+            setNodes((prev) => [
+              ...prev,
+              {
+                id: nid,
+                type: 'image',
+                role: 'reference',
+                title: `知识库 · ${asset.title}`,
+                badge: '灵感参考',
+                x: pos.x,
+                y: pos.y,
+                width: 280,
+                imageUrl: asset.image,
+                prompt: asset.prompt,
+                pins: [],
+              },
+            ]);
+            setSelectedIds([nid]);
+            setShowKnowledgeDrawer(false);
+            onNotify(`已将知识库案例「${asset.title}」放入画布！按住 Shift 选中它和文物图即可跨图混搭融图`);
+          }}
+        />
+      )}
+
+      {/* ==================== DRAWER: VERSION SNAPSHOTS ROLLBACK ==================== */}
+      {showSnapshotsDrawer && (
+        <div className="fixed inset-0 z-50 bg-black/35 flex justify-end">
+          <div className="w-full max-w-[380px] bg-white h-full shadow-2xl flex flex-col">
+            <div className="h-12 px-4 border-b border-black/[0.08] flex items-center justify-between">
+              <span className="text-xs font-bold text-[#1A1D1C]">项目历史快照与一键回滚</span>
+              <button
+                type="button"
+                onClick={() => setShowSnapshotsDrawer(false)}
+                className="p-1 rounded hover:bg-black/5 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-2">
+              {loadingSnapshots ? (
+                <div className="py-12 text-center text-xs text-[#868B87]">加载历史版本中...</div>
+              ) : snapshots.length === 0 ? (
+                <div className="py-12 text-center text-xs text-[#868B87]">暂无历史快照，每次保存更新将自动留档</div>
+              ) : (
+                snapshots.map((s) => (
+                  <div key={s.id} className="p-3 rounded-xl border border-black/[0.08] bg-[#FAF9F6] flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[#1A1D1C] truncate">v{s.rev} · {s.actionLabel}</div>
+                      <div className="text-[10.5px] text-[#868B87]">{s.operatorName} · {s.createdAt}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!window.confirm('确认回滚至该历史快照？当前状态会自动备份。')) return;
+                        try {
+                          const res = await api.rollbackTaskSnapshot(task.id, s.id);
+                          onUpdateTask(res.task);
+                          const rebuilt = buildInitialCanvasFromTask(res.task);
+                          setNodes(rebuilt.nodes);
+                          setEdges(rebuilt.edges);
+                          setShowSnapshotsDrawer(false);
+                          onNotify('已回滚至所选历史快照并刷新画布');
+                        } catch (err) {
+                          onNotify(err instanceof Error ? err.message : '回滚失败');
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-black/12 hover:border-[#135B56] text-[11px] font-medium cursor-pointer shrink-0"
+                    >
+                      回滚
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== LIGHTBOX ==================== */}
+      {lightboxImage && (
+        <ImageLightbox
+          src={lightboxImage.src}
+          title={lightboxImage.title}
+          onClose={() => setLightboxImage(null)}
+        />
+      )}
+    </div>
+  );
+};

@@ -23,8 +23,10 @@ import {
 } from './crypto.mjs';
 import {
   executeLiveAgentOrchestrate,
+  executeLiveArtifactDna,
   executeLiveArtifactVision,
   executeLiveChat,
+  executeLiveCulturalNarrative,
   executeLiveImageGeneration,
   executeLiveInpaint,
   executeLiveVisionDetectLayers,
@@ -1854,6 +1856,112 @@ app.post('/api/ai/detect-parts', requireAuth, async (req, res) => {
     res.json({ ok: true, parts, clickedPart, modelUsed: detected?.modelUsed, latencyMs });
   } catch (err) {
     res.status(502).json({ error: err?.message || 'AI 物体识别失败，请稍后重试' });
+  }
+});
+
+// 0.7 Multimodal Artifact DNA Deconstruction + 4 Actionable Cultural-Creative Proposals
+app.post('/api/ai/artifact-dna', requireAuth, async (req, res) => {
+  const { taskId = '', imageUrl = '', artifactName = '', museum = '', modelId = 'chatgpt', modelVersion } = req.body || {};
+  const started = Date.now();
+  if (!imageUrl) return res.status(400).json({ error: '缺少文物图片地址' });
+
+  const resolved = resolveVisionLlmProvider(req.user.id, modelId, modelVersion);
+  if (!resolved?.activeKey) {
+    return res.status(400).json({ error: '请先在「模型中心」配置支持视觉的大模型 Key' });
+  }
+  const guardErr = enforceModelEnabledAndQuota(req, resolved);
+  if (guardErr) return res.status(guardErr.status).json({ error: guardErr.error });
+
+  const imgBuf = readLocalAssetBuffer(imageUrl);
+  if (!imgBuf) return res.status(404).json({ error: '无法读取文物原图文件' });
+  const mime = /\.png($|\?)/i.test(imageUrl) ? 'image/png' : /\.webp($|\?)/i.test(imageUrl) ? 'image/webp' : 'image/jpeg';
+
+  try {
+    const result = await executeLiveArtifactDna({
+      resolved,
+      imageBuffer: imgBuf,
+      mimeType: mime,
+      artifactName,
+      museum,
+    });
+    const latencyMs = Date.now() - started;
+    recordAiCallLog({
+      userId: req.user.id,
+      userName: req.user.name,
+      taskId,
+      taskTitle: artifactName || '文物基因解构',
+      action: '文物基因解构与爆款企划',
+      modelId: resolved.model.id,
+      keySource: resolved.keySource || 'company',
+      executionMode: 'live',
+      status: 'success',
+      latencyMs,
+      promptSummary: `解构文物基因：${artifactName || imageUrl}`,
+      errorMessage: '',
+    });
+    res.json({ ok: true, dna: result.dna, modelUsed: result.modelUsed, latencyMs });
+  } catch (err) {
+    res.status(502).json({ error: err?.message || '文物基因解析失败，请稍后重试' });
+  }
+});
+
+// 0.8 Cultural Storytelling Pitch & Factory Proofing Spec Generator
+app.post('/api/ai/cultural-narrative', requireAuth, async (req, res) => {
+  const {
+    taskId = '',
+    mode = 'pitch',
+    imageUrl = '',
+    taskTitle = '',
+    museum = '',
+    artifactName = '',
+    dynasty = '',
+    materials = '',
+    selectedCardTitles = [],
+    modelId = 'chatgpt',
+    modelVersion,
+  } = req.body || {};
+  const started = Date.now();
+  const resolved = resolveVisionLlmProvider(req.user.id, modelId, modelVersion);
+  if (!resolved?.activeKey) {
+    return res.status(400).json({ error: '请先在「模型中心」配置可用大模型 Key' });
+  }
+  const guardErr = enforceModelEnabledAndQuota(req, resolved);
+  if (guardErr) return res.status(guardErr.status).json({ error: guardErr.error });
+
+  const imgBuf = imageUrl ? readLocalAssetBuffer(imageUrl) : null;
+  const mime = /\.png($|\?)/i.test(imageUrl) ? 'image/png' : /\.webp($|\?)/i.test(imageUrl) ? 'image/webp' : 'image/jpeg';
+
+  try {
+    const result = await executeLiveCulturalNarrative({
+      resolved,
+      imageBuffer: imgBuf,
+      mimeType: mime,
+      mode,
+      taskTitle,
+      museum,
+      artifactName,
+      dynasty,
+      materials,
+      selectedCardTitles,
+    });
+    const latencyMs = Date.now() - started;
+    recordAiCallLog({
+      userId: req.user.id,
+      userName: req.user.name,
+      taskId,
+      taskTitle: taskTitle || artifactName || '文化叙事与工艺单',
+      action: mode === 'proofing' ? 'AI 生成工厂打样工艺单' : 'AI 策划文化命名与提案文案',
+      modelId: resolved.model.id,
+      keySource: resolved.keySource || 'company',
+      executionMode: 'live',
+      status: 'success',
+      latencyMs,
+      promptSummary: `${mode === 'proofing' ? '打样工艺单' : '文化叙事提案'}：${taskTitle}`,
+      errorMessage: '',
+    });
+    res.json({ ok: true, payload: result.payload, modelUsed: result.modelUsed, latencyMs });
+  } catch (err) {
+    res.status(502).json({ error: err?.message || '生成失败，请稍后重试' });
   }
 });
 
