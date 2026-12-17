@@ -897,8 +897,8 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
       resolvedVersion = preset.version;
       resolvedLabel = preset.label;
     } else if (resolvedPid === 'chatgpt') {
-      resolvedVersion = isVisualIntent ? 'gpt-image-1' : 'gpt-6.3-astra';
-      resolvedLabel = isVisualIntent ? 'GPT Image 1' : 'GPT-6.3 Astra';
+      resolvedVersion = isVisualIntent ? 'gpt-image-2.6' : 'gpt-6.3-astra';
+      resolvedLabel = isVisualIntent ? 'GPT Image 2.6' : 'GPT-6.3 Astra';
     } else if (resolvedPid === 'liblib') {
       resolvedVersion = intent === 'lineart' ? 'liblib-lineart-v2' : 'liblib-flux-pro';
       resolvedLabel = intent === 'lineart' ? 'Liblib Lineart' : 'Liblib Flux';
@@ -1677,6 +1677,14 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         return { text: fallbackText, steps: doneSteps };
       }
       try {
+        const chatModelVer =
+          liveKeyProvider.id === routed.pid
+            ? routed.modelVersion && !/image|dall/i.test(routed.modelVersion)
+              ? routed.modelVersion
+              : liveKeyProvider.id === 'chatgpt'
+                ? 'gpt-6.3-astra'
+                : liveKeyProvider.apiConfig.modelVersion || undefined
+            : liveKeyProvider.apiConfig.modelVersion || undefined;
         const chatRes = await api.aiChat({
           taskId: task.id,
           taskTitle: task.title,
@@ -1685,10 +1693,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           dynasty: task.dynasty,
           category: task.category,
           modelId: liveKeyProvider.id,
-          modelVersion:
-            liveKeyProvider.id === routed.pid
-              ? routed.modelVersion || selectedSubModelName || undefined
-              : liveKeyProvider.apiConfig.modelVersion || undefined,
+          modelVersion: chatModelVer,
           systemInstruction:
             `你是博韵云创博物馆文创 AI 设计助手（当前项目：${task.title}，博物馆：${task.museum}，文物原型：${task.artifactName}，核心色卡：${task.consistency.colorPalette.map((c) => `${c.name}(${c.hex})`).join('、') || '原器主色'}）。` +
             `设计师刚执行了画布操作：${actionContext}。请直接以专业文创设计总监口吻回应设计师本次操作，给出具体、有针对性的工艺/视觉反馈与下一步建议（120~260字，自然精炼，严禁套用模板废话）。`,
@@ -2198,6 +2203,13 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         let replyText = '';
         let realThinkingSteps = initialSteps.map((s) => ({ ...s, status: 'done' as const }));
         try {
+          const chatProviderId = liveKeyProvider?.id || routed.pid;
+          const safeChatVersion =
+            routed.modelVersion && !/image|dall/i.test(routed.modelVersion)
+              ? routed.modelVersion
+              : chatProviderId === 'chatgpt'
+                ? 'gpt-6.3-astra'
+                : liveKeyProvider?.apiConfig?.modelVersion || undefined;
           const res = await api.aiChat({
             taskId: task.id,
             taskTitle: task.title,
@@ -2205,8 +2217,8 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
             artifactName: task.artifactName,
             dynasty: task.dynasty,
             category: task.category,
-            modelId: liveKeyProvider?.id || routed.pid,
-            modelVersion: routed.modelVersion || selectedSubModelName || undefined,
+            modelId: chatProviderId,
+            modelVersion: safeChatVersion,
             messages: [...recentChatHistory, { role: 'user', content: text }],
           });
           replyText = res.reply;

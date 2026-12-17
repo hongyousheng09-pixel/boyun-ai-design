@@ -241,10 +241,14 @@ function resolveCompatibleRoute(endpoint, targetPath) {
   const clean = String(endpoint || '').trim().replace(/\/+$/, '');
   if (!clean) return '';
   if (clean.endsWith(targetPath)) return clean;
-  // Replace known sibling paths
-  const siblingPattern = /\/(chat\/completions|images\/generations|images\/edits|models)$/;
+  // Replace known sibling or truncated paths (e.g. /v1/chat, /v1/images, /about)
+  const siblingPattern = /\/(chat\/completions|chat|images\/generations|images\/edits|images|models|about)$/;
   if (siblingPattern.test(clean)) {
-    return clean.replace(siblingPattern, targetPath);
+    const base = clean.replace(siblingPattern, '');
+    if (/\/(v\d+|v\d+beta\/openai|openai|compatible-mode\/v1|api\/v\d+)$/i.test(base)) {
+      return `${base}${targetPath}`;
+    }
+    return `${base}/v1${targetPath}`;
   }
   // If user pasted a bare base URL ending in /v1, /v3, /openai, /api/v1, append targetPath
   if (/\/(v\d+|v\d+beta\/openai|openai|compatible-mode\/v1|api\/v\d+)$/i.test(clean)) {
@@ -482,7 +486,7 @@ export async function executeLiveImageGeneration({ resolved, prompt, aspectRatio
   const size = sizeMap[aspectRatio] || '1024x1024';
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), (timeoutSec || 60) * 1000);
+  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 90, 90) * 1000);
   try {
     if (model.id === 'liblib') {
       const signedUrl = buildLiblibSignedUrl(endpoint, activeKey, activeSecret);
@@ -515,25 +519,46 @@ export async function executeLiveImageGeneration({ resolved, prompt, aspectRatio
       resolveCompatibleRoute(endpoint, '/images/generations')
     );
 
-    const resp = await fetch(imageUrlEndpoint, {
-      method: 'POST',
-      redirect: 'error',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${activeKey}`,
-      },
-      body: JSON.stringify({
-        model: modelVersion || (model.id === 'chatgpt' ? 'gpt-image-1' : 'doubao-seedream-4-5'),
+    const resolveImgModel = () => {
+      if (modelVersion && /image|dall|flux|seedream|wanx|sd|kolors|cogview/i.test(modelVersion)) {
+        return modelVersion;
+      }
+      if (model.id === 'chatgpt') return 'gpt-image-2.6';
+      return modelVersion || 'doubao-seedream-4-5';
+    };
+
+    const callGen = async (imgModel) => {
+      const isGptImage = /^gpt-image/i.test(imgModel);
+      const payload = {
+        model: imgModel,
         prompt: negativePrompt
           ? `${String(prompt || '').slice(0, 3500)}（避免：${String(negativePrompt).slice(0, 500)}）`
           : String(prompt || '').slice(0, 4000),
-        size,
+        size: isGptImage ? '1024x1024' : size,
         n: 1,
-        response_format: 'url',
-      }),
-      signal: controller.signal,
-    });
-    const data = await resp.json().catch(() => ({}));
+      };
+      if (!isGptImage) {
+        payload.response_format = 'url';
+      }
+      const resp = await fetch(imageUrlEndpoint, {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${activeKey}`,
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      const data = await resp.json().catch(() => ({}));
+      return { resp, data };
+    };
+
+    let chosenImgModel = resolveImgModel();
+    let { resp, data } = await callGen(chosenImgModel);
+    if (!resp.ok && chosenImgModel === 'gpt-image-2.6') {
+      ({ resp, data } = await callGen('gpt-image-1'));
+    }
     if (!resp.ok) {
       throw new Error(data?.error?.message || data?.message || `生图接口返回 HTTP ${resp.status}`);
     }
@@ -562,33 +587,49 @@ export async function executeLiveInpaint({
   keepPrompt,
 }) {
   if (!resolved?.activeKey) return null;
-  const { model, endpoint, activeKey, activeSecret, workflowDeepenId, timeoutSec } = resolved;
+  const { model, endpoint, activeKey, activeSecret, modelVersion, workflowDeepenId, timeoutSec } = resolved;
   await assertSafeOutboundUrlResolved(endpoint);
   const fullPrompt = keepPrompt
     ? `${String(prompt || '').slice(0, 3000)}；严格保持不变区域：${String(keepPrompt).slice(0, 1000)}`
     : String(prompt || '').slice(0, 4000);
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), (timeoutSec || 60) * 1000);
+  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 90, 90) * 1000);
   try {
-    if (model.id === 'chatgpt') {
-      const editUrl = endpoint.includes('/chat/completions')
-        ? endpoint.replace('/chat/completions', '/images/edits')
-        : endpoint.replace('/images/generations', '/images/edits');
-      const form = new FormData();
-      form.append('model', 'gpt-image-1');
-      form.append('prompt', fullPrompt);
-      form.append('image', new Blob([sourceBuffer], { type: 'image/png' }), 'source.png');
-      if (maskBuffer) {
-        form.append('mask', new Blob([maskBuffer], { type: 'image/png' }), 'mask.png');
+    if (model.id === 'chatgpt' || model.apiConfig?.protocol === 'openai_compat') {
+      const editUrl = await assertSafeOutboundUrlResolved(
+        resolveCompatibleRoute(endpoint, '/images/edits')
+      );
+      const editModel =
+        modelVersion && /image|dall/i.test(modelVersion) ? modelVersion : 'gpt-image-2.6';
+
+      const sendEdit = async (useModel, withMask) => {
+        const form = new FormData();
+        form.append('model', useModel);
+        form.append('prompt', fullPrompt);
+        form.append('image', new Blob([sourceBuffer], { type: 'image/png' }), 'source.png');
+        if (withMask && maskBuffer) {
+          form.append('mask', new Blob([maskBuffer], { type: 'image/png' }), 'mask.png');
+        }
+        const resp = await fetch(editUrl, {
+          method: 'POST',
+          redirect: 'error',
+          headers: { Authorization: `Bearer ${activeKey}` },
+          body: form,
+          signal: controller.signal,
+        });
+        const data = await resp.json().catch(() => ({}));
+        return { resp, data };
+      };
+
+      // Try img2img edit with mask first, retry without mask if upstream rejects non-RGBA mask, then try gpt-image-1
+      let { resp, data } = await sendEdit(editModel, Boolean(maskBuffer));
+      if (!resp.ok && maskBuffer) {
+        ({ resp, data } = await sendEdit(editModel, false));
       }
-      const resp = await fetch(editUrl, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${activeKey}` },
-        body: form,
-        signal: controller.signal,
-      });
-      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok && editModel === 'gpt-image-2.6') {
+        ({ resp, data } = await sendEdit('gpt-image-1', false));
+      }
       if (!resp.ok) throw new Error(data?.error?.message || `重绘接口返回 HTTP ${resp.status}`);
       const item = data?.data?.[0];
       if (item?.b64_json) {

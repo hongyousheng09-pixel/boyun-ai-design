@@ -963,7 +963,9 @@ app.get('/api/models/available', requireAuth, async (req, res) => {
       { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra', tier: 'High', isNew: true },
       { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', tier: 'Medium', isNew: false },
       { id: 'gpt-6-luna', label: 'GPT-6 Luna', tier: 'Low', isNew: false },
-      { id: 'gpt-image-1', label: 'GPT Image 1', tier: 'High', isNew: false },
+      { id: 'gpt-image-2.6-sunburst', label: 'GPT Image 2.6 Sunburst', tier: 'High', isNew: true },
+      { id: 'gpt-image-2.6', label: 'GPT Image 2.6', tier: 'High', isNew: true },
+      { id: 'gpt-image-2.6-flare', label: 'GPT Image 2.6 Flare', tier: 'Medium', isNew: false },
     ],
     liblib: [
       { id: 'liblib-flux-pro', label: 'Liblib Flux', tier: 'High', isNew: true },
