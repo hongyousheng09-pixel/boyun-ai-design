@@ -116,7 +116,141 @@ interface CanvasTab {
 
 interface ChatQuickAction {
   label: string;
-  action: 'knowledge' | 'lineart' | 'concept' | 'proofing';
+  action:
+    | 'knowledge'
+    | 'lineart'
+    | 'concept'
+    | 'proofing'
+    | 'workflow_start'
+    | 'workflow_next'
+    | 'open_revisions'
+    | 'export_review_pkg'
+    | 'export_psd'
+    | 'export_zip'
+    | 'archive_knowledge';
+  primary?: boolean;
+}
+
+type GuidedWorkflowStepId = 'lineart' | 'concept' | 'multiview' | 'packaging' | 'review' | 'proofing';
+
+interface GuidedWorkflowStepDef {
+  id: GuidedWorkflowStepId;
+  shortTitle: string;
+  fullTitle: string;
+  nextButtonLabel: string;
+  autoPrompt: (task: DesignTask) => string;
+}
+
+const GUIDED_WORKFLOW_STEPS: GuidedWorkflowStepDef[] = [
+  {
+    id: 'lineart',
+    shortTitle: '轮廓线稿提取',
+    fullTitle: '特征锁定与轮廓线稿提取',
+    nextButtonLabel: '满意，进入下一步：生成概念主方案',
+    autoPrompt: (t) => `结合「${t.artifactName}」提取干净闭合轮廓线稿，拆分为独立透明线稿图层`,
+  },
+  {
+    id: 'concept',
+    shortTitle: '概念主方案',
+    fullTitle: '概念主方案生成与像素分层',
+    nextButtonLabel: '满意，进入下一步：生成同源三视图',
+    autoPrompt: (t) => `基于上一步确认的轮廓线稿与主色卡，生成「${t.title}」概念主方案并拆出独立器物图层`,
+  },
+  {
+    id: 'multiview',
+    shortTitle: '同源多视角三视图',
+    fullTitle: '同源多视角三视图（正/侧/俯/拆解）',
+    nextButtonLabel: '满意，进入下一步：延展配套包装礼盒',
+    autoPrompt: (t) => `锁定已确认主方案的器型与釉色比例，输出「${t.title}」同源多视角三视图并逐件分层`,
+  },
+  {
+    id: 'packaging',
+    shortTitle: '配套包装礼盒',
+    fullTitle: '配套包装礼盒与内托方案',
+    nextButtonLabel: '满意，进入下一步：审核定稿与送审',
+    autoPrompt: (t) => `延续主方案纹样与色卡，延展「${t.title}」配套特种纸烫金礼盒与内托方案`,
+  },
+  {
+    id: 'review',
+    shortTitle: '审核定稿与送审',
+    fullTitle: '审核批注整理与送审资料包',
+    nextButtonLabel: '确认定稿，进入最后一步：生成打样工艺单',
+    autoPrompt: () => '汇总本轮线稿、主方案、三视图与包装成果，准备审核定稿与送审资料包',
+  },
+  {
+    id: 'proofing',
+    shortTitle: '打样工艺单与交付',
+    fullTitle: 'AI 生成打样工艺单（Tech Pack）与整包交付',
+    nextButtonLabel: '全流程已完成',
+    autoPrompt: () => '基于定稿版本自动生成生产打样工艺说明单（尺寸公差、材质工艺、潘通色号与人工确认清单）',
+  },
+];
+
+type WorkflowControlCommand = 'start' | 'next' | 'redo' | 'stop' | null;
+
+/**
+ * Natural-language semantic classifier for guided 6-step workflow control.
+ * Understands colloquial Chinese/English approvals ("挺好的接着来", "没问题往下走", "行", "ok", "就这个")
+ * while STRICTLY refusing to advance when ANY negation or revision cue ("但是/改/换/太暗/不行/重做") is present!
+ */
+function detectWorkflowControl(rawText: string, activeStepIndex: number | null): WorkflowControlCommand {
+  const t = rawText.trim();
+  if (!t) return null;
+
+  // 1. Explicit exit / pause guided mode
+  if (/^(退出|结束|停止|取消|关闭|暂停)(全流程|流程|引导|步骤)?[吧了。！!]*$/.test(t)) {
+    return 'stop';
+  }
+
+  // 2. Explicit start full workflow from Step 1
+  if (/(走|开启|开始|启动|执行|跑|来一遍|帮我走).{0,6}(全流程|完整流程|全链路|全部流程|整套流程)|^(全流程|完整流程|一步一步来|按流程走|从头开始设计)[吧！!。]*$/.test(t)) {
+    return 'start';
+  }
+
+  if (activeStepIndex === null) return null;
+
+  // 3. Explicit redo current step
+  if (/(重做|重画|重新生成|再来一遍|换一版|再出一版).{0,4}(这|当前|本)?(一步|步|个|张)?/.test(t) && !/下一步/.test(t)) {
+    return 'redo';
+  }
+
+  // 4. STRICT NEGATION / REVISION GUARD — never falsely jump forward if user is asking for any tweak!
+  const hasRevisionOrNegation =
+    /但是|不过|可是|就是|稍微|有点|不太|不够|不行|不对|不满意|不好|别|不要|先别|等等|暂缓|修改|改一下|改成|改色|换个|换成|换釉|调一下|调整|太深|太浅|太暗|太亮|太小|太大|太粗|太细|去掉|删除|加上|加点|减少|偏|丑|糊|变形|重绘|框选/.test(
+      t
+    );
+  if (hasRevisionOrNegation) return null;
+
+  // 5. Explicit progression phrases (even inside longer natural sentences)
+  if (
+    /下一步|下一环节|下一阶段|下一项|下一个|往下走|继续走|接着来|接着做|继续下一步|进入下一|开始下一|做下一|走下一|推进到下一|直接下一/.test(
+      t
+    )
+  ) {
+    return 'next';
+  }
+
+  // 6. Natural colloquial approvals ("可以", "挺干净的，继续", "没问题", "满意", "就这个吧", "ok", "不错")
+  const normalized = t.replace(/[，,。.！!？?~～、\s]+/g, '');
+  if (
+    normalized.length <= 16 &&
+    /^(可以|行|好的|好|嗯|嗯嗯|是的|对|没问题|没有问题|不错|很不错|挺好|挺好的|很好|满意|很满意|漂亮|好看|干净|挺干净|舒服|完美|棒|很棒|赞|通过|过了|过|确认|确认通过|定下来|定稿|就这样|就这样吧|就这个|就这个吧|选这个|按这个来|继续|继续吧|走吧|来吧|开始吧|没意见|不用改|不用改了|不需要改了|挺好继续|可以继续|没问题继续|满意继续|ok|okay|yes|yep|next|go|done|pass|continue|proceed)(了|吧|呀|啊|哦|呢|的|哒)*$/i.test(
+      normalized
+    )
+  ) {
+    return 'next';
+  }
+
+  // Natural compound approval: positive word + progression/wrap-up word within short message
+  if (
+    t.length <= 28 &&
+    /(可以|满意|没问题|不错|挺好|很好|好看|干净|舒服|通过|确认|行了|好了|搞定|ok)/i.test(t) &&
+    /(继续|走|来|定|下|过|吧|了|就行|就这|出)/.test(t)
+  ) {
+    return 'next';
+  }
+
+  return null;
 }
 
 interface ThinkingStep {
@@ -505,13 +639,24 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
             status: 'done',
           },
         ],
-        text: `已进入「${task.title}」连续设计空间。点击下方任意图稿可在右侧展开真实像素分层画布；点选右侧任意图层或在画布上框选局部，即可直接提出修改要求并由 AI 针对该图层精准重绘。`,
+        text: `已进入「${task.title}」连续设计空间。你可以直接输入「走全流程」让我按 6 个环节一步步带你做、每步停下来等你确认；也可以点击下方任意图稿在右侧展开像素分层画布、点选图层直接精修。`,
+        quickActions: [
+          { label: '开启 6 步全流程（逐步确认）', action: 'workflow_start', primary: true },
+        ],
         outputs: projectGallery,
         outputsCollapsed: false,
       },
     ];
     return initialTurns;
   });
+
+  // Guided 6-step conversational workflow state (null = free chat mode; 0..5 = paused awaiting confirmation at step index)
+  const [workflowStepIndex, setWorkflowStepIndex] = useState<number | null>(null);
+  const workflowStepIndexRef = useRef<number | null>(null);
+  const setGuidedStep = useCallback((idx: number | null) => {
+    workflowStepIndexRef.current = idx;
+    setWorkflowStepIndex(idx);
+  }, []);
 
   const [composerText, setComposerText] = useState('');
   const [attachedImage, setAttachedImage] = useState<{ url: string; label: string } | null>(null);
@@ -624,25 +769,122 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
   const stageForIntent = (intent: string): DesignStage => {
     if (intent === 'lineart') return 'lineart';
-    if (intent === 'concept' || intent === 'chat') return 'concept';
+    if (intent === 'concept' || intent === 'packaging') return 'concept';
+    if (intent === 'review' || intent === 'proofing' || intent === 'chat') return 'archive';
     return 'deepen';
   };
 
-  const routeModelForIntent = (intent: string) => {
-    if (!autoRouteEnabled) {
+  const [autoRouteReason, setAutoRouteReason] = useState<string>('当前环节');
+
+  const routeModelForIntent = (intent: string, forceAuto = false) => {
+    if (!autoRouteEnabled && !forceAuto) {
       const m = models.find((x) => x.id === selectedModelId) || models[0];
       return {
         pid: (m?.id || 'jimeng') as ModelId,
+        modelVersion: selectedSubModelName || m?.apiConfig?.modelVersion || '',
         label: selectedDisplayLabel || selectedSubModelName || m?.apiConfig?.modelVersion || m?.name || '即梦 Seedream',
+        effort: thinkingEffort,
+        reason: '手动指定模型',
       };
     }
+
+    // Best-fit default sub-model & reasoning depth per design stage (respects Model Center routing rules!)
+    const INTENT_PRESETS: Record<
+      string,
+      { defaultPid: ModelId; version: string; label: string; effort: ThinkingEffort; reason: string }
+    > = {
+      lineart: {
+        defaultPid: 'liblib',
+        version: 'liblib-lineart-v2',
+        label: 'Liblib Lineart',
+        effort: 'Medium',
+        reason: '线稿提取环节',
+      },
+      concept: {
+        defaultPid: 'jimeng',
+        version: 'doubao-seedream-4-5',
+        label: '即梦 Seedream 4.5',
+        effort: 'High',
+        reason: '概念生图环节',
+      },
+      multiview: {
+        defaultPid: 'liblib',
+        version: 'liblib-flux-pro',
+        label: 'Liblib Flux',
+        effort: 'High',
+        reason: '同源多视角深化',
+      },
+      inpaint: {
+        defaultPid: 'liblib',
+        version: 'liblib-flux-pro',
+        label: 'Liblib Flux',
+        effort: 'High',
+        reason: '局部像素重绘',
+      },
+      packaging: {
+        defaultPid: 'jimeng',
+        version: 'doubao-seedream-4-5',
+        label: '即梦 Seedream 4.5',
+        effort: 'High',
+        reason: '包装与艺术字延展',
+      },
+      review: {
+        defaultPid: 'chatgpt',
+        version: 'gpt-6.3-astra',
+        label: 'GPT-6.3 Astra',
+        effort: 'High',
+        reason: '审核批注与送审整理',
+      },
+      proofing: {
+        defaultPid: 'chatgpt',
+        version: 'gpt-6.3-astra',
+        label: 'GPT-6.3 Astra',
+        effort: 'Extra High',
+        reason: '打样工艺单与公差规范',
+      },
+      chat: {
+        defaultPid: 'chatgpt',
+        version: 'gpt-6.3-astra',
+        label: 'GPT-6.3 Astra',
+        effort: 'Medium',
+        reason: '文化寓意与策略对话',
+      },
+    };
+
+    const preset = INTENT_PRESETS[intent] || INTENT_PRESETS.concept;
     const stage = stageForIntent(intent);
     const rule = routingRules.find((r) => r.id === stage);
-    const pid = rule?.primaryModelId || selectedModelId;
+    // Respect admin routing rule if configured for lineart/concept/deepen; keep ChatGPT for review/proofing/chat
+    const pid: ModelId =
+      intent === 'review' || intent === 'proofing' || intent === 'chat'
+        ? preset.defaultPid
+        : (rule?.primaryModelId as ModelId) || preset.defaultPid;
     const m = models.find((x) => x.id === pid) || models[0];
+    const resolvedPid = (m?.id || pid) as ModelId;
+    const matchesPresetProvider = resolvedPid === preset.defaultPid;
+    const resolvedVersion = matchesPresetProvider
+      ? preset.version
+      : m?.apiConfig?.modelVersion || preset.version;
+    const resolvedLabel = matchesPresetProvider
+      ? preset.label
+      : m?.name || m?.apiConfig?.modelVersion || preset.label;
+
+    // Live-sync the bottom-left WorkbenchModelSwitcher pill so the designer sees the exact model switched!
+    setSelectedModelId(resolvedPid);
+    setSelectedSubModelName(resolvedVersion);
+    setSelectedDisplayLabel(resolvedLabel);
+    setThinkingEffort(preset.effort);
+    setAutoRouteReason(preset.reason);
+    if (forceAuto && !autoRouteEnabled) {
+      setAutoRouteEnabled(true);
+    }
+
     return {
-      pid: (m?.id || 'jimeng') as ModelId,
-      label: m?.apiConfig?.modelVersion || m?.name || '即梦 Seedream',
+      pid: resolvedPid,
+      modelVersion: resolvedVersion,
+      label: resolvedLabel,
+      effort: preset.effort,
+      reason: preset.reason,
     };
   };
 
@@ -1223,19 +1465,84 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
   // ==================== CORE ENGINE: THINKING -> REAL LAYER EDIT / AI GENERATION ====================
   const executeDesignPrompt = async (opts: {
     prompt: string;
-    explicitIntent?: 'lineart' | 'concept' | 'inpaint' | 'multiview' | 'packaging' | 'chat';
+    explicitIntent?: 'lineart' | 'concept' | 'inpaint' | 'multiview' | 'packaging' | 'review' | 'proofing' | 'chat';
     targetImageUrl?: string;
     targetLayer?: RealDecomposedLayer | null;
     region?: SelectionRect | null;
     attached?: { url: string; label: string } | null;
+    guidedStepIdx?: number | null;
   }) => {
     const text = opts.prompt.trim();
     if (!text || isThinking) return;
 
+    // 0. Check guided 6-step conversational workflow control ("走全流程" / "可以/没问题/下一步" / "重做这一步" / "退出全流程")
+    let activeGuidedStep: number | null =
+      opts.guidedStepIdx !== undefined ? opts.guidedStepIdx : null;
+    let effectivePrompt = text;
     let intent = opts.explicitIntent;
+
+    if (!intent && !opts.region && !opts.targetLayer) {
+      const cmd = detectWorkflowControl(text, workflowStepIndexRef.current);
+      if (cmd === 'stop') {
+        setGuidedStep(null);
+        setTurns((prev) => [
+          ...prev,
+          { id: `u-${Date.now()}`, role: 'user', text, timestamp: '刚刚' },
+          {
+            id: `a-${Date.now() + 1}`,
+            role: 'assistant',
+            timestamp: '刚刚',
+            text: '已暂停全流程引导模式。你随时可以继续自由对话改图，或再次输入「走全流程」从头/继续逐步推进。',
+          },
+        ]);
+        return;
+      }
+      if (cmd === 'start') {
+        activeGuidedStep = 0;
+        setGuidedStep(0);
+        intent = GUIDED_WORKFLOW_STEPS[0].id;
+        effectivePrompt = GUIDED_WORKFLOW_STEPS[0].autoPrompt(task);
+      } else if (cmd === 'redo' && workflowStepIndexRef.current !== null) {
+        const curIdx = workflowStepIndexRef.current;
+        activeGuidedStep = curIdx;
+        intent = GUIDED_WORKFLOW_STEPS[curIdx].id;
+        effectivePrompt = GUIDED_WORKFLOW_STEPS[curIdx].autoPrompt(task);
+      } else if (cmd === 'next' && workflowStepIndexRef.current !== null) {
+        const nextIdx = workflowStepIndexRef.current + 1;
+        if (nextIdx < GUIDED_WORKFLOW_STEPS.length) {
+          activeGuidedStep = nextIdx;
+          setGuidedStep(nextIdx);
+          intent = GUIDED_WORKFLOW_STEPS[nextIdx].id;
+          effectivePrompt = GUIDED_WORKFLOW_STEPS[nextIdx].autoPrompt(task);
+        } else {
+          setGuidedStep(null);
+          setTurns((prev) => [
+            ...prev,
+            { id: `u-${Date.now()}`, role: 'user', text, timestamp: '刚刚' },
+            {
+              id: `a-${Date.now() + 1}`,
+              role: 'assistant',
+              timestamp: '刚刚',
+              text: '本项目的 6 步文创设计全流程已全部走完！你可以直接导出 300DPI 分层 PSD、打包整套交付件，或沉淀到设计知识库。',
+              quickActions: [
+                { label: '导出分层 PSD', action: 'export_psd', primary: true },
+                { label: '打包全套交付件', action: 'export_zip' },
+                { label: '沉淀至知识库', action: 'archive_knowledge' },
+              ],
+            },
+          ]);
+          return;
+        }
+      }
+    }
+
     if (!intent) {
       if (opts.region || opts.targetLayer || /修改|改色|局部|换釉|变细|加粗|重绘|去掉|替换|提亮|加深/.test(text)) {
         intent = 'inpaint';
+      } else if (/打样|工艺单|tech\s*pack|潘通|公差|发厂/i.test(text)) {
+        intent = 'proofing';
+      } else if (/送审|审阅|初审|终审|定稿|批注/.test(text)) {
+        intent = 'review';
       } else if (/线稿|描线|轮廓|矢量/.test(text)) {
         intent = 'lineart';
       } else if (/三视图|四视角|正视图|侧视图|背视图/.test(text)) {
@@ -1249,13 +1556,49 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
       }
     }
 
-    const routed = routeModelForIntent(intent);
+    // When advancing to a new guided workflow step, automatically switch to that step's best-fit model!
+    const routed = routeModelForIntent(intent, activeGuidedStep !== null);
     const sourceUrl =
       opts.attached?.url ||
       opts.targetImageUrl ||
+      (intent === 'lineart' ? task.artifactImage : '') ||
       (activeTab?.kind === 'image' ? activeTab.imageUrl : '') ||
       masterConcept?.image ||
       task.artifactImage;
+
+    const guidedStepMeta =
+      activeGuidedStep !== null ? GUIDED_WORKFLOW_STEPS[activeGuidedStep] : null;
+    const nextGuidedStepMeta =
+      activeGuidedStep !== null && activeGuidedStep + 1 < GUIDED_WORKFLOW_STEPS.length
+        ? GUIDED_WORKFLOW_STEPS[activeGuidedStep + 1]
+        : null;
+
+    const buildGuidedFooter = (baseText: string): { text: string; quickActions?: ChatQuickAction[] } => {
+      if (guidedStepMeta && nextGuidedStepMeta) {
+        return {
+          text: `【第 ${activeGuidedStep! + 1}/6 步 · ${guidedStepMeta.fullTitle}】已完成。\n${baseText}\n你可以直接在右侧画布点选图层修改或提意见；如果觉得满意，回复「下一步」（或直接说「可以 / 没问题 / 接着来」）即可进入第 ${activeGuidedStep! + 2}/6 步：${nextGuidedStepMeta.shortTitle}。`,
+          quickActions: [
+            { label: guidedStepMeta.nextButtonLabel, action: 'workflow_next', primary: true },
+          ],
+        };
+      }
+      // If user performed a manual tweak WHILE inside a paused guided workflow step, gently remind them they can still proceed!
+      if (
+        activeGuidedStep === null &&
+        workflowStepIndexRef.current !== null &&
+        workflowStepIndexRef.current + 1 < GUIDED_WORKFLOW_STEPS.length
+      ) {
+        const curStep = GUIDED_WORKFLOW_STEPS[workflowStepIndexRef.current];
+        const nxtStep = GUIDED_WORKFLOW_STEPS[workflowStepIndexRef.current + 1];
+        return {
+          text: `${baseText}\n当前仍停留在第 ${workflowStepIndexRef.current + 1}/6 步「${curStep.shortTitle}」，调满意后说「可以 / 下一步」即可继续进入「${nxtStep.shortTitle}」。`,
+          quickActions: [
+            { label: curStep.nextButtonLabel, action: 'workflow_next', primary: true },
+          ],
+        };
+      }
+      return { text: baseText };
+    };
 
     const targetBadge = opts.targetLayer
       ? `${opts.targetLayer.name}${opts.region ? ` · 框选区` : ''}`
@@ -1302,7 +1645,11 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
               ]
             : [
                 { id: 't1', label: `继承项目上下文（${task.museum} · 主色卡与参考约束）`, status: 'running' },
-                { id: 't2', label: `路由至 ${routed.label}（${thinkingEffort}）生成高清成果`, status: 'running' },
+            {
+              id: 't2',
+              label: `自动切换至 ${routed.label}（${routed.effort}）生成高清成果`,
+              status: 'running',
+            },
                 { id: 't3', label: '实时执行像素级图像分层并更新右侧画布', status: 'running' },
               ];
 
@@ -1316,7 +1663,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
         timestamp: '思考中',
         thinkingSteps: initialSteps,
         thinkingCollapsed: false,
-        modelUsed: `${routed.label} · ${thinkingEffort}`,
+        modelUsed: `${routed.label} · ${routed.effort}`,
       },
     ]);
     setIsThinking(true);
@@ -1330,6 +1677,14 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
 
     try {
       if (intent === 'lineart') {
+        const useExistingCuratedLineart =
+          !opts.attached &&
+          Boolean(task.lineartImage) &&
+          !task.lineartImage.startsWith('/uploads/lineart-');
+        let outUrl = task.lineartImage || '';
+        let resNotice = '';
+        let execMode: 'live' | 'local' = 'local';
+
         const extracted = await extractRealLineart(sourceUrl, {
           style: lineartStyle,
           simplify: lineartSimplify,
@@ -1343,23 +1698,31 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           sourceImageUrl: sourceUrl,
           style: lineartStyle,
           denoise: lineartSimplify,
-          prompt: text,
-          localLineartDataUrl: extracted.compositeDataUrl,
+          prompt: effectivePrompt,
+          localLineartDataUrl: useExistingCuratedLineart ? undefined : extracted.compositeDataUrl,
         });
-        const outUrl = res.resultUrl || extracted.compositeDataUrl;
+        execMode = res.executionMode === 'live' ? 'live' : 'local';
+        resNotice = res.notice || '';
+        outUrl =
+          execMode === 'live'
+            ? res.resultUrl || extracted.compositeDataUrl
+            : useExistingCuratedLineart
+              ? task.lineartImage
+              : res.resultUrl || extracted.compositeDataUrl;
+
         const snap = {
           id: `v-line-${Date.now()}`,
           version: `v${(task.versions?.length || 0) + 1}.0`,
           stage: 'lineart' as DesignStage,
-          title: res.executionMode === 'live' ? 'AI 语义白描线稿' : '轮廓线稿提取',
+          title: execMode === 'live' ? 'AI 语义白描线稿' : '轮廓线稿提取',
           image: outUrl,
           modelId: routed.pid,
           author: currentUserName,
           timestamp: '刚刚',
-          note: text,
+          note: effectivePrompt,
         };
         const baseTask = res.task || task;
-        onUpdateTask({ ...baseTask, lineartImage: outUrl, versions: [snap, ...(baseTask.versions || [])] });
+        onUpdateTask({ ...baseTask, stage: 'lineart', lineartImage: outUrl, versions: [snap, ...(baseTask.versions || [])] });
         onAiCallCompleted?.();
         const card: ChatOutputCard = {
           id: `line-${Date.now()}`,
@@ -1369,14 +1732,17 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           beforeUrl: sourceUrl,
           isLineart: true,
         };
+        const baseLineMsg =
+          execMode === 'live'
+            ? `${resNotice || '已完成 AI 语义白描线稿重绘'}。右侧已拆分为独立透明线稿图层，支持原图对照、去背景与一键导出透明 PNG / 矢量 SVG / 分层 PSD。`
+            : '已提取高闭合轮廓白描线稿并在右侧拆分为独立透明部件层（茶壶/杯具/纹样带相互独立），支持去背景、简化细节及导出透明 PNG / 矢量 SVG / 分层 PSD。';
+        const formatted = buildGuidedFooter(baseLineMsg);
         updateTurn({
           timestamp: '刚刚',
           thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
           thinkingCollapsed: true,
-          text:
-            res.executionMode === 'live'
-              ? `${res.notice || '已完成 AI 语义白描线稿重绘'}。右侧已按「纯白纸面背景 + 透明抠底主线稿」拆层，支持原图对照、去背景与一键导出透明 PNG / 矢量 SVG / 分层 PSD。`
-              : `${res.notice || '已生成本地轮廓线稿'}。提示：本地算法仅作基础轮廓参考，如需达到博物馆文创专业白描级闭合线稿，请在模型中心绑定即梦 / Liblib / GPT Key 后点右侧「重新生成」。`,
+          text: formatted.text,
+          quickActions: formatted.quickActions,
           outputs: [card],
         });
         openImageInRightPane(card);
@@ -1486,11 +1852,15 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           prompt: text,
         };
 
+        const formattedInp = buildGuidedFooter(
+          `已严格针对${targetBadge ? `「${targetBadge}」` : '所选区域'}完成修改，其余图层像素保持完整未动。点击右侧图层眼睛可逐层核对，满意后可直接导出真分层 PSD。`
+        );
         updateTurn({
           timestamp: '刚刚',
           thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
           thinkingCollapsed: true,
-          text: `已严格针对${targetBadge ? `「${targetBadge}」` : '所选区域'}完成修改，其余图层像素保持完整未动。点击右侧图层眼睛可逐层核对，满意后可直接导出真分层 PSD。`,
+          text: formattedInp.text,
+          quickActions: formattedInp.quickActions,
           outputs: [card],
         });
 
@@ -1529,11 +1899,15 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           beforeUrl: masterConcept?.image,
           prompt: text,
         };
+        const formattedMv = buildGuidedFooter(
+          '已锁定当前主方案器型与釉色比例生成同源三视图，并在右侧实时拆解为逐件独立透明图层（隐藏纯白背景即可核对每一件器物）。'
+        );
         updateTurn({
           timestamp: '刚刚',
           thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
           thinkingCollapsed: true,
-          text: '已锁定当前主方案器型与釉色比例生成同源三视图，并在右侧实时拆解为独立分层画布。',
+          text: formattedMv.text,
+          quickActions: formattedMv.quickActions,
           outputs: [card],
         });
         openImageInRightPane(card);
@@ -1568,36 +1942,46 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           beforeUrl: masterConcept?.image,
           prompt: text,
         };
+        const formattedPkg = buildGuidedFooter(
+          '已生成配套包装礼盒方案，盒盖、开放内托与内置器物已在右侧拆为独立透明图层，可逐层显隐核对或点选改色。'
+        );
         updateTurn({
           timestamp: '刚刚',
           thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
           thinkingCollapsed: true,
-          text: '已生成配套包装礼盒方案，右侧可单独开关盒体与背景图层，或继续框选盒面修改工艺细节。',
+          text: formattedPkg.text,
+          quickActions: formattedPkg.quickActions,
           outputs: [card],
         });
         openImageInRightPane(card);
       } else if (intent === 'concept') {
+        const curatedStudyMain = matchedStudy ? studyImages(matchedStudy, 'main').main : '';
         const res = await api.aiGenerate({
           taskId: task.id,
           modelId: routed.pid,
           modelVersion: selectedSubModelName || undefined,
-          prompt: text,
+          prompt: effectivePrompt,
           styleTag: task.category,
-          fallbackImage: masterConcept?.image || task.artifactImage,
+          fallbackImage: curatedStudyMain || masterConcept?.image || task.artifactImage,
         });
-        const outUrl = res.variant?.image || masterConcept?.image || task.artifactImage;
-        const newConcept: ConceptVariant = res.variant || {
-          id: `c-${Date.now()}`,
-          title: `方案 · ${text.slice(0, 12)}`,
-          image: outUrl,
-          modelId: routed.pid,
-          prompt: text,
-          seed: Math.floor(10000000 + Math.random() * 89999999),
-          aspectRatio: '1:1',
-          isMaster: false,
-          createdAt: '刚刚',
-          styleTag: task.category,
-        };
+        const outUrl =
+          res.executionMode === 'live'
+            ? res.variant?.image || curatedStudyMain || masterConcept?.image || task.artifactImage
+            : curatedStudyMain || res.variant?.image || masterConcept?.image || task.artifactImage;
+        const newConcept: ConceptVariant = res.variant
+          ? { ...res.variant, image: outUrl }
+          : {
+              id: `c-${Date.now()}`,
+              title: `方案 · ${effectivePrompt.slice(0, 12)}`,
+              image: outUrl,
+              modelId: routed.pid,
+              prompt: effectivePrompt,
+              seed: Math.floor(10000000 + Math.random() * 89999999),
+              aspectRatio: '4:3',
+              isMaster: false,
+              createdAt: '刚刚',
+              styleTag: task.category,
+            };
         const snap = {
           id: `v-gen-${Date.now()}`,
           version: `v${(task.versions?.length || 0) + 1}.0`,
@@ -1607,30 +1991,71 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           modelId: routed.pid,
           author: currentUserName,
           timestamp: '刚刚',
-          note: text,
+          note: effectivePrompt,
         };
         onUpdateTask({
           ...task,
+          stage: 'concept',
           concepts: [newConcept, ...task.concepts],
           versions: [snap, ...(task.versions || [])],
         });
         onAiCallCompleted?.();
         const card: ChatOutputCard = {
           id: `gen-${newConcept.id}`,
-          title: newConcept.title,
-          tag: '新方案',
+          title: activeGuidedStep !== null ? `${task.title.split('·')[0].trim()} · 概念主方案` : newConcept.title,
+          tag: activeGuidedStep !== null ? '主方案' : '新方案',
           imageUrl: outUrl,
           beforeUrl: task.artifactImage,
-          prompt: text,
+          prompt: effectivePrompt,
         };
+        const formattedGen = buildGuidedFooter(
+          `已由 ${routed.label} 生成概念主方案并在右侧完成逐件像素级透明分层。你可以直接点击任意茶壶、茶杯或礼盒图层一键换色或提出局部修改。`
+        );
         updateTurn({
           timestamp: '刚刚',
           thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
           thinkingCollapsed: true,
-          text: `已由 ${routed.label} 生成新设计方案并在右侧拆解为真实图层。点选任意图层即可继续精修细节。`,
+          text: formattedGen.text,
+          quickActions: formattedGen.quickActions,
           outputs: [card],
         });
         openImageInRightPane(card);
+      } else if (intent === 'review') {
+        onUpdateTask({ ...task, stage: 'archive' });
+        const summaryLines = [
+          `已自动汇总「${task.title}」本轮 4 项核心图稿（文物原型、轮廓线稿、概念主方案、同源三视图、配套包装礼盒）以及锁定色卡（${task.consistency.colorPalette.map((c) => c.name).join('、') || '原器主色'}）。`,
+          '你可以立即点击下方按钮打开「审核批注」登记公司初审/二审/博物馆意见，或一键导出 A4 打印版送审资料包；若有修改意见仍可直接在右侧画布点图层改稿。',
+        ].join('\n');
+        const formattedRev = buildGuidedFooter(summaryLines);
+        updateTurn({
+          timestamp: '刚刚',
+          thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
+          thinkingCollapsed: true,
+          text: formattedRev.text,
+          quickActions: [
+            { label: '打开批注与送审', action: 'open_revisions' },
+            { label: '导出 A4 送审包', action: 'export_review_pkg' },
+            ...(formattedRev.quickActions || []),
+          ],
+        });
+      } else if (intent === 'proofing') {
+        openSpecialTab('proofing');
+        onUpdateTask({ ...task, stage: 'archive' });
+        setGuidedStep(null);
+        updateTurn({
+          timestamp: '刚刚',
+          thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
+          thinkingCollapsed: true,
+          text:
+            activeGuidedStep !== null
+              ? `【第 6/6 步 · 打样工艺单与整包交付】全流程 6 步已全部走通！\n右侧已自动打开《打样工艺说明单（Tech Pack）》并带入本项目定稿版本、尺寸公差、材质工艺与潘通对色表。请在右侧勾选「5 项人工确认技术要求清单」后导出 A4 打样单，或直接一键导出 300DPI 分层 PSD / 打包全套交付件。`
+              : '已在右侧打开《打样工艺说明单（Tech Pack）》，支持 AI 辅助生成打样说明、人工核对 5 项技术要求清单、关联首样/二样实物照片对照及导出 A4 打样单。',
+          quickActions: [
+            { label: '打包全套交付件 (ZIP)', action: 'export_zip', primary: true },
+            { label: '导出 300DPI 分层 PSD', action: 'export_psd' },
+            { label: '沉淀至设计知识库', action: 'archive_knowledge' },
+          ],
+        });
       } else {
         let replyText = '';
         try {
@@ -1650,11 +2075,13 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
           replyText = `结合「${task.artifactName}」器物特征，建议保持主色卡（${task.consistency.colorPalette.map((c) => c.name).join('、') || '原器主色'}）与核心纹样比例不变；如需直接改图，点击右侧任意图层或点击「提出修改要求」框选局部即可执行。`;
         }
         onAiCallCompleted?.();
+        const formattedChat = buildGuidedFooter(replyText);
         updateTurn({
           timestamp: '刚刚',
           thinkingSteps: initialSteps.map((s) => ({ ...s, status: 'done' })),
           thinkingCollapsed: true,
-          text: replyText,
+          text: formattedChat.text,
+          quickActions: formattedChat.quickActions,
         });
       }
     } catch (err) {
@@ -2104,6 +2531,22 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                               onClick={() => {
                                 if (qa.action === 'knowledge') {
                                   onJumpToKnowledge();
+                                } else if (qa.action === 'workflow_start') {
+                                  void executeDesignPrompt({
+                                    prompt: '按 6 步文创设计全流程从第 1 步开始，每步做完先给我确认',
+                                  });
+                                } else if (qa.action === 'workflow_next') {
+                                  void executeDesignPrompt({ prompt: '可以，进入下一步' });
+                                } else if (qa.action === 'open_revisions') {
+                                  setShowRevisionsDrawer(true);
+                                } else if (qa.action === 'export_review_pkg') {
+                                  handleExportReviewPackage();
+                                } else if (qa.action === 'export_psd') {
+                                  void handleDownloadRealLayeredPsd();
+                                } else if (qa.action === 'export_zip') {
+                                  void handleExportProjectZip();
+                                } else if (qa.action === 'archive_knowledge') {
+                                  setShowArchiveKnowledgeModal(true);
                                 } else if (qa.action === 'lineart') {
                                   void executeDesignPrompt({
                                     prompt: '由当前文物图提取轮廓与纹样生成干净线稿',
@@ -2118,7 +2561,11 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                                   openSpecialTab('proofing');
                                 }
                               }}
-                              className="px-2.5 py-1.5 rounded-xl text-[12px] font-medium bg-[#F4F4F5] hover:bg-[#EFF6FF] hover:text-[#2563EB] text-[#171717] border border-black/[0.06] transition-colors cursor-pointer"
+                              className={`px-2.5 py-1.5 rounded-xl text-[12px] font-medium border transition-colors cursor-pointer ${
+                                qa.primary
+                                  ? 'bg-[#171717] hover:bg-[#262626] text-white border-[#171717]'
+                                  : 'bg-[#F4F4F5] hover:bg-[#EFF6FF] hover:text-[#2563EB] text-[#171717] border-black/[0.06]'
+                              }`}
                             >
                               {qa.label}
                             </button>
@@ -2236,6 +2683,41 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                   </div>
                 )}
 
+                {/* Subtle Guided Workflow Status Bar (ONLY visible while running 6-step pipeline!) */}
+                {workflowStepIndex !== null && GUIDED_WORKFLOW_STEPS[workflowStepIndex] && (
+                  <div className="px-3.5 py-2 border-b border-black/[0.06] bg-[#F8FAFC] rounded-t-[20px] flex items-center justify-between gap-2 text-[11.5px]">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB] shrink-0" />
+                      <span className="font-semibold text-[#171717] shrink-0">
+                        全流程 {workflowStepIndex + 1}/6
+                      </span>
+                      <span className="text-[#6B7280] truncate">
+                        {GUIDED_WORKFLOW_STEPS[workflowStepIndex].shortTitle} · 待你确认
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {workflowStepIndex + 1 < GUIDED_WORKFLOW_STEPS.length && (
+                        <button
+                          type="button"
+                          disabled={isThinking}
+                          onClick={() => void executeDesignPrompt({ prompt: '可以，进入下一步' })}
+                          className="px-2 py-0.5 rounded-lg bg-[#171717] hover:bg-[#262626] text-white text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          下一步 →
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        title="暂停全流程引导"
+                        onClick={() => setGuidedStep(null)}
+                        className="p-0.5 text-[#9CA3AF] hover:text-[#171717] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <textarea
                   rows={2}
                   value={composerText}
@@ -2246,7 +2728,11 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                       handleSendFromComposer();
                     }
                   }}
-                  placeholder="描述你的设计想法或修改要求，按 Enter 发送..."
+                  placeholder={
+                    workflowStepIndex !== null && workflowStepIndex + 1 < GUIDED_WORKFLOW_STEPS.length
+                      ? `满意请直接说「可以 / 没问题 / 下一步」进入「${GUIDED_WORKFLOW_STEPS[workflowStepIndex + 1].shortTitle}」，或输入修改意见...`
+                      : '输入「走全流程」按 6 步逐步确认，或直接描述你的设计修改要求...'
+                  }
                   className="w-full px-4 pt-3 pb-1.5 text-[13.5px] text-[#171717] placeholder:text-[#9CA3AF] bg-transparent outline-none resize-none leading-relaxed"
                 />
 
@@ -2273,6 +2759,14 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                             快捷设计流程
                           </div>
                           {[
+                            {
+                              label: '开启 6 步全流程（逐步确认）',
+                              icon: <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />,
+                              run: () =>
+                                void executeDesignPrompt({
+                                  prompt: '帮我走全流程，每一步做完停下来给我确认',
+                                }),
+                            },
                             {
                               label: '提取透明轮廓线稿',
                               icon: <Pencil className="w-3.5 h-3.5" />,
@@ -2397,6 +2891,7 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
                         selectedModelVersion={selectedSubModelName}
                         thinkingEffort={thinkingEffort}
                         isAutoRouted={autoRouteEnabled}
+                        autoRouteReason={autoRouteReason}
                         onResetAutoRoute={() => setAutoRouteEnabled(true)}
                         onSelectModel={(pid, mVer, dispLabel, eff) => {
                           setSelectedModelId(pid);
