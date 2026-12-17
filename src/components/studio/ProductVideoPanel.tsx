@@ -98,7 +98,7 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
   const [durationSec, setDurationSec] = useState<5 | 10 | 15>(5);
   const [showCaption, setShowCaption] = useState<boolean>(true);
   const [motionPrompt, setMotionPrompt] = useState<string>(
-    '镜头围绕主器物缓慢环绕推进，斜向柔光扫过粉青冷珐琅釉面与哑光古金描边，微尘轻浮，高端博物馆文创宣传片质感'
+    `镜头围绕「${task.title}」主器物缓慢环绕推进，斜向柔光扫过${task.materials?.join('、') || '核心工艺材质'}表面纹理，微尘轻浮，高端博物馆文创宣传片质感`
   );
   const [playing, setPlaying] = useState(true);
   const [progress, setProgress] = useState(0);

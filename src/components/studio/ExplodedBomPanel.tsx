@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Layers,
   Plus,
@@ -98,38 +98,106 @@ const getDefaultBom = (task: DesignTask): BomComponent[] => {
       },
     ];
   }
+  if (/瓶|瓷|茶具|壶|杯|摆件|陶瓷/.test(`${task.category} ${task.title} ${task.artifactName}`)) {
+    const p0 = task.consistency?.colorPalette?.[0]?.hex || '#2E4C80';
+    const p1 = task.consistency?.colorPalette?.[1]?.hex || '#EAE6DC';
+    const p2 = task.consistency?.colorPalette?.[2]?.hex || '#B84A3E';
+    const mats = task.materials?.length ? task.materials : ['景德镇高白瓷胎', '釉下矿物彩绘'];
+    return [
+      {
+        id: 'bom-1',
+        name: `01 器身主体（${task.artifactName.slice(0, 10)}）`,
+        material: mats[0] || '高温高白瓷胎体',
+        spec: task.constraints?.slice(0, 26) || '器型严格按主方案比例成型，公差 ±1.5mm',
+        finish: '1320℃ 高温还原焰烧制 · 釉面莹润',
+        colorHex: p1,
+      },
+      {
+        id: 'bom-2',
+        name: '02 核心纹样装饰层',
+        material: mats[1] || '矿物青花/彩釉手绘与贴花结合',
+        spec: '还原核心纹样层次与清晰笔触边界',
+        finish: '釉下彩绘封透明亮光保护釉',
+        colorHex: p0,
+      },
+      {
+        id: 'bom-3',
+        name: '03 口沿/肩部点缀饰带',
+        material: mats[2] || '釉上矾红/描金彩绘',
+        spec: '纹样环绕对齐误差 ≤0.5mm',
+        finish: '二次低温烤花固色',
+        colorHex: p2,
+      },
+      {
+        id: 'bom-4',
+        name: '04 定制实木底座与防滑垫',
+        material: '深色胡桃木/黑檀实木精车',
+        spec: '与器足圈严丝合缝承托',
+        finish: '哑光木蜡油 + 底部植绒防滑',
+        colorHex: '#4A3425',
+      },
+    ];
+  }
+  if (/冰箱贴|莲瓣|香插/.test(`${task.category} ${task.title} ${task.artifactName}`)) {
+    return [
+      {
+        id: 'bom-1',
+        name: '01 表层半透冷珐琅釉层',
+        material: '环保高亮树脂冷珐琅',
+        spec: '滴胶厚度 0.9mm · 透底显纹',
+        finish: '人工手绘填色 + UV 固化',
+        colorHex: task.consistency?.colorPalette?.[0]?.hex || '#8FB8B0',
+      },
+      {
+        id: 'bom-2',
+        name: '02 金属浮雕主体',
+        material: task.materials?.[0] || '高密度锌合金压铸',
+        spec: '外径 68mm · 厚度 3.2mm',
+        finish: '精雕模具 + 仿古哑光金电镀',
+        colorHex: '#C5A059',
+      },
+      {
+        id: 'bom-3',
+        name: '03 背面隐藏强磁吸层',
+        material: 'N35 铷铁硼圆形强磁',
+        spec: '直径 18mm × 2mm（嵌入式）',
+        finish: '环保黑漆防刮缓冲垫',
+        colorHex: '#374151',
+      },
+      {
+        id: 'bom-4',
+        name: '04 配套桌面磁吸底座',
+        material: '仿古铜配重底座',
+        spec: '直径 42mm · 配重 35g',
+        finish: '底部植绒防滑垫',
+        colorHex: '#8B6F47',
+      },
+    ];
+  }
   return [
     {
       id: 'bom-1',
-      name: '01 表层半透粉青冷珐琅',
-      material: '环保高亮树脂冷珐琅',
-      spec: '滴胶厚度 0.9mm · 透底显纹',
-      finish: '人工手绘填色 + UV 固化',
-      colorHex: '#8FB8B0',
+      name: `01 主体结构件（${task.title.slice(0, 12)}）`,
+      material: task.materials?.[0] || '主体定制工艺材质',
+      spec: task.constraints?.slice(0, 28) || '严格按定稿三视图尺寸比例制作',
+      finish: '精细打磨与防氧化表面处理',
+      colorHex: task.consistency?.colorPalette?.[0]?.hex || '#135B56',
     },
     {
       id: 'bom-2',
-      name: '02 16 瓣仰莲浮雕主体',
-      material: '高密度锌合金压铸',
-      spec: '外径 68mm · 厚度 3.2mm',
-      finish: '精雕模具 + 仿古哑光金电镀',
-      colorHex: '#C5A059',
+      name: '02 文物核心纹样工艺层',
+      material: task.materials?.[1] || '浮雕/蚀刻/彩绘工艺层',
+      spec: '保留核心纹样比例与层次细节',
+      finish: '高精开模 + 手工精修',
+      colorHex: task.consistency?.colorPalette?.[1]?.hex || '#C5A059',
     },
     {
       id: 'bom-3',
-      name: '03 背面隐藏强磁吸层',
-      material: 'N35 铷铁硼圆形强磁',
-      spec: '直径 18mm × 2mm（嵌入式）',
-      finish: '环保黑漆防刮缓冲垫',
-      colorHex: '#374151',
-    },
-    {
-      id: 'bom-4',
-      name: '04 桌面香插磁吸底座',
-      material: '仿古铜配重底座 + 2mm 插孔',
-      spec: '直径 42mm · 配重 35g',
-      finish: '底部植绒防滑垫',
-      colorHex: '#8B6F47',
+      name: '03 配套连接与辅件',
+      material: task.materials?.[2] || '金属/实木/丝绸定制辅件',
+      spec: '装配公差 ±0.2mm',
+      finish: '与主体色卡统一调色',
+      colorHex: task.consistency?.colorPalette?.[2]?.hex || '#8B6F47',
     },
   ];
 };
@@ -142,6 +210,12 @@ export const ExplodedBomPanel: React.FC<ExplodedBomPanelProps> = ({
   const [explodePct, setExplodePct] = useState<number>(72);
   const [components, setComponents] = useState<BomComponent[]>(() => getDefaultBom(task));
   const [selectedId, setSelectedId] = useState<string>(() => getDefaultBom(task)[0].id);
+
+  useEffect(() => {
+    const next = getDefaultBom(task);
+    setComponents(next);
+    setSelectedId(next[0]?.id || '');
+  }, [task.id]);
 
   // Add / Edit state
   const [editingId, setEditingId] = useState<string | null>(null);

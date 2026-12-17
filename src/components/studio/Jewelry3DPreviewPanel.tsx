@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
@@ -13,6 +13,8 @@ import {
   Camera,
   FolderOpen,
   Sparkles,
+  Image as ImageIcon,
+  Loader2,
 } from 'lucide-react';
 import type { DesignTask } from '../../types';
 
@@ -21,790 +23,702 @@ interface Jewelry3DPreviewPanelProps {
   onNotify: (msg: string) => void;
 }
 
-type ShapeType =
-  | 'celadon_magnet'
-  | 'tang_sachet'
-  | 'landscape_tea'
-  | 'liangzhu_cong'
-  | 'celadon_box';
+type ReconMode = 'lathe' | 'relief' | 'box';
 
-interface PbrMaterialPreset {
+interface SurfaceFinishPreset {
   id: string;
   name: string;
+  sub: string;
   swatch: string;
-  color: number;
+  tintHex: number;
+  useTexture: boolean;
   metalness: number;
   roughness: number;
   clearcoat: number;
   clearcoatRoughness: number;
+  bumpScale: number;
   accentColor: number;
 }
 
-const PBR_MATERIALS: PbrMaterialPreset[] = [
+const SURFACE_FINISHES: SurfaceFinishPreset[] = [
   {
-    id: 'celadon',
-    name: '龙泉粉青玉釉',
-    swatch: '#7FA59B',
-    color: 0x82aaa0,
-    metalness: 0.08,
-    roughness: 0.18,
-    clearcoat: 0.92,
-    clearcoatRoughness: 0.1,
-    accentColor: 0xc29b4f,
+    id: 'porcelain_glaze',
+    name: '原图本色 · 高光瓷釉',
+    sub: '保留实图纹样与青花/彩釉光泽',
+    swatch: '#DCE7EE',
+    tintHex: 0xffffff,
+    useTexture: true,
+    metalness: 0.05,
+    roughness: 0.14,
+    clearcoat: 0.96,
+    clearcoatRoughness: 0.07,
+    bumpScale: 0.018,
+    accentColor: 0xc8a253,
   },
   {
-    id: 'antique_gold',
-    name: '18K 古法哑光金',
-    swatch: '#C8A253',
-    color: 0xd0a955,
-    metalness: 0.92,
-    roughness: 0.28,
-    clearcoat: 0.25,
-    clearcoatRoughness: 0.22,
-    accentColor: 0xcfe0d6,
-  },
-  {
-    id: 'liangzhu_jade',
-    name: '良渚和田青白玉',
-    swatch: '#D8D4BE',
-    color: 0xd8d5c2,
-    metalness: 0.04,
-    roughness: 0.2,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.14,
+    id: 'satin_jade',
+    name: '原图本色 · 温润玉石',
+    sub: '柔光漫反射 · 玉质/宣纸质感',
+    swatch: '#DDD8C8',
+    tintHex: 0xfbf9f3,
+    useTexture: true,
+    metalness: 0.03,
+    roughness: 0.34,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.24,
+    bumpScale: 0.03,
     accentColor: 0xb99148,
   },
   {
-    id: 'ruyao_tea',
-    name: '北宋青绿石青釉',
-    swatch: '#3B6F76',
-    color: 0x3b6f76,
-    metalness: 0.12,
-    roughness: 0.22,
-    clearcoat: 0.88,
-    clearcoatRoughness: 0.12,
-    accentColor: 0xc8a154,
+    id: 'gilt_metal',
+    name: '原图本色 · 鎏金金属',
+    sub: '金属高光与浮雕立体反光',
+    swatch: '#D0A955',
+    tintHex: 0xf6e6c2,
+    useTexture: true,
+    metalness: 0.68,
+    roughness: 0.26,
+    clearcoat: 0.4,
+    clearcoatRoughness: 0.18,
+    bumpScale: 0.045,
+    accentColor: 0xd0a955,
   },
   {
-    id: 'silver_red',
-    name: '做旧纯银配朱砂',
-    swatch: '#B9BAC0',
-    color: 0xbcc0c7,
-    metalness: 0.9,
-    roughness: 0.34,
-    clearcoat: 0.2,
-    clearcoatRoughness: 0.25,
-    accentColor: 0xb34235,
+    id: 'clay_white',
+    name: '素白白模 · 核验器型',
+    sub: '剥离贴图专查三维轮廓与曲率',
+    swatch: '#EAEAEA',
+    tintHex: 0xe6e4de,
+    useTexture: false,
+    metalness: 0.04,
+    roughness: 0.46,
+    clearcoat: 0.12,
+    clearcoatRoughness: 0.35,
+    bumpScale: 0.04,
+    accentColor: 0xc29b4f,
   },
 ];
 
-const SHAPE_OPTIONS: { id: ShapeType; label: string; sub: string }[] = [
-  { id: 'celadon_magnet', label: '龙泉青瓷 16 瓣莲纹冰箱贴', sub: '双层仰莲浮雕 + 仿古金框 + 磁吸底' },
-  { id: 'tang_sachet', label: '唐葡萄花丝镂空球形耳饰', sub: '双层交织花丝球 + 耳钩 + 悬垂玉珠' },
-  { id: 'landscape_tea', label: '青绿山水便携功夫茶具套组', sub: '旋转成形壶身 + 弯流壶嘴 + 双品茗杯' },
-  { id: 'liangzhu_cong', label: '良渚玉琮青玉镇纸与书签', sub: '阶梯倒角玉镇纸 + 拉丝黄铜框 + 书签' },
-  { id: 'celadon_box', label: '宋韵烫金天地盖硬质礼盒', sub: '支持实时 3D 开合盒盖 + 丝绸内托' },
+const RECON_MODES: { id: ReconMode; label: string; sub: string }[] = [
+  { id: 'lathe', label: '旋转器物重建', sub: '提取实图轮廓生成 360° 瓶/壶/杯/摆件' },
+  { id: 'relief', label: '立体浮雕成型', sub: '实图高度场浮雕 · 适合冰箱贴/饰品/书签/镇纸' },
+  { id: 'box', label: '包装礼盒结构', sub: '带当前项目画面贴图的可开合 3D 礼盒' },
 ];
 
-function detectInitialShape(task: DesignTask): ShapeType {
+function detectInitialMode(task: DesignTask, sourceTag?: string): ReconMode {
+  if (sourceTag && /包装|礼盒/.test(sourceTag)) return 'box';
   const txt = `${task.title} ${task.category} ${task.artifactName}`;
-  if (/玉琮|良渚|镇纸/.test(txt)) return 'liangzhu_cong';
-  if (/茶具|山水/.test(txt)) return 'landscape_tea';
-  if (/饰品|耳饰|香囊|花丝/.test(txt)) return 'tang_sachet';
-  if (/天地盖|礼盒包装/.test(txt) && !/茶具|镇纸/.test(txt)) return 'celadon_box';
-  return 'celadon_magnet';
+  if (/瓶|壶|杯|碗|尊|罐|樽|盘|茶具|陶瓷|瓷|摆件/.test(txt)) return 'lathe';
+  if (/天地盖|礼盒包装/.test(txt) && !/茶具|镇纸|书签|瓶|摆件/.test(txt)) return 'box';
+  return 'relief';
 }
 
-function detectInitialMaterial(shape: ShapeType): string {
-  if (shape === 'tang_sachet') return 'antique_gold';
-  if (shape === 'liangzhu_cong') return 'liangzhu_jade';
-  if (shape === 'landscape_tea') return 'ruyao_tea';
-  return 'celadon';
+interface ExtractedImageData {
+  profile: { r: number; y: number }[];
+  aspectWOverH: number;
+  wrapTexture: THREE.CanvasTexture;
+  frontTexture: THREE.CanvasTexture;
+  bumpTexture: THREE.CanvasTexture;
+  alphaMask: Uint8Array;
+  heightGrid: Float32Array;
+  gridSize: number;
+  dominantHex: number;
+  hasDarkFoot: boolean;
 }
 
-function createProceduralJadeReliefTexture(): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } {
-  const w = 1024;
-  const h = 384;
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext('2d')!;
-
-  const b = document.createElement('canvas');
-  b.width = w;
-  b.height = h;
-  const bctx = b.getContext('2d')!;
-
-  // Warm translucent Hetian celadon-ivory jade base
-  const grad = ctx.createLinearGradient(0, 0, w, h);
-  grad.addColorStop(0, '#DFDCCB');
-  grad.addColorStop(0.5, '#D4D1BC');
-  grad.addColorStop(1, '#C7C3AC');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, w, h);
-
-  bctx.fillStyle = '#B8B8B8';
-  bctx.fillRect(0, 0, w, h);
-
-  // Subtle natural nephrite cloud veining
-  ctx.globalAlpha = 0.14;
-  for (let i = 0; i < 24; i++) {
-    ctx.fillStyle = i % 2 === 0 ? '#F4F1E4' : '#A9A48B';
-    ctx.beginPath();
-    ctx.ellipse((i * 73) % w, (i * 59) % h, 90, 26, (i * 0.4) % Math.PI, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-
-  // Crisp 18K matte-gold inlaid Liangzhu deity-mask geometric border & symmetrical motif
-  const drawMotif = (tctx: CanvasRenderingContext2D, stroke: string, lw: number) => {
-    tctx.strokeStyle = stroke;
-    tctx.lineWidth = lw;
-    tctx.strokeRect(28, 24, w - 56, h - 48);
-    tctx.strokeRect(42, 38, w - 84, h - 76);
-
-    // 3 symmetrical Cong deity-mask units along the paperweight
-    for (const cx of [w * 0.24, w * 0.5, w * 0.76]) {
-      const cy = h * 0.5;
-      // Feather headdress arcs
-      for (let r = 0; r < 3; r++) {
-        tctx.beginPath();
-        tctx.arc(cx, cy - 22, 46 + r * 14, Math.PI * 1.15, Math.PI * 1.85);
-        tctx.stroke();
-      }
-      // Double concentric beast eyes
-      for (const ox of [-38, 38]) {
-        tctx.beginPath();
-        tctx.arc(cx + ox, cy + 4, 20, 0, Math.PI * 2);
-        tctx.stroke();
-        tctx.beginPath();
-        tctx.arc(cx + ox, cy + 4, 10, 0, Math.PI * 2);
-        tctx.stroke();
-      }
-      // Nose bridge & cloud scroll cheeks
-      tctx.strokeRect(cx - 28, cy + 36, 56, 22);
-      tctx.beginPath();
-      tctx.moveTo(cx - 72, cy + 16);
-      tctx.lineTo(cx - 58, cy + 48);
-      tctx.lineTo(cx + 58, cy + 48);
-      tctx.lineTo(cx + 72, cy + 16);
-      tctx.stroke();
-    }
-  };
-
-  drawMotif(ctx, '#C69D4B', 4.5);
-  drawMotif(bctx, '#202020', 5.5);
-
-  const map = new THREE.CanvasTexture(c);
-  map.colorSpace = THREE.SRGBColorSpace;
-  const bumpMap = new THREE.CanvasTexture(b);
-  return { map, bumpMap };
+function loadImageCrossOrigin(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = (e) => reject(e);
+    img.src = src;
+  });
 }
 
-function createProceduralTeaGlazeTexture(): THREE.CanvasTexture {
-  const w = 1024;
-  const h = 512;
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext('2d')!;
-
-  // Northern Song celadon-white upper mist fading into azurite & malachite lower glaze
-  const bg = ctx.createLinearGradient(0, 0, 0, h);
-  bg.addColorStop(0, '#DCE4DF');
-  bg.addColorStop(0.32, '#B6CEC6');
-  bg.addColorStop(0.58, '#4F8476');
-  bg.addColorStop(0.84, '#2A5B6B');
-  bg.addColorStop(1, '#1E414E');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
-
-  // Seamless wrapping Song mountain layers with fine gold ridges
-  const drawRange = (baseY: number, amp: number, freq: number, phase: number, fill: string, goldStroke: boolean) => {
-    ctx.beginPath();
-    ctx.moveTo(0, h);
-    for (let x = 0; x <= w; x += 4) {
-      const t = (x / w) * Math.PI * 2;
-      const y = baseY - Math.sin(t * freq + phase) * amp - Math.cos(t * (freq * 2) - phase) * (amp * 0.42);
-      ctx.lineTo(x, y);
-    }
-    ctx.lineTo(w, h);
-    ctx.closePath();
-    ctx.fillStyle = fill;
-    ctx.fill();
-    if (goldStroke) {
-      ctx.strokeStyle = 'rgba(214, 178, 102, 0.88)';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-    }
-  };
-
-  drawRange(260, 58, 3, 0.4, 'rgba(62, 114, 102, 0.78)', true);
-  drawRange(320, 64, 4, 1.8, 'rgba(42, 92, 106, 0.88)', true);
-  drawRange(385, 44, 5, 3.1, 'rgba(29, 66, 79, 0.94)', true);
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  return tex;
-}
-
-function createProceduralBoxLidTexture(): THREE.CanvasTexture {
-  const s = 1024;
-  const c = document.createElement('canvas');
-  c.width = s;
-  c.height = s;
-  const ctx = c.getContext('2d')!;
-
-  ctx.fillStyle = '#3C6560';
-  ctx.fillRect(0, 0, s, s);
-
-  // Subtle linen specialty paper grain
-  ctx.strokeStyle = 'rgba(255,255,255,0.035)';
-  ctx.lineWidth = 1;
-  for (let i = 0; i < s; i += 6) {
-    ctx.beginPath();
-    ctx.moveTo(0, i);
-    ctx.lineTo(s, i);
-    ctx.stroke();
-  }
-
-  // Embossed matte-gold lotus medallion in center
-  ctx.save();
-  ctx.translate(s / 2, s / 2);
-  ctx.strokeStyle = '#D4B063';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(-430, -430, 860, 860);
-  for (let i = 0; i < 16; i++) {
-    ctx.save();
-    ctx.rotate((i / 16) * Math.PI * 2);
-    ctx.beginPath();
-    ctx.moveTo(0, -65);
-    ctx.bezierCurveTo(38, -135, 32, -230, 0, -275);
-    ctx.bezierCurveTo(-32, -230, -38, -135, 0, -65);
-    ctx.stroke();
-    ctx.restore();
-  }
-  ctx.beginPath();
-  ctx.arc(0, 0, 56, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.restore();
-
-  // Traditional tiny vermilion seal mark at bottom-right
-  ctx.fillStyle = '#B03D31';
-  ctx.fillRect(s - 185, s - 185, 58, 58);
-  ctx.strokeStyle = '#F5EFE3';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(s - 177, s - 177, 42, 42);
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+function colorDist(r1: number, g1: number, b1: number, r2: number, g2: number, b2: number): number {
+  const dr = r1 - r2;
+  const dg = g1 - g2;
+  const db = b1 - b2;
+  return Math.sqrt(dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11);
 }
 
 /**
- * Builds high-polygon procedural sculptural 3D museum cultural-creative models
- * with physically based materials and procedural relief/glaze textures.
+ * Analyzes the CURRENT project's actual image pixels:
+ * 1) Strips any outer white/uniform picture mat/frame
+ * 2) Detects the true studio backdrop color from inner side margins
+ * 3) Traces the real object's left/right contour row-by-row for LatheGeometry
+ * 4) Builds seamless 360° wrap texture + front texture + heightfield bump map
  */
-function buildSculpturalModel(
-  shape: ShapeType,
-  matPreset: PbrMaterialPreset,
-  wireframe: boolean
+async function analyzeProjectImageFor3D(imageUrl: string): Promise<ExtractedImageData> {
+  const img = await loadImageCrossOrigin(imageUrl);
+  const maxDim = 320;
+  const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+  const w = Math.max(32, Math.round((img.naturalWidth || 256) * scale));
+  const h = Math.max(32, Math.round((img.naturalHeight || 256) * scale));
+
+  const workCvs = document.createElement('canvas');
+  workCvs.width = w;
+  workCvs.height = h;
+  const wctx = workCvs.getContext('2d', { willReadFrequently: true })!;
+  wctx.drawImage(img, 0, 0, w, h);
+  const imgData = wctx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+
+  const px = (x: number, y: number): [number, number, number, number] => {
+    const idx = (Math.max(0, Math.min(h - 1, y)) * w + Math.max(0, Math.min(w - 1, x))) * 4;
+    return [d[idx], d[idx + 1], d[idx + 2], d[idx + 3]];
+  };
+
+  // 1) Strip uniform outer photo frame / white border if present (up to 18% per side)
+  const [cR, cG, cB, cA] = px(2, 2);
+  const isUniformOuter = (x: number, y: number) => {
+    const [r, g, b, a] = px(x, y);
+    if (cA < 30) return a < 30;
+    return colorDist(r, g, b, cR, cG, cB) < 16;
+  };
+
+  const maxTrimX = Math.floor(w * 0.18);
+  const maxTrimY = Math.floor(h * 0.18);
+  let ix0 = 0;
+  let ix1 = w - 1;
+  let iy0 = 0;
+  let iy1 = h - 1;
+
+  while (ix0 < maxTrimX) {
+    let same = 0;
+    for (let y = maxTrimY; y < h - maxTrimY; y += 2) if (isUniformOuter(ix0, y)) same++;
+    const total = Math.max(1, Math.ceil((h - 2 * maxTrimY) / 2));
+    if (same / total > 0.92) ix0++;
+    else break;
+  }
+  while (ix1 > w - 1 - maxTrimX) {
+    let same = 0;
+    for (let y = maxTrimY; y < h - maxTrimY; y += 2) if (isUniformOuter(ix1, y)) same++;
+    const total = Math.max(1, Math.ceil((h - 2 * maxTrimY) / 2));
+    if (same / total > 0.92) ix1--;
+    else break;
+  }
+  while (iy0 < maxTrimY) {
+    let same = 0;
+    for (let x = ix0; x <= ix1; x += 2) if (isUniformOuter(x, iy0)) same++;
+    const total = Math.max(1, Math.ceil((ix1 - ix0 + 1) / 2));
+    if (same / total > 0.92) iy0++;
+    else break;
+  }
+  while (iy1 > h - 1 - maxTrimY) {
+    let same = 0;
+    for (let x = ix0; x <= ix1; x += 2) if (isUniformOuter(x, iy1)) same++;
+    const total = Math.max(1, Math.ceil((ix1 - ix0 + 1) / 2));
+    if (same / total > 0.92) iy1--;
+    else break;
+  }
+
+  // Step 4px past thin inner frame lines if any
+  if (ix0 > 4) ix0 = Math.min(ix0 + 3, Math.floor(w * 0.22));
+  if (ix1 < w - 5) ix1 = Math.max(ix1 - 3, Math.floor(w * 0.78));
+  if (iy0 > 4) iy0 = Math.min(iy0 + 3, Math.floor(h * 0.22));
+  if (iy1 < h - 5) iy1 = Math.max(iy1 - 3, Math.floor(h * 0.78));
+
+  const innerW = Math.max(20, ix1 - ix0 + 1);
+  const innerH = Math.max(20, iy1 - iy0 + 1);
+
+  // 2) Sample inner studio backdrop along left & right vertical margins
+  const bgSamplesR: number[] = [];
+  const bgSamplesG: number[] = [];
+  const bgSamplesB: number[] = [];
+  let transparentBgCount = 0;
+  let totalMarginSamples = 0;
+
+  for (let y = iy0 + Math.floor(innerH * 0.08); y <= iy1 - Math.floor(innerH * 0.15); y += 2) {
+    for (const x of [ix0 + 2, ix0 + 5, ix1 - 5, ix1 - 2]) {
+      const [r, g, b, a] = px(x, y);
+      totalMarginSamples++;
+      if (a < 40) {
+        transparentBgCount++;
+      } else {
+        bgSamplesR.push(r);
+        bgSamplesG.push(g);
+        bgSamplesB.push(b);
+      }
+    }
+  }
+
+  const useAlphaBg = transparentBgCount > totalMarginSamples * 0.4;
+  const median = (arr: number[]) => {
+    if (!arr.length) return 245;
+    const s = [...arr].sort((a, b) => a - b);
+    return s[Math.floor(s.length / 2)];
+  };
+  const bgR = median(bgSamplesR);
+  const bgG = median(bgSamplesG);
+  const bgB = median(bgSamplesB);
+
+  let bgSpreadSum = 0;
+  for (let i = 0; i < bgSamplesR.length; i++) {
+    bgSpreadSum += colorDist(bgSamplesR[i], bgSamplesG[i], bgSamplesB[i], bgR, bgG, bgB);
+  }
+  const bgStd = bgSamplesR.length ? bgSpreadSum / bgSamplesR.length : 8;
+  const fgThresh = Math.max(22, Math.min(58, bgStd * 2.5 + 14));
+
+  const isBgPixel = (x: number, y: number, rowBgR: number, rowBgG: number, rowBgB: number) => {
+    const [r, g, b, a] = px(x, y);
+    if (useAlphaBg) return a < 60;
+    const dGlobal = colorDist(r, g, b, bgR, bgG, bgB);
+    const dRow = colorDist(r, g, b, rowBgR, rowBgG, rowBgB);
+    return Math.min(dGlobal, dRow) < fgThresh;
+  };
+
+  // 3) Row-by-row inward contour scan (handles table/backdrop gradient smoothly!)
+  const rawLeft: number[] = new Array(innerH).fill(-1);
+  const rawRight: number[] = new Array(innerH).fill(-1);
+  let topRow = -1;
+  let botRow = -1;
+
+  for (let ry = 0; ry < innerH; ry++) {
+    const y = iy0 + ry;
+    const [lR, lG, lB] = px(ix0 + 2, y);
+    const [rR, rG, rB] = px(ix1 - 2, y);
+    let lx = ix0;
+    while (lx < ix1 && isBgPixel(lx, y, lR, lG, lB)) lx++;
+    let rx = ix1;
+    while (rx > lx && isBgPixel(rx, y, rR, rG, rB)) rx--;
+
+    const span = rx - lx;
+    if (span >= innerW * 0.09 && span <= innerW * 0.96) {
+      rawLeft[ry] = lx;
+      rawRight[ry] = rx;
+      if (topRow === -1) topRow = ry;
+      botRow = ry;
+    }
+  }
+
+  // Fallback gracefully if photo fills almost full frame
+  if (topRow === -1 || botRow - topRow < innerH * 0.25) {
+    topRow = Math.floor(innerH * 0.08);
+    botRow = Math.floor(innerH * 0.92);
+    for (let ry = topRow; ry <= botRow; ry++) {
+      const t = (ry - topRow) / Math.max(1, botRow - topRow);
+      // Graceful classic ceramic vessel silhouette fallback
+      const hw = innerW * (0.24 + 0.14 * Math.sin(t * Math.PI));
+      rawLeft[ry] = Math.round(ix0 + innerW * 0.5 - hw);
+      rawRight[ry] = Math.round(ix0 + innerW * 0.5 + hw);
+    }
+  }
+
+  // Fill any single-row gaps and smooth half-widths
+  const objH = Math.max(16, botRow - topRow + 1);
+  const radiiRaw: number[] = [];
+  let minLeftX = ix1;
+  let maxRightX = ix0;
+
+  for (let i = 0; i < objH; i++) {
+    const ry = topRow + i;
+    if (rawLeft[ry] !== -1 && rawRight[ry] !== -1) {
+      minLeftX = Math.min(minLeftX, rawLeft[ry]);
+      maxRightX = Math.max(maxRightX, rawRight[ry]);
+      radiiRaw.push((rawRight[ry] - rawLeft[ry]) * 0.5);
+    } else {
+      radiiRaw.push(radiiRaw.length ? radiiRaw[radiiRaw.length - 1] : innerW * 0.22);
+    }
+  }
+
+  // Smooth with 7-tap Gaussian kernel (preserves mouth lip & shoulder while eliminating jagged pixel noise)
+  const kernel = [0.05, 0.11, 0.2, 0.28, 0.2, 0.11, 0.05];
+  const radiiSmooth = radiiRaw.map((_, idx) => {
+    let sum = 0;
+    let wsum = 0;
+    for (let k = -3; k <= 3; k++) {
+      const j = Math.max(0, Math.min(radiiRaw.length - 1, idx + k));
+      sum += radiiRaw[j] * kernel[k + 3];
+      wsum += kernel[k + 3];
+    }
+    return sum / wsum;
+  });
+
+  const objW = Math.max(16, maxRightX - minLeftX + 1);
+  const aspectWOverH = Math.max(0.32, Math.min(1.65, objW / objH));
+  const worldHeight = 2.28;
+  const maxWorldRadius = Math.max(0.36, Math.min(1.18, (worldHeight * aspectWOverH) * 0.5));
+  const maxPixR = Math.max(1, ...radiiSmooth);
+
+  // Sample 56 clean profile points from bottom (y = -worldHeight/2) to top (y = +worldHeight/2)
+  const samples = 56;
+  const profile: { r: number; y: number }[] = [];
+  for (let s = 0; s <= samples; s++) {
+    const fracFromBottom = s / samples; // 0 = bottom, 1 = top
+    const idx = Math.round((1 - fracFromBottom) * (radiiSmooth.length - 1));
+    const r = Math.max(0.08, (radiiSmooth[idx] / maxPixR) * maxWorldRadius);
+    const y = -worldHeight / 2 + fracFromBottom * worldHeight;
+    profile.push({ r, y });
+  }
+
+  // Check if bottom 10% is a dark wooden stand
+  let bottomLum = 0;
+  let bottomCnt = 0;
+  for (let ry = Math.max(topRow, botRow - Math.floor(objH * 0.08)); ry <= botRow; ry++) {
+    const cx = Math.round((minLeftX + maxRightX) / 2);
+    const [r, g, b] = px(cx, iy0 + ry);
+    bottomLum += 0.3 * r + 0.59 * g + 0.11 * b;
+    bottomCnt++;
+  }
+  const hasDarkFoot = bottomCnt > 0 && bottomLum / bottomCnt < 82;
+
+  // 4) Build high-res cropped object textures directly from the full-resolution source image!
+  const srcX = (minLeftX / w) * img.naturalWidth;
+  const srcY = ((iy0 + topRow) / h) * img.naturalHeight;
+  const srcW = Math.max(16, (objW / w) * img.naturalWidth);
+  const srcH = Math.max(16, (objH / h) * img.naturalHeight);
+
+  // Seamless 360° cylindrical wrap canvas: [front | horizontally-mirrored back]
+  const wrapCvs = document.createElement('canvas');
+  wrapCvs.width = 1024;
+  wrapCvs.height = 1024;
+  const wrCtx = wrapCvs.getContext('2d')!;
+  wrCtx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, 512, 1024);
+  wrCtx.save();
+  wrCtx.translate(1024, 0);
+  wrCtx.scale(-1, 1);
+  wrCtx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, 512, 1024);
+  wrCtx.restore();
+
+  const wrapTexture = new THREE.CanvasTexture(wrapCvs);
+  wrapTexture.colorSpace = THREE.SRGBColorSpace;
+  wrapTexture.wrapS = THREE.RepeatWrapping;
+  wrapTexture.wrapT = THREE.ClampToEdgeWrapping;
+  wrapTexture.anisotropy = 8;
+
+  // Front cropped texture for Relief & Gift Box
+  const frontCvs = document.createElement('canvas');
+  frontCvs.width = 1024;
+  frontCvs.height = 1024;
+  const frCtx = frontCvs.getContext('2d')!;
+  frCtx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, 1024, 1024);
+  const frontTexture = new THREE.CanvasTexture(frontCvs);
+  frontTexture.colorSpace = THREE.SRGBColorSpace;
+  frontTexture.anisotropy = 8;
+
+  // Luminance-based micro-relief bump map
+  const bumpCvs = document.createElement('canvas');
+  bumpCvs.width = 512;
+  bumpCvs.height = 512;
+  const bCtx = bumpCvs.getContext('2d', { willReadFrequently: true })!;
+  bCtx.drawImage(wrapCvs, 0, 0, 512, 512);
+  const bd = bCtx.getImageData(0, 0, 512, 512);
+  for (let i = 0; i < bd.data.length; i += 4) {
+    const lum = Math.round(bd.data[i] * 0.299 + bd.data[i + 1] * 0.587 + bd.data[i + 2] * 0.114);
+    bd.data[i] = lum;
+    bd.data[i + 1] = lum;
+    bd.data[i + 2] = lum;
+    bd.data[i + 3] = 255;
+  }
+  bCtx.putImageData(bd, 0, 0);
+  const bumpTexture = new THREE.CanvasTexture(bumpCvs);
+  bumpTexture.wrapS = THREE.RepeatWrapping;
+
+  // 5) Build 72x72 heightfield & alpha silhouette grid for Relief mode
+  const gridSize = 72;
+  const gridCvs = document.createElement('canvas');
+  gridCvs.width = gridSize;
+  gridCvs.height = gridSize;
+  const gCtx = gridCvs.getContext('2d', { willReadFrequently: true })!;
+  gCtx.drawImage(img, srcX, srcY, srcW, srcH, 0, 0, gridSize, gridSize);
+  const gd = gCtx.getImageData(0, 0, gridSize, gridSize).data;
+
+  const alphaMask = new Uint8Array(gridSize * gridSize);
+  const heightGrid = new Float32Array(gridSize * gridSize);
+  let sumR = 0;
+  let sumG = 0;
+  let sumB = 0;
+  let fgCnt = 0;
+
+  for (let gy = 0; gy < gridSize; gy++) {
+    const origRy = Math.min(innerH - 1, Math.max(0, topRow + Math.round((gy / (gridSize - 1)) * (objH - 1))));
+    const rowL = rawLeft[origRy] !== -1 ? rawLeft[origRy] : minLeftX;
+    const rowR = rawRight[origRy] !== -1 ? rawRight[origRy] : maxRightX;
+    const normL = (rowL - minLeftX) / objW;
+    const normR = (rowR - minLeftX) / objW;
+
+    for (let gx = 0; gx < gridSize; gx++) {
+      const idx = gy * gridSize + gx;
+      const p = idx * 4;
+      const r = gd[p];
+      const g = gd[p + 1];
+      const b = gd[p + 2];
+      const a = gd[p + 3];
+      const u = gx / (gridSize - 1);
+      const insideContour = u >= normL - 0.02 && u <= normR + 0.02 && a > 40;
+      alphaMask[idx] = insideContour ? 255 : 0;
+
+      // Soft pillow edge falloff + luminance detail
+      const edgeDist = Math.min(Math.max(0, u - normL), Math.max(0, normR - u));
+      const v = gy / (gridSize - 1);
+      const vEdge = Math.min(v, 1 - v);
+      const pillow = Math.min(1, Math.sqrt(Math.min(edgeDist * 5.5, 1) * Math.min(vEdge * 6.5, 1)));
+      const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      heightGrid[idx] = insideContour ? 0.35 * pillow + 0.65 * pillow * (0.45 + 0.55 * (1 - Math.abs(lum - 0.55))) : 0;
+
+      if (insideContour) {
+        sumR += r;
+        sumG += g;
+        sumB += b;
+        fgCnt++;
+      }
+    }
+  }
+
+  const domR = fgCnt ? Math.round(sumR / fgCnt) : 45;
+  const domG = fgCnt ? Math.round(sumG / fgCnt) : 78;
+  const domB = fgCnt ? Math.round(sumB / fgCnt) : 112;
+  const dominantHex = (domR << 16) | (domG << 8) | domB;
+
+  return {
+    profile,
+    aspectWOverH,
+    wrapTexture,
+    frontTexture,
+    bumpTexture,
+    alphaMask,
+    heightGrid,
+    gridSize,
+    dominantHex,
+    hasDarkFoot,
+  };
+}
+
+function buildProject3DModel(
+  mode: ReconMode,
+  extracted: ExtractedImageData,
+  finish: SurfaceFinishPreset,
+  wireframe: boolean,
+  paletteHex?: string
 ): { root: THREE.Group; lidGroup: THREE.Group | null; vertices: number; triangles: number } {
   const root = new THREE.Group();
   let lidGroup: THREE.Group | null = null;
 
-  const primaryMat = new THREE.MeshPhysicalMaterial({
-    color: matPreset.color,
-    metalness: matPreset.metalness,
-    roughness: matPreset.roughness,
-    clearcoat: matPreset.clearcoat,
-    clearcoatRoughness: matPreset.clearcoatRoughness,
-    wireframe,
-  });
-
   const goldMat = new THREE.MeshPhysicalMaterial({
-    color: matPreset.accentColor,
-    metalness: 0.92,
-    roughness: 0.26,
+    color: finish.accentColor,
+    metalness: 0.9,
+    roughness: 0.25,
     clearcoat: 0.3,
-    clearcoatRoughness: 0.2,
     wireframe,
   });
 
-  const darkMagnetMat = new THREE.MeshStandardMaterial({
-    color: 0x26292b,
-    metalness: 0.25,
-    roughness: 0.72,
-    wireframe,
-  });
-
-  const silkMat = new THREE.MeshPhysicalMaterial({
-    color: 0xf4eee2,
-    metalness: 0.02,
-    roughness: 0.58,
-    sheen: 0.85,
-    sheenColor: new THREE.Color(0xfff7e8),
-    wireframe,
-  });
-
-  const teaGlazeMat =
-    shape === 'landscape_tea'
-      ? new THREE.MeshPhysicalMaterial({
-          map: createProceduralTeaGlazeTexture(),
-          metalness: 0.08,
-          roughness: 0.16,
-          clearcoat: 0.95,
-          clearcoatRoughness: 0.08,
-          wireframe,
-        })
-      : primaryMat;
-
-  const jadeRelief = shape === 'liangzhu_cong' ? createProceduralJadeReliefTexture() : null;
-  const jadeReliefMat = jadeRelief
-    ? new THREE.MeshPhysicalMaterial({
-        map: jadeRelief.map,
-        bumpMap: jadeRelief.bumpMap,
-        bumpScale: 0.045,
-        metalness: 0.14,
-        roughness: 0.18,
-        clearcoat: 0.9,
-        clearcoatRoughness: 0.12,
-        wireframe,
-      })
-    : primaryMat;
-
-  const boxLidMat =
-    shape === 'celadon_box'
-      ? new THREE.MeshPhysicalMaterial({
-          map: createProceduralBoxLidTexture(),
-          metalness: 0.18,
-          roughness: 0.45,
-          clearcoat: 0.18,
-          wireframe,
-        })
-      : primaryMat;
-
-  if (shape === 'celadon_magnet') {
-    // 1. Stepped antique matte-gold outer bezel ring
-    const outerRim = new THREE.Mesh(new THREE.TorusGeometry(1.52, 0.13, 32, 96), goldMat);
-    outerRim.rotation.x = Math.PI / 2;
-    outerRim.position.y = 0.05;
-    outerRim.castShadow = true;
-    root.add(outerRim);
-
-    const innerRim = new THREE.Mesh(new THREE.TorusGeometry(1.38, 0.055, 24, 96), goldMat);
-    innerRim.rotation.x = Math.PI / 2;
-    innerRim.position.y = 0.16;
-    root.add(innerRim);
-
-    // 2. Main celadon body disc
-    const baseDisc = new THREE.Mesh(new THREE.CylinderGeometry(1.48, 1.5, 0.28, 72), primaryMat);
-    baseDisc.castShadow = true;
-    baseDisc.receiveShadow = true;
-    root.add(baseDisc);
-
-    // 3. Sculpted 16-petal double-layer lotus relief ring!
-    const petalShape = new THREE.Shape();
-    petalShape.moveTo(0, 0);
-    petalShape.bezierCurveTo(0.18, 0.18, 0.16, 0.52, 0, 0.68);
-    petalShape.bezierCurveTo(-0.16, 0.52, -0.18, 0.18, 0, 0);
-    const petalGeo = new THREE.ExtrudeGeometry(petalShape, {
-      depth: 0.075,
-      bevelEnabled: true,
-      bevelThickness: 0.04,
-      bevelSize: 0.032,
-      bevelSegments: 5,
-    });
-    petalGeo.rotateX(-Math.PI / 2);
-
-    // Outer 16 lotus petals
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2;
-      const p = new THREE.Mesh(petalGeo, primaryMat);
-      p.position.set(Math.cos(a) * 0.62, 0.12, Math.sin(a) * 0.62);
-      p.rotation.y = -a + Math.PI / 2;
-      p.rotation.x = 0.1;
-      p.castShadow = true;
-      root.add(p);
+  if (mode === 'lathe') {
+    const pts: THREE.Vector2[] = [];
+    // Closed bottom center
+    pts.push(new THREE.Vector2(0.001, extracted.profile[0].y));
+    for (const p of extracted.profile) {
+      pts.push(new THREE.Vector2(p.r, p.y));
     }
+    // Crisp ceramic rim lip & inner hollow throat so top view looks real
+    const topP = extracted.profile[extracted.profile.length - 1];
+    const rimThick = Math.max(0.035, topP.r * 0.12);
+    pts.push(new THREE.Vector2(Math.max(0.04, topP.r - rimThick * 0.4), topP.y + 0.015));
+    pts.push(new THREE.Vector2(Math.max(0.02, topP.r - rimThick), topP.y - 0.01));
+    pts.push(new THREE.Vector2(Math.max(0.01, topP.r - rimThick * 1.15), topP.y - 0.24));
+    pts.push(new THREE.Vector2(0.001, topP.y - 0.26));
 
-    // Inner 8 elevated petals
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2 + Math.PI / 16;
-      const p = new THREE.Mesh(petalGeo, primaryMat);
-      p.scale.set(0.68, 1.15, 0.68);
-      p.position.set(Math.cos(a) * 0.34, 0.17, Math.sin(a) * 0.34);
-      p.rotation.y = -a + Math.PI / 2;
-      p.rotation.x = 0.18;
-      p.castShadow = true;
-      root.add(p);
-    }
+    const latheGeo = new THREE.LatheGeometry(pts, 76);
+    latheGeo.computeVertexNormals();
 
-    // Center golden stamen ring & incense-stick hole
-    const stamenRing = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.06, 20, 48), goldMat);
-    stamenRing.rotation.x = Math.PI / 2;
-    stamenRing.position.y = 0.25;
-    root.add(stamenRing);
-
-    const incenseHole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.32, 24), darkMagnetMat);
-    incenseHole.position.y = 0.14;
-    root.add(incenseHole);
-
-    // Back recessed neodymium magnet pad
-    const backMagnet = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.08, 48), darkMagnetMat);
-    backMagnet.position.y = -0.15;
-    root.add(backMagnet);
-
-    // Stand upright slightly tilted so the lotus relief faces camera dramatically
-    root.rotation.x = 0.55;
-  } else if (shape === 'tang_sachet') {
-    // Pair of Tang filigree openwork sphere earrings
-    const buildSingleEarring = (xOffset: number, yRot: number) => {
-      const g = new THREE.Group();
-      g.position.x = xOffset;
-      g.rotation.y = yRot;
-
-      // Outer filigree hollow lattice (meridian & parallel interlaced golden rings + delicate beads)
-      const r = 0.72;
-      for (let i = 0; i < 8; i++) {
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.028, 16, 64), goldMat);
-        ring.rotation.y = (i / 8) * Math.PI;
-        ring.castShadow = true;
-        g.add(ring);
-      }
-      for (const lat of [-0.46, 0, 0.46]) {
-        const rr = Math.sqrt(Math.max(0.05, r * r - lat * lat));
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.026, 14, 64), goldMat);
-        ring.rotation.x = Math.PI / 2;
-        ring.position.y = lat;
-        ring.castShadow = true;
-        g.add(ring);
-      }
-
-      // Decorative diagonal spiral grapevine scrolls
-      for (let i = 0; i < 6; i++) {
-        const scroll = new THREE.Mesh(new THREE.TorusGeometry(r * 0.97, 0.02, 12, 48), goldMat);
-        scroll.rotation.x = Math.PI / 3;
-        scroll.rotation.y = (i / 6) * Math.PI * 2;
-        g.add(scroll);
-      }
-
-      // Tiny granulated gold grape beads around equator
-      for (let i = 0; i < 16; i++) {
-        const a = (i / 16) * Math.PI * 2;
-        const bead = new THREE.Mesh(new THREE.SphereGeometry(0.045, 14, 14), goldMat);
-        bead.position.set(Math.cos(a) * r, Math.sin(a * 2) * 0.14, Math.sin(a) * r);
-        g.add(bead);
-      }
-
-      // Inner translucent gold/celadon gimbal core
-      const innerCore = new THREE.Mesh(
-        new THREE.IcosahedronGeometry(0.42, 2),
-        new THREE.MeshPhysicalMaterial({
-          color: matPreset.color,
-          metalness: 0.78,
-          roughness: 0.25,
-          wireframe: true,
-        })
-      );
-      g.add(innerCore);
-
-      // Top filigree cap & curved S925 ear hook
-      const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.22, 0.14, 24), goldMat);
-      topCap.position.y = r + 0.04;
-      g.add(topCap);
-
-      const hookCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(0, r + 0.12, 0),
-        new THREE.Vector3(0, r + 0.55, 0.05),
-        new THREE.Vector3(0, r + 0.92, -0.18),
-        new THREE.Vector3(0, r + 0.82, -0.45),
-        new THREE.Vector3(0, r + 0.32, -0.46),
-      ]);
-      const hookMesh = new THREE.Mesh(new THREE.TubeGeometry(hookCurve, 36, 0.026, 12, false), goldMat);
-      hookMesh.castShadow = true;
-      g.add(hookMesh);
-
-      // Bottom pendant connector + teardrop jade/agate bead
-      const connector = new THREE.Mesh(new THREE.TorusGeometry(0.08, 0.02, 12, 24), goldMat);
-      connector.position.y = -r - 0.09;
-      g.add(connector);
-
-      const jadeMat = new THREE.MeshPhysicalMaterial({
-        color: matPreset.id === 'silver_red' ? 0xb53c2f : 0xcde0d4,
-        metalness: 0.02,
-        roughness: 0.12,
-        clearcoat: 1.0,
-        transmission: 0.28,
-        ior: 1.62,
-        wireframe,
-      });
-      const dropProfile = [
-        new THREE.Vector2(0.001, -0.34),
-        new THREE.Vector2(0.14, -0.3),
-        new THREE.Vector2(0.24, -0.14),
-        new THREE.Vector2(0.21, 0.08),
-        new THREE.Vector2(0.1, 0.26),
-        new THREE.Vector2(0.001, 0.34),
-      ];
-      const dropGeo = new THREE.LatheGeometry(dropProfile, 36);
-      const dropMesh = new THREE.Mesh(dropGeo, jadeMat);
-      dropMesh.position.y = -r - 0.45;
-      dropMesh.castShadow = true;
-      g.add(dropMesh);
-
-      return g;
-    };
-
-    root.add(buildSingleEarring(-0.95, 0.2));
-    root.add(buildSingleEarring(0.95, -0.25));
-  } else if (shape === 'landscape_tea') {
-    // 1. Egg-shaped portable teapot (LatheGeometry with smooth ceramic profile)
-    const potPts = [
-      new THREE.Vector2(0.001, 0),
-      new THREE.Vector2(0.68, 0.02),
-      new THREE.Vector2(0.92, 0.34),
-      new THREE.Vector2(0.98, 0.72),
-      new THREE.Vector2(0.84, 1.12),
-      new THREE.Vector2(0.58, 1.3),
-      new THREE.Vector2(0.54, 1.38),
-      new THREE.Vector2(0.46, 1.36),
-    ];
-    const potBody = new THREE.Mesh(new THREE.LatheGeometry(potPts, 64), teaGlazeMat);
-    potBody.position.set(-0.55, -0.68, 0);
-    potBody.castShadow = true;
-    potBody.receiveShadow = true;
-    root.add(potBody);
-
-    // Gold mountain rim accent
-    const potGoldRing = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.022, 16, 64), goldMat);
-    potGoldRing.rotation.x = Math.PI / 2;
-    potGoldRing.position.set(-0.55, 0.66, 0);
-    root.add(potGoldRing);
-
-    // Teapot lid & warm walnut wood knob
-    const lidMesh = new THREE.Mesh(new THREE.SphereGeometry(0.48, 48, 24, 0, Math.PI * 2, 0, Math.PI * 0.42), primaryMat);
-    lidMesh.position.set(-0.55, 0.56, 0);
-    lidMesh.castShadow = true;
-    root.add(lidMesh);
-
-    const woodKnob = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.11, 0.13, 0.18, 28),
-      new THREE.MeshStandardMaterial({ color: 0x6b4428, roughness: 0.52, metalness: 0.05, wireframe })
-    );
-    woodKnob.position.set(-0.55, 1.1, 0);
-    woodKnob.castShadow = true;
-    root.add(woodKnob);
-
-    // Curved S-spout
-    const spoutCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.55 + 0.85, -0.15, 0),
-      new THREE.Vector3(-0.55 + 1.18, 0.02, 0),
-      new THREE.Vector3(-0.55 + 1.36, 0.36, 0),
-      new THREE.Vector3(-0.55 + 1.5, 0.52, 0),
-    ]);
-    const spout = new THREE.Mesh(new THREE.TubeGeometry(spoutCurve, 32, 0.11, 18, false), primaryMat);
-    spout.castShadow = true;
-    root.add(spout);
-
-    // Ergonomic ear handle
-    const handleCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.55 - 0.72, 0.44, 0),
-      new THREE.Vector3(-0.55 - 1.24, 0.46, 0),
-      new THREE.Vector3(-0.55 - 1.32, -0.05, 0),
-      new THREE.Vector3(-0.55 - 0.82, -0.34, 0),
-    ]);
-    const handle = new THREE.Mesh(new THREE.TubeGeometry(handleCurve, 36, 0.085, 16, false), primaryMat);
-    handle.castShadow = true;
-    root.add(handle);
-
-    // Two matching nesting teacups
-    const cupPts = [
-      new THREE.Vector2(0.001, 0),
-      new THREE.Vector2(0.28, 0.02),
-      new THREE.Vector2(0.39, 0.25),
-      new THREE.Vector2(0.44, 0.54),
-      new THREE.Vector2(0.4, 0.55),
-      new THREE.Vector2(0.35, 0.24),
-      new THREE.Vector2(0.24, 0.07),
-      new THREE.Vector2(0.001, 0.06),
-    ];
-    const cupGeo = new THREE.LatheGeometry(cupPts, 48);
-    const cup1 = new THREE.Mesh(cupGeo, teaGlazeMat);
-    cup1.position.set(1.18, -0.68, 0.42);
-    cup1.castShadow = true;
-    root.add(cup1);
-
-    const cup2 = new THREE.Mesh(cupGeo, teaGlazeMat);
-    cup2.position.set(1.52, -0.68, -0.44);
-    cup2.rotation.y = 1.2;
-    cup2.castShadow = true;
-    root.add(cup2);
-  } else if (shape === 'liangzhu_cong') {
-    // 1. Stepped brushed-brass outer frame (140x32x12mm ratio)
-    const frameBase = new THREE.Mesh(new THREE.BoxGeometry(2.74, 0.28, 0.94), goldMat);
-    frameBase.position.set(0, -0.1, -0.25);
-    frameBase.castShadow = true;
-    frameBase.receiveShadow = true;
-    root.add(frameBase);
-
-    // 2. Beveled Hetian jade paperweight slab with engraved Cong texture on top
-    const slabShape = new THREE.Shape();
-    const hw = 1.28;
-    const hh = 0.4;
-    slabShape.moveTo(-hw, -hh);
-    slabShape.lineTo(hw, -hh);
-    slabShape.lineTo(hw, hh);
-    slabShape.lineTo(-hw, hh);
-    slabShape.closePath();
-
-    const slabGeo = new THREE.ExtrudeGeometry(slabShape, {
-      depth: 0.26,
-      bevelEnabled: true,
-      bevelThickness: 0.045,
-      bevelSize: 0.045,
-      bevelSegments: 4,
-    });
-    slabGeo.rotateX(-Math.PI / 2);
-    const jadeSlab = new THREE.Mesh(slabGeo, primaryMat);
-    jadeSlab.position.set(0, 0.02, -0.25);
-    jadeSlab.castShadow = true;
-    root.add(jadeSlab);
-
-    // Top inlaid incised artwork face (procedural golden relief + bump map)
-    const topPlate = new THREE.Mesh(new THREE.PlaneGeometry(2.44, 0.74), jadeReliefMat);
-    topPlate.rotation.x = -Math.PI / 2;
-    topPlate.position.set(0, 0.33, -0.25);
-    root.add(topPlate);
-
-    // 45° golden corner inlays on paperweight
-    for (const sx of [-1.18, 1.18]) {
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.78), goldMat);
-      strip.position.set(sx, 0.31, -0.25);
-      root.add(strip);
-    }
-
-    // Non-slip walnut felt bottom pad
-    const bottomPad = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.05, 0.72), darkMagnetMat);
-    bottomPad.position.set(0, -0.25, -0.25);
-    root.add(bottomPad);
-
-    // 3. Companion hollowed-out brushed brass bookmark resting beside paperweight
-    const bmGroup = new THREE.Group();
-    bmGroup.position.set(0.12, -0.2, 0.72);
-    bmGroup.rotation.y = -0.08;
-    const bmOuter = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.04, 0.46), goldMat);
-    bmOuter.castShadow = true;
-    bmGroup.add(bmOuter);
-    for (let i = -3; i <= 3; i++) {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.05, 0.32), primaryMat);
-      bar.position.set(i * 0.26, 0.005, 0);
-      bmGroup.add(bar);
-    }
-    const tasselRing = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.02, 12, 24), goldMat);
-    tasselRing.rotation.x = Math.PI / 2;
-    tasselRing.position.set(1.12, 0, 0);
-    bmGroup.add(tasselRing);
-    root.add(bmGroup);
-  } else {
-    // 5. Song Celadon Lift-Off Rigid Gift Box with REAL animated open/close lid!
-    const boxOuterMat = new THREE.MeshPhysicalMaterial({
-      color: 0x3b635f,
-      metalness: 0.06,
-      roughness: 0.62,
-      clearcoat: 0.1,
+    const vesselMat = new THREE.MeshPhysicalMaterial({
+      color: finish.tintHex,
+      map: finish.useTexture ? extracted.wrapTexture : null,
+      bumpMap: extracted.bumpTexture,
+      bumpScale: finish.bumpScale,
+      metalness: finish.metalness,
+      roughness: finish.roughness,
+      clearcoat: finish.clearcoat,
+      clearcoatRoughness: finish.clearcoatRoughness,
       wireframe,
     });
 
-    // Base walls & floor
-    const baseFloor = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 2.1), boxOuterMat);
-    baseFloor.position.y = -0.42;
+    const vesselMesh = new THREE.Mesh(latheGeo, vesselMat);
+    vesselMesh.castShadow = true;
+    vesselMesh.receiveShadow = true;
+    root.add(vesselMesh);
+
+    // Subtle dark rosewood display plinth underneath if dark foot detected or tall vessel
+    if (extracted.hasDarkFoot || extracted.aspectWOverH < 0.85) {
+      const footR = Math.max(0.28, extracted.profile[0].r * 1.04);
+      const standMat = new THREE.MeshPhysicalMaterial({
+        color: 0x3b2416,
+        roughness: 0.42,
+        metalness: 0.08,
+        clearcoat: 0.35,
+        wireframe,
+      });
+      const stand = new THREE.Mesh(new THREE.CylinderGeometry(footR, footR * 1.06, 0.14, 64), standMat);
+      stand.position.y = extracted.profile[0].y - 0.065;
+      stand.castShadow = true;
+      stand.receiveShadow = true;
+      root.add(stand);
+    }
+  } else if (mode === 'relief') {
+    const seg = extracted.gridSize - 1;
+    const hWorld = 2.05;
+    const wWorld = Math.max(0.9, Math.min(2.4, hWorld * extracted.aspectWOverH));
+    const reliefDepth = 0.26;
+
+    // Front displaced relief mesh
+    const frontGeo = new THREE.PlaneGeometry(wWorld, hWorld, seg, seg);
+    const pos = frontGeo.attributes.position;
+    for (let gy = 0; gy < extracted.gridSize; gy++) {
+      for (let gx = 0; gx < extracted.gridSize; gx++) {
+        const idx = gy * extracted.gridSize + gx;
+        const hVal = extracted.heightGrid[idx];
+        pos.setZ(idx, 0.06 + hVal * reliefDepth);
+      }
+    }
+    frontGeo.computeVertexNormals();
+
+    const reliefMat = new THREE.MeshPhysicalMaterial({
+      color: finish.tintHex,
+      map: finish.useTexture ? extracted.frontTexture : null,
+      bumpMap: extracted.bumpTexture,
+      bumpScale: finish.bumpScale * 1.25,
+      metalness: finish.metalness,
+      roughness: finish.roughness,
+      clearcoat: finish.clearcoat,
+      clearcoatRoughness: finish.clearcoatRoughness,
+      wireframe,
+    });
+
+    const frontMesh = new THREE.Mesh(frontGeo, reliefMat);
+    frontMesh.castShadow = true;
+    frontMesh.receiveShadow = true;
+    root.add(frontMesh);
+
+    // Solid metallic/ceramic backing slab + beveled frame
+    const backSlab = new THREE.Mesh(
+      new THREE.BoxGeometry(wWorld + 0.08, hWorld + 0.08, 0.14),
+      goldMat
+    );
+    backSlab.position.z = -0.01;
+    backSlab.castShadow = true;
+    backSlab.receiveShadow = true;
+    root.add(backSlab);
+
+    // Subtle dark brushed back pad
+    const backPad = new THREE.Mesh(
+      new THREE.BoxGeometry(wWorld - 0.06, hWorld - 0.06, 0.03),
+      new THREE.MeshStandardMaterial({ color: 0x26292b, roughness: 0.72, metalness: 0.25, wireframe })
+    );
+    backPad.position.z = -0.085;
+    root.add(backPad);
+  } else {
+    // 3) Interactive Lift-Off Gift Box wrapped directly with CURRENT project artwork & color!
+    const baseColorNum = paletteHex
+      ? parseInt(paletteHex.replace('#', ''), 16) || extracted.dominantHex
+      : extracted.dominantHex;
+    const boxColor = new THREE.Color(baseColorNum).multiplyScalar(0.72);
+    const boxOuterMat = new THREE.MeshPhysicalMaterial({
+      color: finish.useTexture ? boxColor : 0xdad8d2,
+      metalness: 0.08,
+      roughness: 0.56,
+      clearcoat: 0.14,
+      wireframe,
+    });
+    const silkMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf4eee2,
+      metalness: 0.02,
+      roughness: 0.58,
+      sheen: 0.85,
+      sheenColor: new THREE.Color(0xfff7e8),
+      wireframe,
+    });
+
+    const baseFloor = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.14, 2.2), boxOuterMat);
+    baseFloor.position.y = -0.44;
     baseFloor.castShadow = true;
     baseFloor.receiveShadow = true;
     root.add(baseFloor);
 
-    const wallGeoX = new THREE.BoxGeometry(2.1, 0.72, 0.1);
-    const wallGeoZ = new THREE.BoxGeometry(0.1, 0.72, 1.9);
-    for (const sz of [-1.0, 1.0]) {
-      const w = new THREE.Mesh(wallGeoX, boxOuterMat);
-      w.position.set(0, -0.06, sz);
-      w.castShadow = true;
-      root.add(w);
+    const wallX = new THREE.BoxGeometry(2.2, 0.72, 0.1);
+    const wallZ = new THREE.BoxGeometry(0.1, 0.72, 2.0);
+    for (const sz of [-1.05, 1.05]) {
+      const m = new THREE.Mesh(wallX, boxOuterMat);
+      m.position.set(0, -0.08, sz);
+      m.castShadow = true;
+      root.add(m);
     }
-    for (const sx of [-1.0, 1.0]) {
-      const w = new THREE.Mesh(wallGeoZ, boxOuterMat);
-      w.position.set(sx, -0.06, 0);
-      w.castShadow = true;
-      root.add(w);
+    for (const sx of [-1.05, 1.05]) {
+      const m = new THREE.Mesh(wallZ, boxOuterMat);
+      m.position.set(sx, -0.08, 0);
+      m.castShadow = true;
+      root.add(m);
     }
 
-    // Warm cream silk interior insert tray with recessed round slot
-    const silkTray = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.42, 1.88), silkMat);
-    silkTray.position.y = -0.14;
+    const silkTray = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.42, 1.98), silkMat);
+    silkTray.position.y = -0.16;
     silkTray.receiveShadow = true;
     root.add(silkTray);
 
-    // Center celadon lotus medallion nestled inside silk tray
-    const innerMedallion = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.64, 0.16, 48), primaryMat);
-    innerMedallion.position.y = 0.08;
-    innerMedallion.castShadow = true;
-    root.add(innerMedallion);
+    // Inner display card showing the current project's real product nestled in tray
+    const innerArtworkMat = new THREE.MeshPhysicalMaterial({
+      color: finish.tintHex,
+      map: finish.useTexture ? extracted.frontTexture : null,
+      roughness: 0.25,
+      clearcoat: 0.7,
+      wireframe,
+    });
+    const innerPiece = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.12, 1.18), innerArtworkMat);
+    innerPiece.position.y = 0.08;
+    innerPiece.castShadow = true;
+    root.add(innerPiece);
 
-    const innerRim = new THREE.Mesh(new THREE.TorusGeometry(0.64, 0.045, 20, 48), goldMat);
-    innerRim.rotation.x = Math.PI / 2;
-    innerRim.position.y = 0.14;
-    root.add(innerRim);
-
-    // Animated Lid Group!
     lidGroup = new THREE.Group();
-    const lidTop = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.1, 2.22), boxOuterMat);
+    const lidTop = new THREE.Mesh(new THREE.BoxGeometry(2.32, 0.1, 2.32), boxOuterMat);
     lidTop.position.y = 0.44;
     lidTop.castShadow = true;
     lidGroup.add(lidTop);
 
-    const lidFace = new THREE.Mesh(new THREE.PlaneGeometry(2.14, 2.14), boxLidMat);
+    const lidFace = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.04, 2.04),
+      new THREE.MeshPhysicalMaterial({
+        color: finish.tintHex,
+        map: finish.useTexture ? extracted.frontTexture : null,
+        roughness: 0.36,
+        metalness: 0.1,
+        clearcoat: 0.28,
+        wireframe,
+      })
+    );
     lidFace.rotation.x = -Math.PI / 2;
     lidFace.position.y = 0.495;
     lidGroup.add(lidFace);
 
-    // Gold foil frame border on lid
-    const lidBorder = new THREE.Mesh(new THREE.BoxGeometry(2.24, 0.03, 2.24), goldMat);
-    lidBorder.position.y = 0.06;
-    lidGroup.add(lidBorder);
+    const lidRim = new THREE.Mesh(new THREE.BoxGeometry(2.34, 0.032, 2.34), goldMat);
+    lidRim.position.y = 0.06;
+    lidGroup.add(lidRim);
 
-    const lwX = new THREE.BoxGeometry(2.22, 0.42, 0.08);
-    const lwZ = new THREE.BoxGeometry(0.08, 0.42, 2.06);
-    for (const sz of [-1.07, 1.07]) {
-      const w = new THREE.Mesh(lwX, boxOuterMat);
-      w.position.set(0, 0.24, sz);
-      w.castShadow = true;
-      lidGroup.add(w);
+    const lwX = new THREE.BoxGeometry(2.32, 0.42, 0.08);
+    const lwZ = new THREE.BoxGeometry(0.08, 0.42, 2.16);
+    for (const sz of [-1.12, 1.12]) {
+      const m = new THREE.Mesh(lwX, boxOuterMat);
+      m.position.set(0, 0.24, sz);
+      m.castShadow = true;
+      lidGroup.add(m);
     }
-    for (const sx of [-1.07, 1.07]) {
-      const w = new THREE.Mesh(lwZ, boxOuterMat);
-      w.position.set(sx, 0.24, 0);
-      w.castShadow = true;
-      lidGroup.add(w);
+    for (const sx of [-1.12, 1.12]) {
+      const m = new THREE.Mesh(lwZ, boxOuterMat);
+      m.position.set(sx, 0.24, 0);
+      m.castShadow = true;
+      lidGroup.add(m);
     }
 
     root.add(lidGroup);
   }
 
-  // Count real vertices and triangles across the procedural Three.js hierarchy
   let vertices = 0;
   let triangles = 0;
   root.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
       const geo = (obj as THREE.Mesh).geometry;
-      if (geo.attributes.position) {
-        vertices += geo.attributes.position.count;
-      }
-      if (geo.index) {
-        triangles += Math.round(geo.index.count / 3);
-      } else if (geo.attributes.position) {
-        triangles += Math.round(geo.attributes.position.count / 3);
-      }
+      if (geo.attributes.position) vertices += geo.attributes.position.count;
+      if (geo.index) triangles += Math.round(geo.index.count / 3);
+      else if (geo.attributes.position) triangles += Math.round(geo.attributes.position.count / 3);
     }
   });
 
@@ -812,21 +726,50 @@ function buildSculpturalModel(
 }
 
 export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ task, onNotify }) => {
-  const initialShape = detectInitialShape(task);
-  const [shape, setShape] = useState<ShapeType>(initialShape);
-  const [materialId, setMaterialId] = useState<string>(detectInitialMaterial(initialShape));
+  // Strictly list ONLY images belonging to the CURRENT project!
+  const projectImages = useMemo(() => {
+    const list: { id: string; label: string; tag: string; url: string }[] = [];
+    const seen = new Set<string>();
+    const add = (id: string, label: string, tag: string, url?: string) => {
+      if (!url || seen.has(url)) return;
+      seen.add(url);
+      list.push({ id, label, tag, url });
+    };
+    const master = task.concepts?.find((c) => c.isMaster) || task.concepts?.[0];
+    if (master?.image) add('master', master.title || '主方案', '主方案', master.image);
+    if (task.artifactImage) add('artifact', task.artifactName || '文物原图', '原图', task.artifactImage);
+    (task.concepts || []).forEach((c, idx) => {
+      if (c.image) add(`c-${c.id}-${idx}`, c.title || `方案 #${idx + 1}`, c.styleTag || '方案', c.image);
+    });
+    if (task.packagingImage) add('pkg', '包装礼盒方案', '包装', task.packagingImage);
+    return list;
+  }, [task]);
+
+  const [selectedSourceId, setSelectedSourceId] = useState<string>(projectImages[0]?.id || 'artifact');
+  const activeSource =
+    projectImages.find((p) => p.id === selectedSourceId) || projectImages[0] || {
+      id: 'fallback',
+      label: task.title,
+      tag: '主图',
+      url: task.artifactImage,
+    };
+
+  const [mode, setMode] = useState<ReconMode>(() => detectInitialMode(task, activeSource.tag));
+  const [finishId, setFinishId] = useState<string>(SURFACE_FINISHES[0].id);
   const [wireframe, setWireframe] = useState(false);
   const [autoRotate, setAutoRotate] = useState(true);
   const [boxOpen, setBoxOpen] = useState(true);
   const [zoom, setZoom] = useState(1);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [extractedData, setExtractedData] = useState<ExtractedImageData | null>(null);
   const [meshStats, setMeshStats] = useState<{ vertices: number; triangles: number }>({
     vertices: 0,
     triangles: 0,
   });
   const [modelPrompt, setModelPrompt] = useState(
-    `基于「${task.artifactName}」生成高精度可打样 3D 模型，材质：${task.materials.join('、')}，保留核心浮雕比例与 PBR 物理光影细节`
+    `基于当前项目「${task.title}」实图轮廓重建高精度 3D 模型，材质：${task.materials.join('、') || '精选工艺材质'}`
   );
-  const [rebuilding, setRebuilding] = useState(false);
+  const [rebuildNonce, setRebuildNonce] = useState(0);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -834,7 +777,7 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const modelRootRef = useRef<THREE.Group | null>(null);
   const lidGroupRef = useRef<THREE.Group | null>(null);
-  const rotRef = useRef({ rx: 0.38, ry: 0.52 });
+  const rotRef = useRef({ rx: 0.22, ry: 0.4 });
   const dragRef = useRef({ active: false, x: 0, y: 0 });
   const autoRotateRef = useRef(autoRotate);
   const zoomRef = useRef(zoom);
@@ -844,17 +787,52 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
   zoomRef.current = zoom;
   boxOpenRef.current = boxOpen;
 
-  // Auto-match shape & material whenever user switches tasks
+  // Reset source & mode when switching projects
   useEffect(() => {
-    const nextShape = detectInitialShape(task);
-    setShape(nextShape);
-    setMaterialId(detectInitialMaterial(nextShape));
+    const first = projectImages[0];
+    if (first) {
+      setSelectedSourceId(first.id);
+      setMode(detectInitialMode(task, first.tag));
+    }
     setModelPrompt(
-      `基于「${task.artifactName}」生成高精度可打样 3D 模型，材质：${task.materials.join('、')}，保留核心浮雕比例与 PBR 物理光影细节`
+      `基于当前项目「${task.title}」实图轮廓重建高精度 3D 模型，材质：${task.materials.join('、') || '精选工艺材质'}`
     );
   }, [task.id]);
 
-  const activeMat = PBR_MATERIALS.find((m) => m.id === materialId) ?? PBR_MATERIALS[0];
+  // Extract real 3D silhouette & textures from the selected CURRENT project image
+  useEffect(() => {
+    if (!activeSource?.url) return;
+    let cancelled = false;
+    setAnalyzing(true);
+    analyzeProjectImageFor3D(activeSource.url)
+      .then((res) => {
+        if (cancelled) {
+          res.wrapTexture.dispose();
+          res.frontTexture.dispose();
+          res.bumpTexture.dispose();
+          return;
+        }
+        setExtractedData((prev) => {
+          if (prev) {
+            prev.wrapTexture.dispose();
+            prev.frontTexture.dispose();
+            prev.bumpTexture.dispose();
+          }
+          return res;
+        });
+      })
+      .catch(() => {
+        if (!cancelled) onNotify('读取当前图稿像素失败，请切换项目内另一张参考图重试');
+      })
+      .finally(() => {
+        if (!cancelled) setAnalyzing(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSource?.url, rebuildNonce]);
+
+  const activeFinish = SURFACE_FINISHES.find((f) => f.id === finishId) ?? SURFACE_FINISHES[0];
 
   // Mount Three.js WebGL PBR Scene once per container
   useEffect(() => {
@@ -866,12 +844,12 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(
-      38,
+      36,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.1,
       100
     );
-    camera.position.set(0, 1.65, 5.4);
+    camera.position.set(0, 1.25, 5.1);
     camera.lookAt(0, 0, 0);
     cameraRef.current = camera;
 
@@ -883,37 +861,34 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.18;
+    renderer.toneMappingExposure = 1.15;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
 
-    // Realistic procedural HDRI studio reflections via RoomEnvironment
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envRT.texture;
     pmrem.dispose();
 
-    // 3-Point Museum Studio Lighting
-    const keyLight = new THREE.DirectionalLight(0xfff5e4, 2.2);
-    keyLight.position.set(3.8, 5.6, 4.2);
+    const keyLight = new THREE.DirectionalLight(0xfff7ea, 2.1);
+    keyLight.position.set(3.8, 5.6, 4.4);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.bias = -0.0008;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xa8e6df, 1.15);
+    const rimLight = new THREE.DirectionalLight(0xbbe8e2, 1.1);
     rimLight.position.set(-4.2, 3.0, -3.5);
     scene.add(rimLight);
 
-    const fillLight = new THREE.HemisphereLight(0xf6f1e6, 0x1e2524, 0.75);
+    const fillLight = new THREE.HemisphereLight(0xf6f1e6, 0x1e2524, 0.8);
     scene.add(fillLight);
 
-    // Subtle reflective museum pedestal + turntable ring
     const pedestal = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.35, 2.55, 0.14, 72),
+      new THREE.CylinderGeometry(2.25, 2.45, 0.14, 72),
       new THREE.MeshPhysicalMaterial({
         color: 0x1f2524,
         metalness: 0.18,
@@ -921,12 +896,12 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
         clearcoat: 0.35,
       })
     );
-    pedestal.position.y = -1.16;
+    pedestal.position.y = -1.28;
     pedestal.receiveShadow = true;
     scene.add(pedestal);
 
     const turntableRing = new THREE.Mesh(
-      new THREE.RingGeometry(2.15, 2.18, 96),
+      new THREE.RingGeometry(2.05, 2.08, 96),
       new THREE.MeshBasicMaterial({
         color: 0xc8a253,
         transparent: true,
@@ -935,7 +910,7 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
       })
     );
     turntableRing.rotation.x = -Math.PI / 2;
-    turntableRing.position.y = -1.085;
+    turntableRing.position.y = -1.205;
     scene.add(turntableRing);
 
     const ro = new ResizeObserver(() => {
@@ -952,7 +927,7 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
     const animate = () => {
       rafId = requestAnimationFrame(animate);
       if (autoRotateRef.current && !dragRef.current.active) {
-        rotRef.current.ry += 0.008;
+        rotRef.current.ry += 0.0075;
       }
       if (modelRootRef.current) {
         modelRootRef.current.rotation.x += (rotRef.current.rx - modelRootRef.current.rotation.x) * 0.16;
@@ -967,9 +942,9 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
         lidGroupRef.current.rotation.x += (targetRotX - lidGroupRef.current.rotation.x) * 0.12;
       }
       if (cameraRef.current) {
-        const targetDist = 5.4 / zoomRef.current;
+        const targetDist = 5.1 / zoomRef.current;
         cameraRef.current.position.z += (targetDist - cameraRef.current.position.z) * 0.14;
-        cameraRef.current.position.y += ((1.65 / zoomRef.current) - cameraRef.current.position.y) * 0.14;
+        cameraRef.current.position.y += (1.25 / zoomRef.current - cameraRef.current.position.y) * 0.14;
         cameraRef.current.lookAt(0, 0, 0);
       }
       renderer.render(scene, camera);
@@ -984,10 +959,10 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
     };
   }, []);
 
-  // Rebuild sculptural 3D model when shape / material / wireframe changes
+  // Rebuild current-project 3D mesh when extracted image / mode / finish / wireframe changes
   useEffect(() => {
     const scene = sceneRef.current;
-    if (!scene) return;
+    if (!scene || !extractedData) return;
 
     if (modelRootRef.current) {
       scene.remove(modelRootRef.current);
@@ -1001,13 +976,16 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
       });
     }
 
-    const built = buildSculpturalModel(shape, activeMat, wireframe);
+    const primaryPaletteHex = task.consistency?.colorPalette?.[0]?.hex;
+    const built = buildProject3DModel(mode, extractedData, activeFinish, wireframe, primaryPaletteHex);
     built.root.rotation.set(rotRef.current.rx, rotRef.current.ry, 0);
     scene.add(built.root);
     modelRootRef.current = built.root;
     lidGroupRef.current = built.lidGroup;
     setMeshStats({ vertices: built.vertices, triangles: built.triangles });
-  }, [shape, materialId, wireframe]);
+  }, [extractedData, mode, finishId, wireframe, task.consistency?.colorPalette]);
+
+  const safeSlug = task.title.slice(0, 12).replace(/[\\/:*?"<>|]/g, '_');
 
   const handleExportGLB = () => {
     if (!modelRootRef.current) return;
@@ -1020,10 +998,10 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = `${task.code}_${shape}_高精度PBR模型.glb`;
+          a.download = `${task.code}_${safeSlug}_3D模型.glb`;
           a.click();
           setTimeout(() => URL.revokeObjectURL(url), 1500);
-          onNotify(`已导出真实 3D 模型 .GLB（${meshStats.triangles.toLocaleString()} 三角面 · 可直接导入 Blender / Rhino / KeyShot）`);
+          onNotify(`已导出「${task.title}」真实 3D 模型 .GLB（${meshStats.triangles.toLocaleString()} 三角面）`);
         }
       },
       () => onNotify('导出 GLB 失败，请重试'),
@@ -1039,10 +1017,10 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${task.code}_${shape}_3D网格.obj`;
+    a.download = `${task.code}_${safeSlug}_3D网格.obj`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1500);
-    onNotify(`已导出真实 .OBJ 3D 网格文件（${meshStats.vertices.toLocaleString()} 顶点 / ${meshStats.triangles.toLocaleString()} 面）`);
+    onNotify(`已导出「${task.title}」.OBJ 3D 网格（${meshStats.vertices.toLocaleString()} 顶点）`);
   };
 
   const handleExportSnapshot = () => {
@@ -1050,37 +1028,27 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
     if (!renderer) return;
     const a = document.createElement('a');
     a.href = renderer.domElement.toDataURL('image/png');
-    a.download = `${task.code}_${shape}_3D实时渲染图.png`;
+    a.download = `${task.code}_${safeSlug}_3D渲染图.png`;
     a.click();
-    onNotify('已导出当前角度 3D PBR 高清渲染图 (.PNG)');
-  };
-
-  const handleRegenerate3D = () => {
-    setRebuilding(true);
-    setTimeout(() => {
-      rotRef.current = { rx: 0.36, ry: 0.58 };
-      setZoom(1.06);
-      setRebuilding(false);
-      onNotify(`已按当前提示词重新生成并刷新 3D PBR 网格（${meshStats.triangles.toLocaleString()} 三角面）`);
-    }, 550);
+    onNotify('已导出当前角度 3D 高清渲染图 (.PNG)');
   };
 
   return (
-    <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+    <div className="w-full flex flex-col lg:flex-row gap-4 items-stretch">
       {/* Left: Real Three.js WebGL PBR 3D Viewport */}
-      <div className="lg:col-span-8 xl:col-span-9 bg-[#141818] rounded-[22px] overflow-hidden border border-[#1C1917]/[0.12] shadow-[0_14px_38px_rgba(20,24,24,0.18)] relative flex flex-col">
+      <div className="flex-1 min-w-0 bg-[#141818] rounded-[20px] overflow-hidden border border-[#1C1917]/[0.12] shadow-[0_14px_38px_rgba(20,24,24,0.16)] relative flex flex-col">
         <div className="absolute top-3.5 left-3.5 right-3.5 flex flex-wrap items-center justify-between gap-2 z-10 pointer-events-none">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-black/60 text-white/95 text-[11px] font-medium backdrop-blur-md border border-white/10">
             <Box className="w-3.5 h-3.5 text-[#D4B475]" />
-            WebGL 实时 PBR 3D 引擎 · 左键 360° 拖拽 · 滚轮缩放
+            当前项目 3D 实图重建 · 左键 360° 拖拽 · 滚轮缩放
           </span>
           <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
             {(
               [
                 { label: '正视', rx: 0, ry: 0 },
                 { label: '侧视', rx: 0, ry: Math.PI / 2 },
-                { label: '俯视', rx: 1.32, ry: 0 },
-                { label: '等轴测', rx: 0.38, ry: 0.58 },
+                { label: '俯视', rx: 1.25, ry: 0 },
+                { label: '等轴测', rx: 0.24, ry: 0.45 },
               ] as const
             ).map((cam) => (
               <button
@@ -1092,16 +1060,16 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
                   rotRef.current.ry = cam.ry;
                   if (cam.label === '等轴测') setZoom(1);
                 }}
-                className="px-2 py-1 rounded-lg bg-black/55 hover:bg-black/80 text-white/90 text-[11px] font-medium cursor-pointer backdrop-blur-md border border-white/10"
+                className="px-2 py-1 rounded-lg bg-black/55 hover:bg-black/80 text-white/90 text-[11px] font-medium cursor-pointer backdrop-blur-md border border-white/10 whitespace-nowrap"
               >
                 {cam.label}
               </button>
             ))}
-            {shape === 'celadon_box' && (
+            {mode === 'box' && (
               <button
                 type="button"
                 onClick={() => setBoxOpen((v) => !v)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer backdrop-blur-md border border-white/10 ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer backdrop-blur-md border border-white/10 whitespace-nowrap ${
                   boxOpen ? 'bg-[#C8A253] text-[#141818]' : 'bg-black/55 text-white/90 hover:bg-black/75'
                 }`}
               >
@@ -1111,7 +1079,7 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
             <button
               type="button"
               onClick={() => setWireframe((v) => !v)}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer backdrop-blur-md border border-white/10 ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer backdrop-blur-md border border-white/10 whitespace-nowrap ${
                 wireframe ? 'bg-[#135B56] text-white' : 'bg-black/55 text-white/90 hover:bg-black/75'
               }`}
             >
@@ -1120,13 +1088,22 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
             <button
               type="button"
               onClick={() => setAutoRotate((v) => !v)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/55 hover:bg-black/75 text-white text-[11px] font-medium cursor-pointer backdrop-blur-md border border-white/10"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/55 hover:bg-black/75 text-white text-[11px] font-medium cursor-pointer backdrop-blur-md border border-white/10 whitespace-nowrap"
             >
               {autoRotate ? <Pause className="w-3 h-3" /> : <RotateCw className="w-3 h-3" />}
               {autoRotate ? '暂停' : '旋转'}
             </button>
           </div>
         </div>
+
+        {analyzing && (
+          <div className="absolute inset-0 z-20 bg-black/45 backdrop-blur-[2px] flex items-center justify-center">
+            <div className="px-4 py-2.5 rounded-xl bg-[#181D1D]/95 border border-white/15 text-white text-xs flex items-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin text-[#D4B475]" />
+              正在提取当前项目轮廓与贴图重建 3D 网格...
+            </div>
+          </div>
+        )}
 
         <div
           ref={containerRef}
@@ -1159,7 +1136,7 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
 
         <div className="px-4 py-2.5 bg-[#181D1D] border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/75 font-mono">
           <span>
-            高精度网格：{meshStats.vertices.toLocaleString()} 顶点 · {meshStats.triangles.toLocaleString()} 三角面 · PBR 物理渲染
+            实图重建网格：{meshStats.vertices.toLocaleString()} 顶点 · {meshStats.triangles.toLocaleString()} 三角面 · 来源：{activeSource.label}
           </span>
           <div className="flex items-center gap-2">
             <span>缩放 {Math.round(zoom * 100)}%</span>
@@ -1175,106 +1152,163 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
         </div>
       </div>
 
-      {/* Right: 3D Sculpture Selector, PBR Material & Real GLB/OBJ Export */}
-      <div className="lg:col-span-4 xl:col-span-3 studio-card rounded-[22px] p-5 space-y-4 flex flex-col justify-between overflow-y-auto">
+      {/* Right: Spacious Fixed-Width Current-Project 3D Controls (ZERO squeezed buttons, ZERO unrelated projects!) */}
+      <div className="w-full lg:w-[320px] xl:w-[336px] shrink-0 studio-card rounded-[20px] p-4 space-y-4 flex flex-col justify-between overflow-y-auto">
         <div className="space-y-4">
           <div>
-            <h3 className="text-sm font-semibold text-[#1A1816]">3D 器型与 PBR 材质预演</h3>
+            <h3 className="text-[13.5px] font-semibold text-[#1A1816] truncate" title={task.title}>
+              {task.title}
+            </h3>
             <p className="text-[11px] text-[#7A756D] mt-0.5">
-              已按当前项目自动匹配真实三维器型，支持导出标准 `.GLB` / `.OBJ`
+              直接基于本项目图稿像素提取三维轮廓与真实贴图
             </p>
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-[11px] font-medium text-[#5C5954]">3D 建模提示词 / 工艺参数</label>
-            <textarea
-              rows={2}
-              value={modelPrompt}
-              onChange={(e) => setModelPrompt(e.target.value)}
-              className="w-full p-2.5 rounded-xl border border-[#1C1917]/[0.1] bg-[#FCFBF8] text-xs leading-relaxed focus:outline-none focus:border-[#135B56] resize-none"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="text-xs font-medium text-[#5C5954]">文创 3D 器型（5 套真实项目模型）</div>
+          {/* Source Image Picker — STRICTLY from CURRENT project! */}
+          {projectImages.length > 0 && (
             <div className="space-y-1.5">
-              {SHAPE_OPTIONS.map((opt) => (
+              <div className="text-[11px] font-medium text-[#5C5954] flex items-center gap-1.5">
+                <ImageIcon className="w-3.5 h-3.5 text-[#135B56]" />
+                本项目 3D 重建源图（共 {projectImages.length} 张）
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {projectImages.slice(0, 6).map((imgItem) => {
+                  const selected = imgItem.id === activeSource.id;
+                  return (
+                    <button
+                      key={imgItem.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedSourceId(imgItem.id);
+                        if (/包装|礼盒/.test(imgItem.tag)) setMode('box');
+                      }}
+                      className={`group rounded-xl overflow-hidden border text-left transition-all cursor-pointer ${
+                        selected
+                          ? 'border-[#135B56] ring-2 ring-[#135B56]/20 bg-[#E9F3F1]/40'
+                          : 'border-[#1C1917]/[0.1] hover:border-[#135B56]/40 bg-white'
+                      }`}
+                    >
+                      <div className="aspect-square bg-[#F5F4F0] overflow-hidden">
+                        <img
+                          src={imgItem.url}
+                          alt={imgItem.label}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                      <div className="px-1.5 py-1 text-[10px] font-medium text-[#1A1816] truncate">
+                        {imgItem.tag}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* 3D Reconstruction Geometry Mode */}
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-medium text-[#5C5954]">三维重建方式</div>
+            <div className="space-y-1.5">
+              {RECON_MODES.map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
-                  onClick={() => setShape(opt.id)}
+                  onClick={() => setMode(opt.id)}
                   className={`w-full text-left px-3 py-2 rounded-xl border transition-all cursor-pointer ${
-                    shape === opt.id
+                    mode === opt.id
                       ? 'border-[#135B56] bg-[#E9F3F1] text-[#135B56]'
                       : 'border-[#1C1917]/[0.08] text-[#5C5954] hover:bg-[#FAF8F4]'
                   }`}
                 >
                   <div className="text-xs font-semibold">{opt.label}</div>
-                  <div className="text-[10px] opacity-75 mt-0.5">{opt.sub}</div>
+                  <div className="text-[10.5px] opacity-75 mt-0.5 leading-snug">{opt.sub}</div>
                 </button>
               ))}
             </div>
           </div>
 
+          {/* PBR Surface Finish (applies ON TOP of current project artwork!) */}
           <div className="space-y-1.5">
-            <div className="text-xs font-medium text-[#5C5954]">实时 PBR 物理材质</div>
-            <div className="space-y-1.5">
-              {PBR_MATERIALS.map((mat) => (
+            <div className="text-[11px] font-medium text-[#5C5954]">PBR 表面材质质感</div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {SURFACE_FINISHES.map((f) => (
                 <button
-                  key={mat.id}
+                  key={f.id}
                   type="button"
-                  onClick={() => setMaterialId(mat.id)}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl border text-xs font-medium transition-all cursor-pointer ${
-                    materialId === mat.id
+                  onClick={() => setFinishId(f.id)}
+                  title={f.sub}
+                  className={`flex items-center gap-2 px-2.5 py-2 rounded-xl border text-[11px] font-medium transition-all cursor-pointer text-left ${
+                    finishId === f.id
                       ? 'border-[#1A1816] bg-[#1A1816] text-white'
                       : 'border-[#1C1917]/[0.08] text-[#5C5954] hover:bg-[#FAF8F4]'
                   }`}
                 >
                   <span
-                    className="w-3.5 h-3.5 rounded-full border border-white/30 shrink-0"
-                    style={{ backgroundColor: mat.swatch }}
+                    className="w-3 h-3 rounded-full border border-black/15 shrink-0"
+                    style={{ backgroundColor: f.swatch }}
                   />
-                  <span>{mat.name}</span>
+                  <span className="truncate">{f.name.replace('原图本色 · ', '')}</span>
                 </button>
               ))}
             </div>
           </div>
+
+          {/* Prompt / Spec notes */}
+          <div className="space-y-1">
+            <label className="text-[11px] font-medium text-[#5C5954]">建模工艺备注</label>
+            <textarea
+              rows={2}
+              value={modelPrompt}
+              onChange={(e) => setModelPrompt(e.target.value)}
+              className="w-full p-2.5 rounded-xl border border-[#1C1917]/[0.1] bg-[#FCFBF8] text-[11.5px] leading-relaxed focus:outline-none focus:border-[#135B56] resize-none"
+            />
+          </div>
         </div>
 
+        {/* Clean Single-Line Non-Crowded Action Buttons */}
         <div className="space-y-2 pt-3 border-t border-[#1C1917]/[0.06]">
           <button
             type="button"
-            disabled={rebuilding}
-            onClick={handleRegenerate3D}
-            className="w-full py-2 rounded-xl bg-[#A97C36] hover:bg-[#8E672B] text-white text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+            disabled={analyzing}
+            onClick={() => {
+              setRebuildNonce((n) => n + 1);
+              rotRef.current = { rx: 0.22, ry: 0.4 };
+              setZoom(1);
+              onNotify(`已基于当前图稿「${activeSource.label}」重新提取轮廓与 PBR 贴图`);
+            }}
+            className="w-full px-3.5 py-2 rounded-xl bg-[#A97C36] hover:bg-[#8E672B] text-white text-xs font-medium flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${rebuilding ? 'animate-spin' : ''}`} />
-            {rebuilding ? '正在重构 PBR 网格...' : 'Roco-AI 刷新 3D 网格与贴图'}
+            <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${analyzing ? 'animate-spin' : ''}`} />
+            <span>{analyzing ? '正在重建 3D 网格...' : '按当前图稿重新重建 3D'}</span>
           </button>
+
           <button
             type="button"
             onClick={handleExportGLB}
-            className="studio-btn-primary w-full py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+            className="studio-btn-primary w-full px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
           >
-            <Sparkles className="w-3.5 h-3.5" />
-            导出真实 3D 模型 (.GLB · 含 PBR 材质)
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span>导出 3D 模型 (.GLB)</span>
           </button>
-          <button
-            type="button"
-            onClick={handleExportOBJ}
-            className="w-full py-2 rounded-xl border border-[#1C1917]/[0.1] bg-white hover:bg-[#FAF8F4] text-[#1A1816] text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5 text-[#135B56]" />
-            导出通用 3D 网格 (.OBJ · Blender/Rhino)
-          </button>
-          <button
-            type="button"
-            onClick={handleExportSnapshot}
-            className="w-full py-2 rounded-xl border border-[#1C1917]/[0.1] bg-white hover:bg-[#FAF8F4] text-[#5C5954] text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <Camera className="w-3.5 h-3.5" />
-            导出当前角度高清渲染图 (.PNG)
-          </button>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={handleExportOBJ}
+              className="px-2.5 py-2 rounded-xl border border-[#1C1917]/[0.12] bg-white hover:bg-[#FAF8F4] text-[#1A1816] text-[11.5px] font-medium flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5 text-[#135B56] shrink-0" />
+              <span>导出 .OBJ</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportSnapshot}
+              className="px-2.5 py-2 rounded-xl border border-[#1C1917]/[0.12] bg-white hover:bg-[#FAF8F4] text-[#5C5954] text-[11.5px] font-medium flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Camera className="w-3.5 h-3.5 shrink-0" />
+              <span>渲染图 .PNG</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

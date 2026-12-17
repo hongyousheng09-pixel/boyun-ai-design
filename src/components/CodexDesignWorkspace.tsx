@@ -4531,8 +4531,8 @@ export const CodexDesignWorkspace: React.FC<CodexDesignWorkspaceProps> = ({
               </div>
             ) : (
               /* SPECIALIZED STUDIO TOOL EMBEDDED IN TAB */
-              <div className="flex-1 min-h-0 overflow-y-auto p-6 bg-[#F7F7F8]">
-                <div className="max-w-5xl mx-auto">
+              <div className="flex-1 min-h-0 overflow-y-auto p-4 xl:p-5 bg-[#F7F7F8]">
+                <div className="max-w-[1360px] mx-auto">
                   {activeTab.kind === 'lighting' && (
                     <MultiImageLightingPanel
                       task={task}
