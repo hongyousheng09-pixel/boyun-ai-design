@@ -3351,11 +3351,13 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                               精修/SVG
                             </button>
                           )}
-                          {(node.role === 'multiview' ||
+                          {(node.role === 'artifact' ||
+                            node.role === 'multiview' ||
                             node.role === 'packaging' ||
                             node.role === 'exploded' ||
                             node.role === 'concept' ||
-                            node.role === 'edited') && (
+                            node.role === 'edited' ||
+                            node.role === 'lineart') && (
                             <button
                               type="button"
                               title="输入长宽高参数，生成带虚线工程标尺的打样尺寸标注图"
@@ -4330,6 +4332,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         >
           <DimensionProofingModal
             sourceNode={dimensionModalNode}
+            allImageNodes={nodes.filter((n) => Boolean(n.imageUrl) && !n.loading)}
+            existingProofing={nodes.find((n) => n.type === 'proofing' && n.proofing)?.proofing}
+            dnaColors={dnaNode?.dna?.colorPalette}
             taskTitle={task.title}
             museum={task.museum}
             designerName={currentUserName}
@@ -4337,7 +4342,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             onClose={() => setDimensionModalNode(null)}
             onApplyToCanvas={async (pngDataUrl, title, spec) => {
               const persistedUrl = await persistDataUrlToServer(pngDataUrl, title);
-              pushUndoSnapshot(`尺寸标注打样图「${title}」`);
+              pushUndoSnapshot(`工程打样图「${title}」`);
               const pos = computeChildPosition(dimensionModalNode, 0);
               const nid = `node-dim-${Date.now()}`;
               setNodes((prev) => [
@@ -4345,12 +4350,12 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 {
                   id: nid,
                   type: 'image',
-                  role: spec.mode === 'box_blueprint' ? 'packaging' : 'multiview',
+                  role: 'multiview',
                   title,
-                  badge: '尺寸打样图',
+                  badge: '工程打样图',
                   x: pos.x,
                   y: pos.y,
-                  width: 320,
+                  width: 340,
                   imageUrl: persistedUrl,
                   beforeUrl: dimensionModalNode.imageUrl,
                   prompt: `工厂打样尺寸标注：${spec.summaryText} · ${spec.materialNote}`,
@@ -4370,33 +4375,33 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               persistImageIntoTask(
                 persistedUrl,
                 title,
-                spec.mode === 'box_blueprint' ? 'packaging' : 'multiview',
+                'multiview',
                 `打样尺寸：${spec.summaryText}`,
                 false
               );
               setSelectedIds([nid]);
-              onNotify(`已生成高清尺寸标注打样图（${spec.summaryText}）并贴回画布！`);
+              onNotify(`已生成 A3 工程打样图（${spec.summaryText}）并贴回画布！`);
             }}
             onGenerateProofingSpec={(spec) => {
               void handleSpawnNarrativeOrProofing(
                 'proofing',
                 undefined,
-                `${spec.summaryText}；工艺备注：${spec.materialNote}`
+                `${spec.summaryText}；材质：${spec.materialNote}；工艺：${spec.craftNote}；色号：${spec.colorNote}`
               );
             }}
             onGenerateAiByDimensions={(spec, targetKind) => {
               const src = dimensionModalNode;
               const ratioDesc = `长 ${spec.length}${spec.unit} × 宽 ${spec.width}${spec.unit} × 高 ${spec.height}${spec.unit}`;
               const prompt =
-                targetKind === 'packaging'
-                  ? `为参考图中的文创产品设计配套高端博物馆特种纸烫金礼盒包装，严格遵循盒体实际外形长宽高比例（${ratioDesc}），材质工艺：${spec.materialNote}，礼盒半开启展示定制内托与同源成品，纯白干净棚拍商业摄影，严禁出现任何乱码文字`
-                  : `严格锚定参考图的同一件文创产品，严格保持实物长宽高比例（${ratioDesc}），输出工业设计标准多视角三视图合集（正视图、侧视图、背视图、俯视图规范排列），工艺质感：${spec.materialNote}，纯白无影背景，严禁出现任何乱码文字`;
+                targetKind === 'lineart'
+                  ? `严格锚定参考图的同一件文物/文创产品，保持真实比例（${ratioDesc}）与全部纹样细节，提取工业设计打样级高精度纯白底黑色正视工程线稿（闭合均匀细实线、清晰表达外轮廓与浮雕纹样、无灰底无阴影无渐变），严禁出现任何文字或数字`
+                  : `严格锚定参考图的同一件文物/文创产品，严格保持实物长宽高比例（${ratioDesc}），输出工业设计标准多视角正交三视图合集（正视图、侧视图、背视图、俯视图规范排列），工艺质感：${spec.materialNote}，纯白无影背景，严禁出现任何乱码文字`;
               void spawnGeneratedNode({
                 parentIds: [src.id],
-                edgeLabel: `${ratioDesc} AI打样`,
+                edgeLabel: `${ratioDesc} ${targetKind === 'lineart' ? '工程线稿' : '定寸三视图'}`,
                 role: targetKind,
-                title: `${src.title.slice(0, 10)} · ${spec.length}×${spec.width}×${spec.height}${spec.unit}`,
-                badge: targetKind === 'packaging' ? '定寸礼盒' : '定寸三视图',
+                title: `${src.title.slice(0, 10)} · ${targetKind === 'lineart' ? '工程线稿' : '定寸三视图'} ${spec.length}×${spec.width}×${spec.height}${spec.unit}`,
+                badge: targetKind === 'lineart' ? '工程线稿' : '定寸三视图',
                 prompt,
                 referenceImageUrl: src.imageUrl!,
                 stageHint: 'deepen',

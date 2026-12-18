@@ -2,8 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   Ruler,
-  Box,
+  LayoutGrid,
   Image as ImageIcon,
+  Layers,
   Download,
   FileCode2,
   Plus,
@@ -16,20 +17,20 @@ import {
   RotateCcw,
   ZoomIn,
   ZoomOut,
+  Wand2,
 } from 'lucide-react';
-import type { CanvasNode } from './types';
+import type { CanvasNode, ProofingCardData } from './types';
 
-export type ProofingBlueprintMode = 'product_overlay' | 'box_blueprint';
-export type BoxStructureType = 'tuck_box' | 'lid_base' | 'vertical_sleeve' | 'dieline_combo';
-export type BlueprintTheme = 'cad_bw' | 'boyun_editorial';
+export type ProofingSheetLayout = 'engineering_sheet' | 'single_detail' | 'flat_craft';
+export type ViewRenderStyle = 'original' | 'clean_white' | 'cad_lineart';
 
 export interface ExtraCalloutPin {
   id: string;
   label: string;
-  /** Target point on canvas (0-100%) */
+  /** Target point inside SVG drawing space (0-100%) */
   ax: number;
   ay: number;
-  /** Text anchor point on canvas (0-100%) */
+  /** Text pill anchor inside SVG drawing space (0-100%) */
   tx: number;
   ty: number;
 }
@@ -41,13 +42,18 @@ export interface DimensionSpecPayload {
   unit: 'mm' | 'cm';
   tolerance: string;
   materialNote: string;
-  mode: ProofingBlueprintMode;
-  boxType: BoxStructureType;
+  craftNote: string;
+  colorNote: string;
+  shrinkageNote: string;
+  layout: ProofingSheetLayout;
   summaryText: string;
 }
 
 interface DimensionProofingModalProps {
   sourceNode: CanvasNode;
+  allImageNodes: CanvasNode[];
+  existingProofing?: ProofingCardData;
+  dnaColors?: { name: string; hex: string }[];
   taskTitle: string;
   museum: string;
   designerName: string;
@@ -55,98 +61,103 @@ interface DimensionProofingModalProps {
   onClose: () => void;
   onApplyToCanvas: (dataUrl: string, title: string, spec: DimensionSpecPayload) => Promise<void> | void;
   onGenerateProofingSpec: (spec: DimensionSpecPayload) => void;
-  onGenerateAiByDimensions?: (spec: DimensionSpecPayload, targetKind: 'multiview' | 'packaging') => void;
+  onGenerateAiByDimensions?: (spec: DimensionSpecPayload, targetKind: 'multiview' | 'lineart') => void;
 }
 
-const DIMENSION_PRESETS: {
+const PRODUCT_PRESETS: {
   label: string;
-  mode: ProofingBlueprintMode;
-  boxType?: BoxStructureType;
+  layout: ProofingSheetLayout;
   L: number;
   W: number;
   H: number;
   unit: 'mm' | 'cm';
   tolerance: string;
-  note: string;
+  shrinkage: string;
+  prefixL: string;
+  prefixW: string;
+  prefixH: string;
+  pins: string[];
 }[] = [
   {
-    label: '香炉/桌面摆件',
-    mode: 'product_overlay',
+    label: '香炉/立式摆件',
+    layout: 'engineering_sheet',
     L: 110,
     W: 110,
     H: 185,
     unit: 'mm',
     tolerance: '±0.5 mm',
-    note: '失蜡铸铜/陶瓷主体，底部配防滑垫',
+    shrinkage: '陶瓷/铸铜烧制收缩按实测复核，壁厚 3.5~5mm',
+    prefixL: '最大外径',
+    prefixW: '进深',
+    prefixH: '通高',
+    pins: ['盖高 68mm', '口径 Ø72mm', '底座 Ø110mm'],
   },
   {
-    label: '翻盖插口彩盒',
-    mode: 'box_blueprint',
-    boxType: 'tuck_box',
-    L: 120,
-    W: 85,
-    H: 180,
+    label: '茶器/盖碗套组',
+    layout: 'engineering_sheet',
+    L: 96,
+    W: 96,
+    H: 88,
     unit: 'mm',
     tolerance: '±1.0 mm',
-    note: '350g 白卡/艺术纸，哑膜+局部烫哑金',
+    shrinkage: '高温窑变收缩率约 12%，口沿圆润无毛刺',
+    prefixL: '口径',
+    prefixW: '进深',
+    prefixH: '总高',
+    pins: ['口沿厚 2.5mm', '圈足径 Ø48mm'],
   },
   {
-    label: '天地盖礼盒',
-    mode: 'box_blueprint',
-    boxType: 'lid_base',
-    L: 240,
-    W: 175,
-    H: 78,
-    unit: 'mm',
-    tolerance: '±1.0 mm',
-    note: '1200g 灰板裱 157g 特种纸，内配定型 EVA 植绒内托',
-  },
-  {
-    label: '竖式直筒礼盒',
-    mode: 'box_blueprint',
-    boxType: 'vertical_sleeve',
-    L: 135,
-    W: 72,
-    H: 215,
-    unit: 'mm',
-    tolerance: '±1.0 mm',
-    note: '双层裱糊硬盒，盒口齐平切边，留 3mm 出血',
-  },
-  {
-    label: '金属冰箱贴',
-    mode: 'product_overlay',
+    label: '金属/立体冰箱贴',
+    layout: 'flat_craft',
     L: 65,
     W: 48,
-    H: 4,
+    H: 3.8,
     unit: 'mm',
     tolerance: '±0.2 mm',
-    note: '锌合金压铸烤漆+仿古鎏金，背面强磁贴片',
+    shrinkage: '锌合金压铸边缘倒角去毛刺，背面配强磁软胶',
+    prefixL: '总宽',
+    prefixW: '总高',
+    prefixH: '总厚',
+    pins: ['金属基体 2.0mm', '软磁 1.0mm'],
   },
   {
-    label: '饰品方盒',
-    mode: 'box_blueprint',
-    boxType: 'dieline_combo',
-    L: 92,
-    W: 92,
-    H: 42,
+    label: '胸针/轻奢配饰',
+    layout: 'flat_craft',
+    L: 42,
+    W: 36,
+    H: 2.6,
+    unit: 'mm',
+    tolerance: '±0.15 mm',
+    shrinkage: '古法鎏金电镀厚度 ≥0.5μm，附蝴蝶扣别针',
+    prefixL: '长',
+    prefixW: '宽',
+    prefixH: '厚',
+    pins: ['镶嵌位 Ø4mm'],
+  },
+  {
+    label: '三视图全幅标注',
+    layout: 'single_detail',
+    L: 160,
+    W: 95,
+    H: 140,
     unit: 'mm',
     tolerance: '±0.5 mm',
-    note: '特种珠光纸精装盒，盒面激凸压纹',
+    shrinkage: '未注公差按 GB/T 1804-m 执行，首样封样确认',
+    prefixL: '总长',
+    prefixW: '总宽',
+    prefixH: '总高',
+    pins: [],
   },
 ];
 
-const BOX_TYPES: { id: BoxStructureType; name: string; desc: string }[] = [
-  { id: 'tuck_box', name: '翻盖插口盒', desc: '单插/双插彩盒，带顶盖与防尘翼' },
-  { id: 'lid_base', name: '天地盖礼盒', desc: '精装硬盒下盒结构，带盒壁厚度' },
-  { id: 'vertical_sleeve', name: '竖式直筒盒', desc: '立式插筒/香器外盒，直观标长宽高' },
-  { id: 'dieline_combo', name: '立体 + 展开刀模', desc: '左 3D 尺寸立体，右平面折痕展开图' },
-];
-
-const SVG_W = 1200;
-const SVG_H = 860;
-const HEADER_H = 0;
-const FOOTER_H = 112;
-const WORK_H = SVG_H - FOOTER_H - HEADER_H;
+// Standard A3 landscape engineering drawing sheet (1400 x 960 -> exported at 2x = 2800 x 1920)
+const SVG_W = 1400;
+const SVG_H = 960;
+const PAD = 22;
+const TOP_BAR_H = 44;
+const BOT_BAR_H = 148;
+const BODY_TOP = PAD + TOP_BAR_H;
+const BODY_H = SVG_H - PAD * 2 - TOP_BAR_H - BOT_BAR_H;
 
 function clampNum(v: number, min: number, max: number): number {
   if (!Number.isFinite(v)) return min;
@@ -155,84 +166,315 @@ function clampNum(v: number, min: number, max: number): number {
 
 function fmtDim(v: number, unit: 'mm' | 'cm'): string {
   const clean = Number.isInteger(v) ? String(v) : v.toFixed(1).replace(/\.0$/, '');
-  return `${clean}${unit}`;
+  return `${clean} ${unit}`;
 }
 
-/** Project 3D (x along L, y along W, z along H) onto 2D isometric coordinates */
-function createIsoProjector(
-  rawL: number,
-  rawW: number,
-  rawH: number,
-  originX: number,
-  originY: number,
-  maxBoxW: number,
-  maxBoxH: number,
-  topExtraFactor = 1.0
+interface ProcessedImageAssets {
+  original: string;
+  cleanWhite: string;
+  cadLineart: string;
+  tightBox: { x: number; y: number; w: number; h: number };
+  naturalWidth: number;
+  naturalHeight: number;
+}
+
+/**
+ * Local zero-latency image analyzer:
+ * 1. Computes tight bounding box around the real artifact/product (works for white, gray, OR dark studio backgrounds!)
+ * 2. Generates a crisp clean-white cutout preview for pure engineering sheets
+ * 3. Generates a Sobel black-on-white CAD lineart engineering outline of the actual artifact/product
+ */
+async function processArtifactImage(url: string): Promise<ProcessedImageAssets | null> {
+  if (!url) return null;
+  try {
+    let dataUrl = url;
+    if (!url.startsWith('data:')) {
+      const resp = await fetch(url);
+      const blob = await resp.blob();
+      dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(String(reader.result || url));
+        reader.onerror = () => reject(new Error('read failed'));
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error('img load failed'));
+      im.src = dataUrl;
+    });
+
+    const maxSide = 720;
+    const scale = Math.min(1, maxSide / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const w = Math.max(64, Math.round(img.naturalWidth * scale));
+    const h = Math.max(64, Math.round(img.naturalHeight * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, w, h);
+    const src = ctx.getImageData(0, 0, w, h);
+    const d = src.data;
+
+    // Sample background color from the 4 border strips
+    let bgR = 0;
+    let bgG = 0;
+    let bgB = 0;
+    let bgCnt = 0;
+    const margin = Math.max(4, Math.round(Math.min(w, h) * 0.03));
+    const samplePx = (x: number, y: number) => {
+      const i = (y * w + x) * 4;
+      bgR += d[i];
+      bgG += d[i + 1];
+      bgB += d[i + 2];
+      bgCnt++;
+    };
+    for (let y = 0; y < margin; y++) {
+      for (let x = 0; x < w; x += 2) {
+        samplePx(x, y);
+        samplePx(x, h - 1 - y);
+      }
+    }
+    for (let x = 0; x < margin; x++) {
+      for (let y = 0; y < h; y += 2) {
+        samplePx(x, y);
+        samplePx(w - 1 - x, y);
+      }
+    }
+    bgR /= Math.max(1, bgCnt);
+    bgG /= Math.max(1, bgCnt);
+    bgB /= Math.max(1, bgCnt);
+
+    // Grayscale buffer for Sobel edge detection & tight bounding box
+    const gray = new Float32Array(w * h);
+    for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+      gray[p] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    }
+
+    // Estimate background variance along edges to detect uniform studio vs textured photo
+    let minX = w;
+    let minY = h;
+    let maxX = 0;
+    let maxY = 0;
+    const bgLum = 0.299 * bgR + 0.587 * bgG + 0.114 * bgB;
+    const isLightBg = bgLum > 205;
+    const distThreshold = isLightBg ? 28 : 42;
+
+    // Also compute edge map for CAD lineart & foreground detection
+    const lineCanvas = document.createElement('canvas');
+    lineCanvas.width = w;
+    lineCanvas.height = h;
+    const lCtx = lineCanvas.getContext('2d')!;
+    const lineImg = lCtx.createImageData(w, h);
+    const ld = lineImg.data;
+    ld.fill(255);
+
+    const whiteCanvas = document.createElement('canvas');
+    whiteCanvas.width = w;
+    whiteCanvas.height = h;
+    const wCtx = whiteCanvas.getContext('2d')!;
+    const whiteImg = wCtx.createImageData(w, h);
+    const wd = whiteImg.data;
+
+    // BFS flood-fill from image border for clean-white background removal (only removes connected backdrop, never inner highlights!)
+    const visited = new Uint8Array(w * h);
+    const isBgMask = new Uint8Array(w * h);
+    const queue = new Int32Array(w * h);
+    let qHead = 0;
+    let qTail = 0;
+    const seedBg = (x: number, y: number) => {
+      const idx = y * w + x;
+      if (visited[idx]) return;
+      visited[idx] = 1;
+      const i = idx * 4;
+      const dist = Math.hypot(d[i] - bgR, d[i + 1] - bgG, d[i + 2] - bgB);
+      if (dist <= distThreshold * 1.45 || d[i + 3] < 25) {
+        isBgMask[idx] = 1;
+        queue[qTail++] = idx;
+      }
+    };
+    for (let x = 0; x < w; x++) {
+      seedBg(x, 0);
+      seedBg(x, h - 1);
+    }
+    for (let y = 0; y < h; y++) {
+      seedBg(0, y);
+      seedBg(w - 1, y);
+    }
+    while (qHead < qTail) {
+      const cur = queue[qHead++];
+      const cx = cur % w;
+      const cy = (cur - cx) / w;
+      const ci = cur * 4;
+      const cr = d[ci];
+      const cg = d[ci + 1];
+      const cb = d[ci + 2];
+      const neighbors = [
+        cx > 0 ? cur - 1 : -1,
+        cx + 1 < w ? cur + 1 : -1,
+        cy > 0 ? cur - w : -1,
+        cy + 1 < h ? cur + w : -1,
+      ];
+      for (const nb of neighbors) {
+        if (nb < 0 || visited[nb]) continue;
+        visited[nb] = 1;
+        const ni = nb * 4;
+        const distGlobal = Math.hypot(d[ni] - bgR, d[ni + 1] - bgG, d[ni + 2] - bgB);
+        const distLocal = Math.hypot(d[ni] - cr, d[ni + 1] - cg, d[ni + 2] - cb);
+        if ((distGlobal <= distThreshold * 1.55 && distLocal <= 24) || d[ni + 3] < 25) {
+          isBgMask[nb] = 1;
+          queue[qTail++] = nb;
+        }
+      }
+    }
+
+    // Build cleanWhite + CAD Sobel lineart + tight foreground bounds
+    // Compute per-pixel Sobel edge magnitude and build clean white-bg only when backdrop is genuinely uniform/light
+    const gradMag = new Float32Array(w * h);
+    let fgPixels = 0;
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        const idx = y * w + x;
+        const i = idx * 4;
+        const gx =
+          -gray[idx - w - 1] +
+          gray[idx - w + 1] -
+          2 * gray[idx - 1] +
+          2 * gray[idx + 1] -
+          gray[idx + w - 1] +
+          gray[idx + w + 1];
+        const gy =
+          -gray[idx - w - 1] -
+          2 * gray[idx - w] -
+          gray[idx - w + 1] +
+          gray[idx + w - 1] +
+          2 * gray[idx + w] +
+          gray[idx + w + 1];
+        const mag = Math.hypot(gx, gy);
+        gradMag[idx] = mag;
+
+        // Crisp black-on-white technical lineart
+        const ink = mag > 36 ? Math.max(12, Math.round(255 - (mag - 30) * 2.35)) : 255;
+        ld[i] = ink;
+        ld[i + 1] = ink;
+        ld[i + 2] = ink;
+        ld[i + 3] = 255;
+
+        const bg = isBgMask[idx] === 1;
+        if (bg) {
+          wd[i] = 255;
+          wd[i + 1] = 255;
+          wd[i + 2] = 255;
+          wd[i + 3] = 255;
+        } else {
+          wd[i] = d[i];
+          wd[i + 1] = d[i + 1];
+          wd[i + 2] = d[i + 2];
+          wd[i + 3] = 255;
+          fgPixels++;
+        }
+      }
+    }
+
+    // For dark/vignette studio photos, also compute clean corner-trimmed bounds using strong Sobel edges (ignores dark vignette corners!)
+    const marginSkip = Math.round(Math.min(w, h) * 0.04);
+    for (let y = marginSkip; y < h - marginSkip; y++) {
+      for (let x = marginSkip; x < w - marginSkip; x++) {
+        const idx = y * w + x;
+        const isStrongSubject = isLightBg
+          ? isBgMask[idx] === 0
+          : gradMag[idx] > 42;
+        if (isStrongSubject) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+
+    const fgRatio = fgPixels / (w * h);
+    let tightBox = { x: 0.16, y: 0.08, w: 0.68, h: 0.84 };
+    if (maxX > minX + 16 && maxY > minY + 16) {
+      tightBox = {
+        x: clampNum(minX / w, 0.03, 0.82),
+        y: clampNum(minY / h, 0.03, 0.82),
+        w: clampNum((maxX - minX) / w, 0.12, 0.94),
+        h: clampNum((maxY - minY) / h, 0.12, 0.94),
+      };
+    }
+
+    // Only keep flood-fill cleanWhite when background is genuinely light & uniform; otherwise keep clean original photo (no jagged dark vignette corners!)
+    if (isLightBg && fgRatio >= 0.04 && fgRatio <= 0.92) {
+      wCtx.putImageData(whiteImg, 0, 0);
+    } else {
+      wCtx.drawImage(img, 0, 0, w, h);
+    }
+    lCtx.putImageData(lineImg, 0, 0);
+
+    return {
+      original: dataUrl,
+      cleanWhite: whiteCanvas.toDataURL('image/png'),
+      cadLineart: lineCanvas.toDataURL('image/png'),
+      tightBox,
+      naturalWidth: img.naturalWidth || w,
+      naturalHeight: img.naturalHeight || h,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Compute exact rendered image rectangle inside a container box for preserveAspectRatio="xMidYMid meet" */
+function computeMeetRect(
+  frame: { x: number; y: number; w: number; h: number },
+  natW: number,
+  natH: number
 ) {
-  const maxD = Math.max(rawL, rawW, rawH, 1);
-  // Keep ultra-thin dimensions readable visually while keeping true numbers on labels
-  const visL = Math.max(rawL, maxD * 0.14);
-  const visW = Math.max(rawW, maxD * 0.14);
-  const visH = Math.max(rawH, maxD * 0.12);
-
-  const cosA = Math.cos((27 * Math.PI) / 180);
-  const sinA = Math.sin((27 * Math.PI) / 180);
-
-  // Unit-scale bounding box in isometric projection:
-  // x_screen = (x * cosA - y * cosA)
-  // y_screen = (-x * sinA - y * sinA - z)
-  const spanX = (visL + visW) * cosA;
-  const spanY = (visL + visW) * sinA + visH * topExtraFactor;
-  const scale = Math.min(maxBoxW / Math.max(spanX, 1), maxBoxH / Math.max(spanY, 1));
-
-  // Center the projected solid nicely around (originX, originY)
-  const rawMinX = -visW * cosA * scale;
-  const rawMaxX = visL * cosA * scale;
-  const rawMinY = -((visL + visW) * sinA + visH * topExtraFactor) * scale;
-  const rawMaxY = 0;
-
-  const cx = originX - (rawMinX + rawMaxX) / 2;
-  const cy = originY - (rawMinY + rawMaxY) / 2;
-
-  const p = (x: number, y: number, z: number): [number, number] => [
-    cx + (x * cosA - y * cosA) * scale,
-    cy + (-x * sinA - y * sinA - z) * scale,
-  ];
-
-  return { p, visL, visW, visH, scale, cosA, sinA };
+  const aspect = (natW || 1) / (natH || 1);
+  const fAspect = frame.w / frame.h;
+  if (aspect > fAspect) {
+    const rw = frame.w;
+    const rh = rw / aspect;
+    return { x: frame.x, y: frame.y + (frame.h - rh) / 2, w: rw, h: rh };
+  }
+  const rh = frame.h;
+  const rw = rh * aspect;
+  return { x: frame.x + (frame.w - rw) / 2, y: frame.y, w: rw, h: rh };
 }
 
-/** Build SVG markup for a clean engineering dashed dimension line between two points offset by (dx, dy) */
-interface DimLineDef {
+/** GB/T-style engineering dashed dimension callout line with white halo & crisp label */
+const SvgDimLine: React.FC<{
   p1: [number, number];
   p2: [number, number];
   extDir: [number, number];
   offset: number;
   label: string;
-  showArrows: boolean;
-  strokeColor: string;
-  textColor: string;
-  bgFill: string;
-}
-
-const SvgDimLine: React.FC<DimLineDef> = ({
+  strokeColor?: string;
+  textColor?: string;
+  bgFill?: string;
+  fontSize?: number;
+}> = ({
   p1,
   p2,
   extDir,
   offset,
   label,
-  showArrows,
-  strokeColor,
-  textColor,
-  bgFill,
+  strokeColor = '#1E293B',
+  textColor = '#0F172A',
+  bgFill = '#FFFFFF',
+  fontSize = 15.5,
 }) => {
   const len = Math.hypot(extDir[0], extDir[1]) || 1;
   const ux = extDir[0] / len;
   const uy = extDir[1] / len;
 
-  const gap = 8;
-  const overshoot = 10;
-
+  const gap = 5;
+  const overshoot = 9;
   const e1s: [number, number] = [p1[0] + ux * gap, p1[1] + uy * gap];
   const e1e: [number, number] = [p1[0] + ux * (offset + overshoot), p1[1] + uy * (offset + overshoot)];
   const e2s: [number, number] = [p2[0] + ux * gap, p2[1] + uy * gap];
@@ -248,64 +490,60 @@ const SvgDimLine: React.FC<DimLineDef> = ({
   const dLen = Math.hypot(dx, dy) || 1;
   const tx = dx / dLen;
   const ty = dy / dLen;
-  // Arrowhead size
-  const ah = 9;
-  const aw = 3.8;
+  const ah = 8.5;
+  const aw = 3.4;
   const nx = -ty;
   const ny = tx;
 
-  const pillW = Math.max(66, label.length * 13 + 16);
-  const pillH = 26;
+  const pillW = Math.max(60, label.length * (fontSize * 0.72) + 18);
+  const pillH = fontSize + 10;
 
   return (
     <g>
-      {/* White subtle halo behind extension lines so they remain crisp over dark photos */}
-      <line x1={e1s[0]} y1={e1s[1]} x2={e1e[0]} y2={e1e[1]} stroke={bgFill} strokeWidth={3.2} strokeOpacity={0.7} />
-      <line x1={e2s[0]} y1={e2s[1]} x2={e2e[0]} y2={e2e[1]} stroke={bgFill} strokeWidth={3.2} strokeOpacity={0.7} />
-      {/* Perpendicular extension lines */}
-      <line x1={e1s[0]} y1={e1s[1]} x2={e1e[0]} y2={e1e[1]} stroke={strokeColor} strokeWidth={1.35} />
-      <line x1={e2s[0]} y1={e2s[1]} x2={e2e[0]} y2={e2e[1]} stroke={strokeColor} strokeWidth={1.35} />
-      {/* Dashed engineering dimension line */}
+      {/* Subtle white halo behind extension lines so they stay sharp over dark artifact photos */}
+      <line x1={e1s[0]} y1={e1s[1]} x2={e1e[0]} y2={e1e[1]} stroke={bgFill} strokeWidth={3} strokeOpacity={0.75} />
+      <line x1={e2s[0]} y1={e2s[1]} x2={e2e[0]} y2={e2e[1]} stroke={bgFill} strokeWidth={3} strokeOpacity={0.75} />
+      {/* Extension lines */}
+      <line x1={e1s[0]} y1={e1s[1]} x2={e1e[0]} y2={e1e[1]} stroke={strokeColor} strokeWidth={1.25} />
+      <line x1={e2s[0]} y1={e2s[1]} x2={e2e[0]} y2={e2e[1]} stroke={strokeColor} strokeWidth={1.25} />
+      {/* Dashed dimension line */}
       <line
         x1={d1[0]}
         y1={d1[1]}
         x2={d2[0]}
         y2={d2[1]}
         stroke={strokeColor}
-        strokeWidth={1.55}
-        strokeDasharray="9 6"
+        strokeWidth={1.45}
+        strokeDasharray="8 5"
       />
-      {showArrows && (
-        <>
-          <polygon
-            points={`${d1[0]},${d1[1]} ${d1[0] + tx * ah + nx * aw},${d1[1] + ty * ah + ny * aw} ${d1[0] + tx * ah - nx * aw},${d1[1] + ty * ah - ny * aw}`}
-            fill={strokeColor}
-            stroke="none"
-          />
-          <polygon
-            points={`${d2[0]},${d2[1]} ${d2[0] - tx * ah + nx * aw},${d2[1] - ty * ah + ny * aw} ${d2[0] - tx * ah - nx * aw},${d2[1] - ty * ah - ny * aw}`}
-            fill={strokeColor}
-            stroke="none"
-          />
-        </>
-      )}
-      {/* Clean background mask so text breaks the dashed line exactly like CAD reference */}
+      {/* Arrowheads */}
+      <polygon
+        points={`${d1[0]},${d1[1]} ${d1[0] + tx * ah + nx * aw},${d1[1] + ty * ah + ny * aw} ${d1[0] + tx * ah - nx * aw},${d1[1] + ty * ah - ny * aw}`}
+        fill={strokeColor}
+        stroke="none"
+      />
+      <polygon
+        points={`${d2[0]},${d2[1]} ${d2[0] - tx * ah + nx * aw},${d2[1] - ty * ah + ny * aw} ${d2[0] - tx * ah - nx * aw},${d2[1] - ty * ah - ny * aw}`}
+        fill={strokeColor}
+        stroke="none"
+      />
+      {/* Label background mask */}
       <rect
         x={mx - pillW / 2}
         y={my - pillH / 2}
         width={pillW}
         height={pillH}
-        rx={4}
+        rx={3}
         fill={bgFill}
         stroke="none"
       />
       <text
         x={mx}
-        y={my + 6}
+        y={my + fontSize * 0.35}
         textAnchor="middle"
         fill={textColor}
         stroke="none"
-        fontSize={17.5}
+        fontSize={fontSize}
         fontWeight={700}
         fontFamily="'Noto Sans SC', 'Microsoft YaHei', sans-serif"
       >
@@ -317,6 +555,9 @@ const SvgDimLine: React.FC<DimLineDef> = ({
 
 export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
   sourceNode,
+  allImageNodes,
+  existingProofing,
+  dnaColors = [],
   taskTitle,
   museum,
   designerName,
@@ -326,45 +567,69 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
   onGenerateProofingSpec,
   onGenerateAiByDimensions,
 }) => {
-  const initialMode: ProofingBlueprintMode =
-    sourceNode.role === 'packaging' ? 'box_blueprint' : 'product_overlay';
+  // Automatically pick best auxiliary view from canvas (prefer multiview, then lineart, then artifact)
+  const autoAuxNode = useMemo(() => {
+    const others = allImageNodes.filter((n) => n.imageUrl && !n.loading && n.badge !== '尺寸打样图');
+    return (
+      others.find((n) => n.role === 'multiview' && n.id !== sourceNode.id) ||
+      others.find((n) => n.role === 'lineart') ||
+      others.find((n) => n.role === 'exploded') ||
+      sourceNode
+    );
+  }, [allImageNodes, sourceNode]);
 
-  const [mode, setMode] = useState<ProofingBlueprintMode>(initialMode);
-  const [boxType, setBoxType] = useState<BoxStructureType>('tuck_box');
-  const [theme, setTheme] = useState<BlueprintTheme>('cad_bw');
+  const [layout, setLayout] = useState<ProofingSheetLayout>(
+    sourceNode.role === 'multiview' ? 'single_detail' : 'engineering_sheet'
+  );
+  const [mainNodeId, setMainNodeId] = useState<string>(sourceNode.id);
+  const [auxNodeId, setAuxNodeId] = useState<string>(autoAuxNode.id);
+  const [mainStyle, setMainStyle] = useState<ViewRenderStyle>('original');
+  const [auxStyle, setAuxStyle] = useState<ViewRenderStyle>(
+    autoAuxNode.role === 'lineart' ? 'original' : 'cad_lineart'
+  );
 
-  const [length, setLength] = useState<number>(initialMode === 'box_blueprint' ? 120 : 110);
-  const [width, setWidth] = useState<number>(initialMode === 'box_blueprint' ? 85 : 110);
-  const [height, setHeight] = useState<number>(initialMode === 'box_blueprint' ? 180 : 185);
+  const [length, setLength] = useState<number>(110);
+  const [width, setWidth] = useState<number>(110);
+  const [height, setHeight] = useState<number>(185);
   const [unit, setUnit] = useState<'mm' | 'cm'>('mm');
+  const [prefixL, setPrefixL] = useState<string>('最大外径');
+  const [prefixW, setPrefixW] = useState<string>('进深/宽');
+  const [prefixH, setPrefixH] = useState<string>('通高');
   const [tolerance, setTolerance] = useState<string>('±0.5 mm');
   const [materialNote, setMaterialNote] = useState<string>(
-    defaultMaterials || '按馆藏主材质标准打样，色号与表面肌理需首样核准'
+    existingProofing?.materialSpec || defaultMaterials || '高白瓷 / 失蜡铸铜，按馆藏主材质工艺标准执行'
   );
-  const [showArrows, setShowArrows] = useState<boolean>(true);
-  const [showDepthOnPhoto, setShowDepthOnPhoto] = useState<boolean>(true);
-  const [showRefThumb, setShowRefThumb] = useState<boolean>(true);
-  const [labelPrefixL, setLabelPrefixL] = useState<string>('长');
-  const [labelPrefixW, setLabelPrefixW] = useState<string>('宽');
-  const [labelPrefixH, setLabelPrefixH] = useState<string>('高');
+  const [craftNote, setCraftNote] = useState<string>(
+    existingProofing?.surfaceCraft || '表面釉色/仿古做旧均匀细腻，描金纹样清晰无毛刺'
+  );
+  const [colorNote, setColorNote] = useState<string>(
+    existingProofing?.colorStandard || '参照左侧主色卡及 Pantone Coated 实样核色（ΔE < 1.5）'
+  );
+  const [shrinkageNote, setShrinkageNote] = useState<string>(
+    '未注公差按 GB/T 1804-m 执行，开模/烧制前须首样封样确认'
+  );
 
-  // Product photo overlay bounding box (normalized 0..1 within the image frame)
-  const [objBox, setObjBox] = useState<{ x: number; y: number; w: number; h: number }>({
-    x: 0.16,
-    y: 0.1,
-    w: 0.68,
-    h: 0.8,
+  const [mainAssets, setMainAssets] = useState<ProcessedImageAssets | null>(null);
+  const [auxAssets, setAuxAssets] = useState<ProcessedImageAssets | null>(null);
+  const [processingImg, setProcessingImg] = useState<boolean>(false);
+
+  // Tight bounding box around the actual product in main view (0..1 of image)
+  const [mainBox, setMainBox] = useState<{ x: number; y: number; w: number; h: number }>({
+    x: 0.14,
+    y: 0.08,
+    w: 0.72,
+    h: 0.84,
   });
 
-  // Optional custom local callout pins (e.g. 口径 Ø68mm)
-  const [extraPins, setExtraPins] = useState<ExtraCalloutPin[]>([]);
+  // Custom local part callout pins (e.g. 口径 Ø72mm)
+  const [extraPins, setExtraPins] = useState<ExtraCalloutPin[]>([
+    { id: 'pin-init-1', label: '口径 / 顶部', ax: 27, ay: 34, tx: 10, ty: 28 },
+    { id: 'pin-init-2', label: '底座 / 承盘', ax: 27, ay: 68, tx: 10, ty: 68 },
+  ]);
   const [newPinText, setNewPinText] = useState<string>('');
-
-  // Embedded base64 data URL of source image so SVG->Canvas export never hits CORS taint!
-  const [safeImageDataUrl, setSafeImageDataUrl] = useState<string>(sourceNode.imageUrl || '');
+  const [previewZoom, setPreviewZoom] = useState<number>(1);
   const [exporting, setExporting] = useState<boolean>(false);
   const [savedNotice, setSavedNotice] = useState<string>('');
-  const [previewZoom, setPreviewZoom] = useState<number>(1);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<
@@ -379,128 +644,117 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
     | null
   >(null);
 
-  // Convert source image to inline data URL for spotless SVG & Canvas raster export
+  const selectableNodes = useMemo(
+    () => allImageNodes.filter((n) => Boolean(n.imageUrl) && !n.loading && n.badge !== '尺寸打样图'),
+    [allImageNodes]
+  );
+
+  const mainNode = selectableNodes.find((n) => n.id === mainNodeId) || sourceNode;
+  const auxNode = selectableNodes.find((n) => n.id === auxNodeId) || autoAuxNode;
+
+  // Process main artifact image -> auto tight bbox + clean white + CAD lineart
   useEffect(() => {
-    const src = sourceNode.imageUrl;
-    if (!src) return;
-    if (src.startsWith('data:')) {
-      setSafeImageDataUrl(src);
-      return;
-    }
+    if (!mainNode?.imageUrl) return;
     let cancelled = false;
-    fetch(src)
-      .then((r) => r.blob())
-      .then(
-        (blob) =>
-          new Promise<string>((resolve) => {
-            const reader = new FileReader();
-            reader.onloadend = () => resolve(String(reader.result || src));
-            reader.readAsDataURL(blob);
+    setProcessingImg(true);
+    processArtifactImage(mainNode.imageUrl).then((res) => {
+      if (cancelled) return;
+      setProcessingImg(false);
+      if (res) {
+        setMainAssets(res);
+        setMainBox(res.tightBox);
+        // Auto-place 2 helpful default local pins relative to the real artifact bounding box if untouched
+        setExtraPins((prev) =>
+          prev.map((pin) => {
+            if (pin.id === 'pin-init-1') {
+              return { ...pin, ay: Math.round((res.tightBox.y + res.tightBox.h * 0.28) * 62 + 12) };
+            }
+            if (pin.id === 'pin-init-2') {
+              return { ...pin, ay: Math.round((res.tightBox.y + res.tightBox.h * 0.88) * 62 + 12) };
+            }
+            return pin;
           })
-      )
-      .then((dataUrl) => {
-        if (!cancelled) setSafeImageDataUrl(dataUrl);
-      })
-      .catch(() => {
-        if (!cancelled) setSafeImageDataUrl(src);
-      });
+        );
+      }
+    });
     return () => {
       cancelled = true;
     };
-  }, [sourceNode.imageUrl]);
+  }, [mainNode?.imageUrl]);
 
-  // Derived factory engineering parameters
-  const derivedSpecs = useMemo(() => {
-    const L = clampNum(length, 1, 9999);
-    const W = clampNum(width, 1, 9999);
-    const H = clampNum(height, 1, 9999);
-    const factorToMm = unit === 'cm' ? 10 : 1;
-    const Lmm = Math.round(L * factorToMm * 10) / 10;
-    const Wmm = Math.round(W * factorToMm * 10) / 10;
-    const Hmm = Math.round(H * factorToMm * 10) / 10;
-
-    // Suggested gift box inner cavity (+24mm EVA cushion for product mode)
-    const suggestedBoxL = Math.ceil(Lmm + 24);
-    const suggestedBoxW = Math.ceil(Wmm + 24);
-    const suggestedBoxH = Math.ceil(Hmm + 20);
-
-    // Unfolded flat sheet estimate for box mode (mm)
-    const glueFlap = 15;
-    const tuckAllowance = Math.max(18, Math.round(Wmm * 0.25));
-    const flatW = Math.round(2 * (Lmm + Wmm) + glueFlap);
-    const flatH =
-      boxType === 'lid_base'
-        ? Math.round(Lmm + 2 * Hmm + 40)
-        : Math.round(Hmm + 2 * Wmm + 2 * tuckAllowance);
-    const areaSqm = ((flatW * flatH) / 1_000_000).toFixed(3);
-    const recommendedBoard =
-      Math.max(Lmm, Wmm, Hmm) >= 200
-        ? '1200g 灰板裱 157g 特种纸'
-        : Math.max(Lmm, Wmm, Hmm) >= 120
-          ? '350g 特种白卡 / 800g 裱灰板'
-          : '300g 艺术卡纸（预留 3mm 出血）';
-
-    const altUnit =
-      unit === 'mm'
-        ? `${(Lmm / 10).toFixed(1)}×${(Wmm / 10).toFixed(1)}×${(Hmm / 10).toFixed(1)} cm`
-        : `${Lmm}×${Wmm}×${Hmm} mm`;
-
-    const summaryText = `${labelPrefixL} ${fmtDim(L, unit)} × ${labelPrefixW} ${fmtDim(W, unit)} × ${labelPrefixH} ${fmtDim(H, unit)}（公差 ${tolerance}）`;
-
-    return {
-      L,
-      W,
-      H,
-      Lmm,
-      Wmm,
-      Hmm,
-      altUnit,
-      suggestedBoxText: `${suggestedBoxL} × ${suggestedBoxW} × ${suggestedBoxH} mm`,
-      flatSheetText: `${flatW} × ${flatH} mm（约 ${areaSqm} ㎡/个）`,
-      recommendedBoard,
-      summaryText,
-    };
-  }, [length, width, height, unit, tolerance, boxType, labelPrefixL, labelPrefixW, labelPrefixH]);
-
-  const colors = useMemo(() => {
-    if (theme === 'cad_bw') {
-      return {
-        pageBg: '#FFFFFF',
-        frameBorder: '#1A1A1A',
-        linePrimary: '#111111',
-        lineSecondary: '#555555',
-        dimStroke: '#222222',
-        dimText: '#111111',
-        creaseStroke: '#C2410C',
-        accent: '#111111',
-        footerBg: '#FAFAFA',
-        mutedText: '#555555',
-        boxFaceFront: '#FFFFFF',
-        boxFaceSide: '#F7F7F7',
-        boxFaceInner: '#EFEFEF',
-      };
+  // Process auxiliary view image (reuse mainAssets if same node!)
+  useEffect(() => {
+    if (!auxNode?.imageUrl) return;
+    if (auxNode.imageUrl === mainNode?.imageUrl && mainAssets) {
+      setAuxAssets(mainAssets);
+      return;
     }
-    return {
-      pageBg: '#FCFBF7',
-      frameBorder: '#135B56',
-      linePrimary: '#1A1D1C',
-      lineSecondary: '#64748B',
-      dimStroke: '#135B56',
-      dimText: '#0E4743',
-      creaseStroke: '#B58E49',
-      accent: '#135B56',
-      footerBg: '#F4F1EA',
-      mutedText: '#626865',
-      boxFaceFront: '#FFFFFF',
-      boxFaceSide: '#F5F3EC',
-      boxFaceInner: '#EAE6DB',
+    let cancelled = false;
+    processArtifactImage(auxNode.imageUrl).then((res) => {
+      if (!cancelled && res) setAuxAssets(res);
+    });
+    return () => {
+      cancelled = true;
     };
-  }, [theme]);
+  }, [auxNode?.imageUrl, mainNode?.imageUrl, mainAssets]);
 
-  // Image frame coordinates inside SVG (for product_overlay mode — generous white margins for crisp outside callout rulers!)
-  const imgFrame = { x: 112, y: 74, w: 540, h: 520 };
+  const pickStyledUrl = (assets: ProcessedImageAssets | null, style: ViewRenderStyle, fallback: string) => {
+    if (!assets) return fallback;
+    if (style === 'cad_lineart') return assets.cadLineart;
+    if (style === 'clean_white') return assets.cleanWhite;
+    return assets.original;
+  };
 
-  // Drag handler for product bounding box & custom pins
+  const derived = useMemo(() => {
+    const L = clampNum(length, 0.5, 9999);
+    const W = clampNum(width, 0.5, 9999);
+    const H = clampNum(height, 0.5, 9999);
+    const k = unit === 'cm' ? 10 : 1;
+    const Lmm = Math.round(L * k * 10) / 10;
+    const Wmm = Math.round(W * k * 10) / 10;
+    const Hmm = Math.round(H * k * 10) / 10;
+    const alt =
+      unit === 'mm'
+        ? `${(Lmm / 10).toFixed(1)} × ${(Wmm / 10).toFixed(1)} × ${(Hmm / 10).toFixed(1)} cm`
+        : `${Lmm} × ${Wmm} × ${Hmm} mm`;
+    const boxInner = `${Math.ceil(Lmm + 24)} × ${Math.ceil(Wmm + 24)} × ${Math.ceil(Hmm + 20)} mm`;
+    const summaryText = `${prefixL} ${fmtDim(L, unit)} × ${prefixW} ${fmtDim(W, unit)} × ${prefixH} ${fmtDim(H, unit)}（公差 ${tolerance}）`;
+    return { L, W, H, Lmm, Wmm, Hmm, alt, boxInner, summaryText };
+  }, [length, width, height, unit, prefixL, prefixW, prefixH, tolerance]);
+
+  const palette = useMemo(() => {
+    if (dnaColors.length > 0) return dnaColors.slice(0, 5);
+    return [
+      { name: '主器青铜/釉', hex: '#6E7A5E' },
+      { name: '古法描金', hex: '#C2A05B' },
+      { name: '暗部包浆', hex: '#3B3A32' },
+      { name: '宣纸衬底', hex: '#F3EFE6' },
+    ];
+  }, [dnaColors]);
+
+  // Main view frame coordinates by layout
+  const mainFrame = useMemo(() => {
+    if (layout === 'single_detail') {
+      return { x: PAD + 190, y: BODY_TOP + 62, w: SVG_W - PAD * 2 - 420, h: BODY_H - 148 };
+    }
+    if (layout === 'flat_craft') {
+      return { x: PAD + 135, y: BODY_TOP + 70, w: 540, h: BODY_H - 165 };
+    }
+    // engineering_sheet (left 58% is main front view)
+    return { x: PAD + 145, y: BODY_TOP + 62, w: 510, h: BODY_H - 150 };
+  }, [layout]);
+
+  const mainImgRect = useMemo(
+    () =>
+      computeMeetRect(
+        mainFrame,
+        mainAssets?.naturalWidth || 1,
+        mainAssets?.naturalHeight || 1
+      ),
+    [mainFrame, mainAssets]
+  );
+
+  // Interactive drag for tight bounding box corners & custom local pins
   const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const d = dragRef.current;
     const svg = svgRef.current;
@@ -512,51 +766,43 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
     if (d.kind === 'pin_target' || d.kind === 'pin_text') {
       if (!d.origPin || !d.pinId) return;
       const dxPct = (dxSvg / SVG_W) * 100;
-      const dyPct = (dySvg / WORK_H) * 100;
+      const dyPct = (dySvg / SVG_H) * 100;
       setExtraPins((prev) =>
         prev.map((pin) => {
           if (pin.id !== d.pinId) return pin;
-          if (d.kind === 'pin_target') {
-            return {
-              ...pin,
-              ax: clampNum(d.origPin!.ax + dxPct, 4, 96),
-              ay: clampNum(d.origPin!.ay + dyPct, 4, 96),
-            };
-          }
-          return {
-            ...pin,
-            tx: clampNum(d.origPin!.tx + dxPct, 6, 94),
-            ty: clampNum(d.origPin!.ty + dyPct, 6, 94),
-          };
+          return d.kind === 'pin_target'
+            ? { ...pin, ax: clampNum(d.origPin!.ax + dxPct, 3, 97), ay: clampNum(d.origPin!.ay + dyPct, 7, 82) }
+            : { ...pin, tx: clampNum(d.origPin!.tx + dxPct, 5, 95), ty: clampNum(d.origPin!.ty + dyPct, 7, 82) };
         })
       );
       return;
     }
 
-    const dxNorm = dxSvg / imgFrame.w;
-    const dyNorm = dySvg / imgFrame.h;
+    const dxN = dxSvg / Math.max(1, mainImgRect.w);
+    const dyN = dySvg / Math.max(1, mainImgRect.h);
     const ob = d.origBox;
-
     if (d.kind === 'move') {
-      const nx = clampNum(ob.x + dxNorm, 0.01, 0.99 - ob.w);
-      const ny = clampNum(ob.y + dyNorm, 0.01, 0.99 - ob.h);
-      setObjBox({ ...ob, x: nx, y: ny });
+      setMainBox({
+        ...ob,
+        x: clampNum(ob.x + dxN, 0.005, 0.995 - ob.w),
+        y: clampNum(ob.y + dyN, 0.005, 0.995 - ob.h),
+      });
     } else if (d.kind === 'nw') {
-      const nx = clampNum(ob.x + dxNorm, 0.01, ob.x + ob.w - 0.12);
-      const ny = clampNum(ob.y + dyNorm, 0.01, ob.y + ob.h - 0.12);
-      setObjBox({ x: nx, y: ny, w: ob.x + ob.w - nx, h: ob.y + ob.h - ny });
+      const nx = clampNum(ob.x + dxN, 0.005, ob.x + ob.w - 0.08);
+      const ny = clampNum(ob.y + dyN, 0.005, ob.y + ob.h - 0.08);
+      setMainBox({ x: nx, y: ny, w: ob.x + ob.w - nx, h: ob.y + ob.h - ny });
     } else if (d.kind === 'ne') {
-      const nw = clampNum(ob.w + dxNorm, 0.12, 0.99 - ob.x);
-      const ny = clampNum(ob.y + dyNorm, 0.01, ob.y + ob.h - 0.12);
-      setObjBox({ x: ob.x, y: ny, w: nw, h: ob.y + ob.h - ny });
+      const nw = clampNum(ob.w + dxN, 0.08, 0.995 - ob.x);
+      const ny = clampNum(ob.y + dyN, 0.005, ob.y + ob.h - 0.08);
+      setMainBox({ x: ob.x, y: ny, w: nw, h: ob.y + ob.h - ny });
     } else if (d.kind === 'sw') {
-      const nx = clampNum(ob.x + dxNorm, 0.01, ob.x + ob.w - 0.12);
-      const nh = clampNum(ob.h + dyNorm, 0.12, 0.99 - ob.y);
-      setObjBox({ x: nx, y: ob.y, w: ob.x + ob.w - nx, h: nh });
+      const nx = clampNum(ob.x + dxN, 0.005, ob.x + ob.w - 0.08);
+      const nh = clampNum(ob.h + dyN, 0.08, 0.995 - ob.y);
+      setMainBox({ x: nx, y: ob.y, w: ob.x + ob.w - nx, h: nh });
     } else if (d.kind === 'se') {
-      const nw = clampNum(ob.w + dxNorm, 0.12, 0.99 - ob.x);
-      const nh = clampNum(ob.h + dyNorm, 0.12, 0.99 - ob.y);
-      setObjBox({ x: ob.x, y: ob.y, w: nw, h: nh });
+      const nw = clampNum(ob.w + dxN, 0.08, 0.995 - ob.x);
+      const nh = clampNum(ob.h + dyN, 0.08, 0.995 - ob.y);
+      setMainBox({ x: ob.x, y: ob.y, w: nw, h: nh });
     }
   };
 
@@ -573,16 +819,15 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
       {
         id: `pin-${Date.now()}`,
         label,
-        ax: 48 + (idx % 3) * 5,
-        ay: 26 + idx * 14,
-        tx: 13,
-        ty: 20 + idx * 14,
+        ax: 30,
+        ay: 24 + (idx % 4) * 14,
+        tx: 10,
+        ty: 22 + (idx % 4) * 14,
       },
     ]);
     setNewPinText('');
   };
 
-  /** Serialize current SVG (stripping interactive drag handles) into clean SVG string */
   const serializeCleanSvg = (): string => {
     const svg = svgRef.current;
     if (!svg) return '';
@@ -595,7 +840,6 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
     return new XMLSerializer().serializeToString(clone);
   };
 
-  /** Render clean SVG into high-res 2400x1720 PNG Data URL */
   const renderHighResPng = async (): Promise<string> => {
     const svgStr = serializeCleanSvg();
     const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
@@ -611,8 +855,8 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
       canvas.width = SVG_W * 2;
       canvas.height = SVG_H * 2;
       const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('无法初始化画布上下文');
-      ctx.fillStyle = colors.pageBg;
+      if (!ctx) throw new Error('画布初始化失败');
+      ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.scale(2, 2);
       ctx.drawImage(img, 0, 0, SVG_W, SVG_H);
@@ -622,29 +866,28 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
     }
   };
 
-  const buildSpecPayload = (): DimensionSpecPayload => ({
-    length: derivedSpecs.L,
-    width: derivedSpecs.W,
-    height: derivedSpecs.H,
+  const buildSpec = (): DimensionSpecPayload => ({
+    length: derived.L,
+    width: derived.W,
+    height: derived.H,
     unit,
     tolerance,
     materialNote,
-    mode,
-    boxType,
-    summaryText: derivedSpecs.summaryText,
+    craftNote,
+    colorNote,
+    shrinkageNote,
+    layout,
+    summaryText: derived.summaryText,
   });
 
   const handleApplyCanvas = async () => {
     setExporting(true);
     try {
-      const pngDataUrl = await renderHighResPng();
-      const titleSuffix =
-        mode === 'box_blueprint'
-          ? `${BOX_TYPES.find((b) => b.id === boxType)?.name || '包装结构'} ${derivedSpecs.L}×${derivedSpecs.W}×${derivedSpecs.H}${unit}`
-          : `尺寸打样图 ${derivedSpecs.L}×${derivedSpecs.W}×${derivedSpecs.H}${unit}`;
-      await onApplyToCanvas(pngDataUrl, `${sourceNode.title.slice(0, 10)} · ${titleSuffix}`, buildSpecPayload());
-      setSavedNotice('已高清贴回画布！');
-      setTimeout(() => onClose(), 450);
+      const png = await renderHighResPng();
+      const title = `${(taskTitle || mainNode.title).split('·')[0].trim().slice(0, 12)} · 工程打样图 ${derived.L}×${derived.W}×${derived.H}${unit}`;
+      await onApplyToCanvas(png, title, buildSpec());
+      setSavedNotice('已贴回画布！');
+      setTimeout(() => onClose(), 420);
     } finally {
       setExporting(false);
     }
@@ -653,10 +896,10 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
   const handleDownloadPng = async () => {
     setExporting(true);
     try {
-      const pngDataUrl = await renderHighResPng();
+      const png = await renderHighResPng();
       const a = document.createElement('a');
-      a.href = pngDataUrl;
-      a.download = `${taskTitle.slice(0, 14)}_打样尺寸图_${derivedSpecs.L}x${derivedSpecs.W}x${derivedSpecs.H}${unit}.png`;
+      a.href = png;
+      a.download = `${(taskTitle || '文创').slice(0, 14)}_打样工程图_${derived.L}x${derived.W}x${derived.H}${unit}.png`;
       a.click();
     } finally {
       setExporting(false);
@@ -669,739 +912,50 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${taskTitle.slice(0, 14)}_打样矢量标尺图_${derivedSpecs.L}x${derivedSpecs.W}x${derivedSpecs.H}${unit}.svg`;
+    a.download = `${(taskTitle || '文创').slice(0, 14)}_打样工程图_${derived.L}x${derived.W}x${derived.H}${unit}.svg`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  // ==================== RENDER 3D ISOMETRIC BOX BLUEPRINT ====================
-  const renderBoxBlueprint = () => {
-    const isCombo = boxType === 'dieline_combo';
-    const centerX = isCombo ? 330 : 580;
-    const centerY = WORK_H / 2 + 28;
-    const maxW = isCombo ? 350 : 580;
-    const maxH = isCombo ? 410 : 470;
-    const topExtra = boxType === 'tuck_box' ? 1.48 : 1.08;
+  // Main artifact bounding box in SVG coordinates
+  const bx = mainImgRect.x + mainBox.x * mainImgRect.w;
+  const by = mainImgRect.y + mainBox.y * mainImgRect.h;
+  const bw = mainBox.w * mainImgRect.w;
+  const bh = mainBox.h * mainImgRect.h;
 
-    const { p, visL, visW, visH, cosA, sinA } = createIsoProjector(
-      derivedSpecs.L,
-      derivedSpecs.W,
-      derivedSpecs.H,
-      centerX,
-      centerY,
-      maxW,
-      maxH,
-      topExtra
-    );
-
-    // 8 corners of the box:
-    // x in [0, visL] (front-right axis: 长), y in [0, visW] (front-left axis: 宽), z in [0, visH] (vertical: 高)
-    const A = p(0, 0, 0); // front-bottom corner
-    const B = p(visL, 0, 0); // right-bottom corner
-    const D = p(0, visW, 0); // left-bottom corner
-
-    const A1 = p(0, 0, visH); // front-top
-    const B1 = p(visL, 0, visH); // right-top
-    const C1 = p(visL, visW, visH); // back-top
-    const D1 = p(0, visW, visH); // left-top
-
-    const wall = Math.min(visL, visW) * 0.065;
-    const iA1 = p(wall, wall, visH);
-    const iB1 = p(visL - wall, wall, visH);
-    const iC1 = p(visL - wall, visW - wall, visH);
-    const iD1 = p(wall, visW - wall, visH);
-    const iC0 = p(visL - wall, visW - wall, Math.max(wall, visH * 0.14));
-
-    const pts = (arr: [number, number][]) => arr.map((pt) => `${pt[0].toFixed(1)},${pt[1].toFixed(1)}`).join(' ');
-
-    const labelL = `${labelPrefixL} ${fmtDim(derivedSpecs.L, unit)}`;
-    const labelW = `${labelPrefixW} ${fmtDim(derivedSpecs.W, unit)}`;
-    const labelH = `${labelPrefixH} ${fmtDim(derivedSpecs.H, unit)}`;
-
-    // Unit screen directions for crisp perpendicular extension lines
-    const downLeft: [number, number] = [-cosA, sinA];
-    const downRight: [number, number] = [cosA, sinA];
-    const upLeft: [number, number] = [-cosA, -sinA];
-    const upRight: [number, number] = [cosA, -sinA];
-
-    // Tuck box open lid & dust flaps geometry (matches user reference left 1!)
-    const lidRise = Math.min(visW * 0.92, visH * 0.52);
-    const tongueH = Math.min(lidRise * 0.36, visH * 0.22);
-    const dustH = Math.min(visW * 0.48, visH * 0.32);
-
-    const lidBackL = D1;
-    const lidBackR = C1;
-    const lidTopL = p(-visW * 0.14, visW + visW * 0.12, visH + lidRise);
-    const lidTopR = p(visL - visW * 0.14, visW + visW * 0.12, visH + lidRise);
-    const tongueL = p(-visW * 0.08, visW + visW * 0.14, visH + lidRise + tongueH);
-    const tongueR = p(visL - visW * 0.2, visW + visW * 0.14, visH + lidRise + tongueH);
-
-    const flapLeftOut = p(-visL * 0.18, visW * 0.12, visH + dustH);
-    const flapLeftBack = p(-visL * 0.1, visW * 0.88, visH + dustH * 0.85);
-    const flapRightOut = p(visL + visL * 0.16, visW * 0.14, visH + dustH);
-    const flapRightBack = p(visL + visL * 0.08, visW * 0.88, visH + dustH * 0.85);
-
-    return (
-      <g>
-        {/* Subtle technical grid inside drawing area */}
-        <defs>
-          <pattern id="cad-grid-pat" width="32" height="32" patternUnits="userSpaceOnUse">
-            <path
-              d="M 32 0 L 0 0 0 32"
-              fill="none"
-              stroke={theme === 'cad_bw' ? '#F0F0F0' : '#EAE5DA'}
-              strokeWidth="0.7"
-            />
-          </pattern>
-        </defs>
-        <rect x={20} y={16} width={SVG_W - 40} height={WORK_H - 28} fill="url(#cad-grid-pat)" />
-
-        {/* 3D Box Geometry */}
-        {boxType === 'tuck_box' && (
-          <g stroke={colors.linePrimary} strokeWidth={2.2} strokeLinejoin="round" strokeLinecap="round">
-            {/* Back open top lid + rounded tuck tongue */}
-            <polygon points={pts([lidBackL, lidBackR, lidTopR, lidTopL])} fill={colors.boxFaceFront} />
-            <path
-              d={`M ${lidTopL[0]},${lidTopL[1]} L ${tongueL[0]},${tongueL[1]} Q ${(tongueL[0] + tongueR[0]) / 2},${Math.min(tongueL[1], tongueR[1]) - 10} ${tongueR[0]},${tongueR[1]} L ${lidTopR[0]},${lidTopR[1]}`}
-              fill={colors.boxFaceFront}
-            />
-            {/* Right dust flap (behind front wall) */}
-            <polygon points={pts([B1, C1, flapRightBack, flapRightOut])} fill={colors.boxFaceSide} />
-            {/* Interior visible cavity */}
-            <polygon points={pts([A1, B1, C1, D1])} fill={colors.boxFaceInner} />
-            {/* Inner vertical crease line */}
-            <line
-              x1={C1[0]}
-              y1={C1[1]}
-              x2={p(visL, visW, visH * 0.35)[0]}
-              y2={p(visL, visW, visH * 0.35)[1]}
-              stroke={colors.lineSecondary}
-              strokeWidth={1.3}
-            />
-            {/* Left front face (W × H) */}
-            <polygon points={pts([D, A, A1, D1])} fill={colors.boxFaceSide} />
-            {/* Right front face (L × H) */}
-            <polygon points={pts([A, B, B1, A1])} fill={colors.boxFaceFront} />
-            {/* Left dust flap (foreground) */}
-            <polygon points={pts([D1, A1, flapLeftOut, flapLeftBack])} fill={colors.boxFaceFront} />
-
-            {/* Dimension callouts matching reference left box: 高 on left, 宽 bottom-left, 长 bottom-right */}
-            <SvgDimLine
-              p1={D}
-              p2={D1}
-              extDir={[-1, 0]}
-              offset={58}
-              label={labelH}
-              showArrows={showArrows}
-              strokeColor={colors.dimStroke}
-              textColor={colors.dimText}
-              bgFill={colors.pageBg}
-            />
-            <SvgDimLine
-              p1={D}
-              p2={A}
-              extDir={downLeft}
-              offset={52}
-              label={labelW}
-              showArrows={showArrows}
-              strokeColor={colors.dimStroke}
-              textColor={colors.dimText}
-              bgFill={colors.pageBg}
-            />
-            <SvgDimLine
-              p1={A}
-              p2={B}
-              extDir={downRight}
-              offset={52}
-              label={labelL}
-              showArrows={showArrows}
-              strokeColor={colors.dimStroke}
-              textColor={colors.dimText}
-              bgFill={colors.pageBg}
-            />
-          </g>
-        )}
-
-        {(boxType === 'lid_base' || boxType === 'vertical_sleeve' || boxType === 'dieline_combo') && (
-          <g stroke={colors.linePrimary} strokeWidth={2.2} strokeLinejoin="round" strokeLinecap="round">
-            {/* Inner cavity */}
-            <polygon points={pts([A1, B1, C1, D1])} fill={colors.boxFaceSide} />
-            <polygon points={pts([iA1, iB1, iC1, iD1])} fill={colors.boxFaceInner} strokeWidth={1.6} />
-            {/* Inner visible floor edges */}
-            <line x1={iC1[0]} y1={iC1[1]} x2={iC0[0]} y2={iC0[1]} strokeWidth={1.4} stroke={colors.lineSecondary} />
-            <line
-              x1={iC0[0]}
-              y1={iC0[1]}
-              x2={p(wall, visW - wall, Math.max(wall, visH * 0.14))[0]}
-              y2={p(wall, visW - wall, Math.max(wall, visH * 0.14))[1]}
-              strokeWidth={1.2}
-              stroke={colors.lineSecondary}
-              strokeDasharray="5 4"
-            />
-            <line
-              x1={iC0[0]}
-              y1={iC0[1]}
-              x2={p(visL - wall, wall, Math.max(wall, visH * 0.14))[0]}
-              y2={p(visL - wall, wall, Math.max(wall, visH * 0.14))[1]}
-              strokeWidth={1.2}
-              stroke={colors.lineSecondary}
-              strokeDasharray="5 4"
-            />
-            {/* Front-left face (W × H) */}
-            <polygon points={pts([D, A, A1, D1])} fill={colors.boxFaceSide} />
-            {/* Front-right face (L × H) */}
-            <polygon points={pts([A, B, B1, A1])} fill={colors.boxFaceFront} />
-
-            {/* Dimension callouts matching reference middle & right boxes:
-                长 along upper-right/top-back edge, 宽 along upper-left/top-back edge, 高 along right vertical edge! */}
-            <SvgDimLine
-              p1={D1}
-              p2={C1}
-              extDir={upLeft}
-              offset={54}
-              label={labelL}
-              showArrows={showArrows}
-              strokeColor={colors.dimStroke}
-              textColor={colors.dimText}
-              bgFill={colors.pageBg}
-            />
-            <SvgDimLine
-              p1={C1}
-              p2={B1}
-              extDir={upRight}
-              offset={54}
-              label={labelW}
-              showArrows={showArrows}
-              strokeColor={colors.dimStroke}
-              textColor={colors.dimText}
-              bgFill={colors.pageBg}
-            />
-            <SvgDimLine
-              p1={B}
-              p2={B1}
-              extDir={[1, 0]}
-              offset={58}
-              label={labelH}
-              showArrows={showArrows}
-              strokeColor={colors.dimStroke}
-              textColor={colors.dimText}
-              bgFill={colors.pageBg}
-            />
-          </g>
-        )}
-
-        {/* Right half: Proportional 2D Flat Dieline Blueprint when dieline_combo is selected */}
-        {isCombo && (() => {
-          const panelX0 = 642;
-          const panelY0 = 96;
-          const panelMaxW = 420;
-          const panelMaxH = 500;
-          const L = derivedSpecs.L;
-          const W = derivedSpecs.W;
-          const H = derivedSpecs.H;
-          const glue = Math.max(L, W) * 0.12;
-          const flap = Math.min(W, Math.max(W * 0.9, H * 0.3));
-          const totalW = glue + L + W + L + W;
-          const totalH = flap + H + flap;
-          const sc = Math.min((panelMaxW - 50) / totalW, (panelMaxH - 70) / totalH);
-
-          const gx = panelX0 + (panelMaxW - totalW * sc) / 2;
-          const gy = panelY0 + (panelMaxH - totalH * sc) / 2;
-          const gw = glue * sc;
-          const lw = L * sc;
-          const ww = W * sc;
-          const hh = H * sc;
-          const fh = flap * sc;
-
-          const x0 = gx;
-          const x1 = x0 + gw;
-          const x2 = x1 + lw;
-          const x3 = x2 + ww;
-          const x4 = x3 + lw;
-          const x5 = x4 + ww;
-          const yTop = gy;
-          const yBody = gy + fh;
-          const yBot = yBody + hh;
-          const yEnd = yBot + fh;
-
-          return (
-            <g>
-              <line
-                x1={632}
-                y1={46}
-                x2={632}
-                y2={WORK_H - 40}
-                stroke={colors.lineSecondary}
-                strokeWidth={1}
-                strokeDasharray="6 6"
-                opacity={0.45}
-              />
-              <text
-                x={panelX0 + panelMaxW / 2}
-                y={58}
-                textAnchor="middle"
-                fontSize={16}
-                fontWeight={700}
-                fill={colors.dimText}
-              >
-                平面刀模展开参考（实线裁切 · 虚线压痕）
-              </text>
-
-              {/* Glue flap */}
-              <polygon
-                points={`${x0 + 4},${yBody + 10} ${x1},${yBody} ${x1},${yBot} ${x0 + 4},${yBot - 10}`}
-                fill="#FFFFFF"
-                stroke={colors.linePrimary}
-                strokeWidth={1.6}
-              />
-              {/* 4 Main body panels: L, W, L, W */}
-              <rect x={x1} y={yBody} width={lw + ww + lw + ww} height={hh} fill="#FFFFFF" stroke={colors.linePrimary} strokeWidth={1.8} />
-              {/* Top & Bottom lids on first L panel */}
-              <rect x={x1} y={yTop} width={lw} height={fh} fill="#FFFFFF" stroke={colors.linePrimary} strokeWidth={1.8} />
-              <rect x={x1} y={yBot} width={lw} height={fh} fill="#FFFFFF" stroke={colors.linePrimary} strokeWidth={1.8} />
-              {/* Dust flaps on W panels */}
-              <rect x={x2 + 2} y={yBody - fh * 0.65} width={ww - 4} height={fh * 0.65} fill="#FAFAFA" stroke={colors.linePrimary} strokeWidth={1.4} />
-              <rect x={x4 + 2} y={yBody - fh * 0.65} width={ww - 4} height={fh * 0.65} fill="#FAFAFA" stroke={colors.linePrimary} strokeWidth={1.4} />
-              <rect x={x2 + 2} y={yBot} width={ww - 4} height={fh * 0.65} fill="#FAFAFA" stroke={colors.linePrimary} strokeWidth={1.4} />
-              <rect x={x4 + 2} y={yBot} width={ww - 4} height={fh * 0.65} fill="#FAFAFA" stroke={colors.linePrimary} strokeWidth={1.4} />
-
-              {/* Fold crease lines (orange/gold dashed) */}
-              {[x1, x2, x3, x4].map((xv, i) => (
-                <line
-                  key={i}
-                  x1={xv}
-                  y1={yBody}
-                  x2={xv}
-                  y2={yBot}
-                  stroke={colors.creaseStroke}
-                  strokeWidth={1.5}
-                  strokeDasharray="6 4"
-                />
-              ))}
-              <line x1={x1} y1={yBody} x2={x5} y2={yBody} stroke={colors.creaseStroke} strokeWidth={1.5} strokeDasharray="6 4" />
-              <line x1={x1} y1={yBot} x2={x5} y2={yBot} stroke={colors.creaseStroke} strokeWidth={1.5} strokeDasharray="6 4" />
-
-              {/* Panel center tags */}
-              <text x={(x1 + x2) / 2} y={yBody + hh / 2 + 5} textAnchor="middle" fontSize={13} fill={colors.mutedText} fontWeight={600}>
-                正面 {fmtDim(L, unit)}
-              </text>
-              <text x={(x2 + x3) / 2} y={yBody + hh / 2 + 5} textAnchor="middle" fontSize={12} fill={colors.mutedText}>
-                侧 {fmtDim(W, unit)}
-              </text>
-              <text x={(x3 + x4) / 2} y={yBody + hh / 2 + 5} textAnchor="middle" fontSize={13} fill={colors.mutedText} fontWeight={600}>
-                背面 {fmtDim(L, unit)}
-              </text>
-              <text x={(x4 + x5) / 2} y={yBody + hh / 2 + 5} textAnchor="middle" fontSize={12} fill={colors.mutedText}>
-                侧 {fmtDim(W, unit)}
-              </text>
-
-              {/* Overall unfolded dimension callouts */}
-              <SvgDimLine
-                p1={[x0, yEnd]}
-                p2={[x5, yEnd]}
-                extDir={[0, 1]}
-                offset={34}
-                label={`展开宽 ${derivedSpecs.flatSheetText.split('×')[0].trim()}mm`}
-                showArrows={showArrows}
-                strokeColor={colors.dimStroke}
-                textColor={colors.dimText}
-                bgFill={colors.pageBg}
-              />
-              <SvgDimLine
-                p1={[x5, yBody]}
-                p2={[x5, yBot]}
-                extDir={[1, 0]}
-                offset={44}
-                label={`高 ${fmtDim(H, unit)}`}
-                showArrows={showArrows}
-                strokeColor={colors.dimStroke}
-                textColor={colors.dimText}
-                bgFill={colors.pageBg}
-              />
-            </g>
-          );
-        })()}
-
-        {/* Optional Product Reference Thumbnail inside Blueprint Top-Left */}
-        {showRefThumb && safeImageDataUrl && (
-          <g>
-            <rect
-              x={42}
-              y={38}
-              width={136}
-              height={160}
-              rx={8}
-              fill="#FFFFFF"
-              stroke={colors.frameBorder}
-              strokeWidth={1.2}
-              opacity={0.95}
-            />
-            <image
-              href={safeImageDataUrl}
-              x={50}
-              y={46}
-              width={120}
-              height={120}
-              preserveAspectRatio="xMidYMid slice"
-            />
-            <text
-              x={110}
-              y={186}
-              textAnchor="middle"
-              fontSize={12}
-              fontWeight={600}
-              fill={colors.mutedText}
-            >
-              关联产品外观参照
-            </text>
-          </g>
-        )}
-      </g>
-    );
-  };
-
-  // ==================== RENDER PRODUCT PHOTO + ENGINEERING CALLOUTS ====================
-  const renderProductOverlay = () => {
-    const bx = imgFrame.x + objBox.x * imgFrame.w;
-    const by = imgFrame.y + objBox.y * imgFrame.h;
-    const bw = objBox.w * imgFrame.w;
-    const bh = objBox.h * imgFrame.h;
-
-    const labelL = `${labelPrefixL} ${fmtDim(derivedSpecs.L, unit)}`;
-    const labelW = `${labelPrefixW} ${fmtDim(derivedSpecs.W, unit)}`;
-    const labelH = `${labelPrefixH} ${fmtDim(derivedSpecs.H, unit)}`;
-
-    // Keep dimension lines cleanly OUTSIDE the photo frame onto the crisp white engineering sheet margin!
-    const bottomOffset = Math.max(46, imgFrame.y + imgFrame.h - (by + bh) + 46);
-    const rightOffset = Math.max(58, imgFrame.x + imgFrame.w - (bx + bw) + 64);
-
-    // Isometric depth indicator extending cleanly out from top-right of bounding box into white margin
-    const depthStart: [number, number] = [bx + bw, by];
-    const depthEndX = Math.max(bx + bw + 54, imgFrame.x + imgFrame.w + 42);
-    const depthEndY = Math.max(44, by - 28);
-    const depthEnd: [number, number] = [depthEndX, depthEndY];
-
-    return (
-      <g>
-        {/* Subtle technical grid */}
-        <defs>
-          <pattern id="photo-grid-pat" width="28" height="28" patternUnits="userSpaceOnUse">
-            <path
-              d="M 28 0 L 0 0 0 28"
-              fill="none"
-              stroke={theme === 'cad_bw' ? '#F2F2F2' : '#ECE7DC'}
-              strokeWidth="0.7"
-            />
-          </pattern>
-        </defs>
-        <rect x={20} y={16} width={SVG_W - 40} height={WORK_H - 28} fill="url(#photo-grid-pat)" />
-
-        {/* Product Artwork Frame */}
-        <rect
-          x={imgFrame.x - 2}
-          y={imgFrame.y - 2}
-          width={imgFrame.w + 4}
-          height={imgFrame.h + 4}
-          rx={10}
-          fill="#FFFFFF"
-          stroke={colors.frameBorder}
-          strokeWidth={1}
-          strokeOpacity={0.22}
-        />
-        {safeImageDataUrl && (
-          <image
-            href={safeImageDataUrl}
-            x={imgFrame.x}
-            y={imgFrame.y}
-            width={imgFrame.w}
-            height={imgFrame.h}
-            preserveAspectRatio="xMidYMid meet"
-          />
-        )}
-
-        {/* Interactive Bounding Box Guide (subtle dashed silhouette box in export, draggable handles only in editor) */}
-        <rect
-          x={bx}
-          y={by}
-          width={bw}
-          height={bh}
-          fill="transparent"
-          stroke={colors.dimStroke}
-          strokeWidth={1.1}
-          strokeDasharray="4 4"
-          strokeOpacity={0.45}
-          className="cursor-move"
-          onPointerDown={(e) => {
-            e.stopPropagation();
-            (e.currentTarget as Element).setPointerCapture(e.pointerId);
-            dragRef.current = {
-              kind: 'move',
-              startClientX: e.clientX,
-              startClientY: e.clientY,
-              origBox: { ...objBox },
-            };
-          }}
-        />
-
-        {/* Corner Drag Handles (stripped automatically when exporting clean PNG/SVG) */}
-        {(
-          [
-            { kind: 'nw' as const, x: bx, y: by, cursor: 'nwse-resize' },
-            { kind: 'ne' as const, x: bx + bw, y: by, cursor: 'nesw-resize' },
-            { kind: 'sw' as const, x: bx, y: by + bh, cursor: 'nesw-resize' },
-            { kind: 'se' as const, x: bx + bw, y: by + bh, cursor: 'nwse-resize' },
-          ]
-        ).map((h) => (
-          <circle
-            key={h.kind}
-            data-interactive-only="true"
-            cx={h.x}
-            cy={h.y}
-            r={7}
-            fill="#135B56"
-            stroke="#FFFFFF"
-            strokeWidth={2.5}
-            style={{ cursor: h.cursor }}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              (e.currentTarget as Element).setPointerCapture(e.pointerId);
-              dragRef.current = {
-                kind: h.kind,
-                startClientX: e.clientX,
-                startClientY: e.clientY,
-                origBox: { ...objBox },
-              };
-            }}
-          />
-        ))}
-
-        {/* Bottom Horizontal Length Callout (长) — sits cleanly on white paper margin below photo */}
-        <SvgDimLine
-          p1={[bx, by + bh]}
-          p2={[bx + bw, by + bh]}
-          extDir={[0, 1]}
-          offset={bottomOffset}
-          label={labelL}
-          showArrows={showArrows}
-          strokeColor={colors.dimStroke}
-          textColor={colors.dimText}
-          bgFill={colors.pageBg}
-        />
-
-        {/* Right Vertical Height Callout (高) — sits cleanly on white paper margin right of photo */}
-        <SvgDimLine
-          p1={[bx + bw, by]}
-          p2={[bx + bw, by + bh]}
-          extDir={[1, 0]}
-          offset={rightOffset}
-          label={labelH}
-          showArrows={showArrows}
-          strokeColor={colors.dimStroke}
-          textColor={colors.dimText}
-          bgFill={colors.pageBg}
-        />
-
-        {/* Optional 3rd Dimension Depth/Width Callout (宽/厚) */}
-        {showDepthOnPhoto && (
-          <g>
-            {/* White halo + Isometric depth reference ray */}
-            <line
-              x1={depthStart[0]}
-              y1={depthStart[1]}
-              x2={depthEnd[0]}
-              y2={depthEnd[1]}
-              stroke={colors.pageBg}
-              strokeWidth={3.6}
-              strokeOpacity={0.75}
-            />
-            <line
-              x1={depthStart[0]}
-              y1={depthStart[1]}
-              x2={depthEnd[0]}
-              y2={depthEnd[1]}
-              stroke={colors.dimStroke}
-              strokeWidth={1.6}
-              strokeDasharray="7 5"
-            />
-            <circle cx={depthStart[0]} cy={depthStart[1]} r={3.5} fill={colors.dimStroke} stroke={colors.pageBg} strokeWidth={1.2} />
-            <circle cx={depthEnd[0]} cy={depthEnd[1]} r={3.2} fill={colors.dimStroke} />
-            <line
-              x1={depthEnd[0]}
-              y1={depthEnd[1]}
-              x2={depthEnd[0] + 18}
-              y2={depthEnd[1]}
-              stroke={colors.dimStroke}
-              strokeWidth={1.35}
-            />
-            <rect
-              x={depthEnd[0] + 16}
-              y={depthEnd[1] - 15}
-              width={Math.max(82, labelW.length * 13 + 18)}
-              height={28}
-              rx={5}
-              fill={colors.pageBg}
-              stroke={colors.dimStroke}
-              strokeWidth={1.2}
-            />
-            <text
-              x={depthEnd[0] + 16 + Math.max(82, labelW.length * 13 + 18) / 2}
-              y={depthEnd[1] + 5}
-              textAnchor="middle"
-              fontSize={16}
-              fontWeight={700}
-              fill={colors.dimText}
-              fontFamily="'Noto Sans SC', 'Microsoft YaHei', sans-serif"
-            >
-              {labelW}
-            </text>
-          </g>
-        )}
-
-        {/* Right Side Auto-Derived Factory Parameter Box */}
-        <g>
-          <rect
-            x={948}
-            y={58}
-            width={216}
-            height={232}
-            rx={10}
-            fill={colors.footerBg}
-            stroke={colors.frameBorder}
-            strokeWidth={1.2}
-          />
-          <text x={964} y={86} fontSize={14} fontWeight={700} fill={colors.dimText}>
-            打样参数摘要
-          </text>
-          <line x1={964} y1={96} x2={1148} y2={96} stroke={colors.frameBorder} strokeOpacity={0.25} />
-          <text x={964} y={118} fontSize={12.5} fill={colors.mutedText}>
-            成品规格：
-          </text>
-          <text x={964} y={138} fontSize={13.5} fontWeight={700} fill={colors.linePrimary}>
-            {`${derivedSpecs.L} × ${derivedSpecs.W} × ${derivedSpecs.H} ${unit}`}
-          </text>
-          <text x={964} y={157} fontSize={11.5} fill={colors.mutedText}>
-            {`换算：${derivedSpecs.altUnit}`}
-          </text>
-          <text x={964} y={182} fontSize={12.5} fill={colors.mutedText}>
-            公差标准：{tolerance}
-          </text>
-          <text x={964} y={208} fontSize={12} fill={colors.mutedText}>
-            建议配套礼盒内径：
-          </text>
-          <text x={964} y={228} fontSize={12.5} fontWeight={600} fill={colors.dimText}>
-            {derivedSpecs.suggestedBoxText}
-          </text>
-          <text x={964} y={252} fontSize={11} fill={colors.mutedText}>
-            （已含 ±12mm EVA 内托余量）
-          </text>
-          <text x={964} y={274} fontSize={11} fill={colors.mutedText}>
-            比例：工程标注示意
-          </text>
-        </g>
-
-        {/* Custom Local Part Dimension Leader Pins */}
-        {extraPins.map((pin) => {
-          const ax = (pin.ax / 100) * SVG_W;
-          const ay = (pin.ay / 100) * WORK_H;
-          const tx = (pin.tx / 100) * SVG_W;
-          const ty = (pin.ty / 100) * WORK_H;
-          const pw = Math.max(88, pin.label.length * 13 + 22);
-          return (
-            <g key={pin.id}>
-              <polyline
-                points={`${ax},${ay} ${(ax + tx) / 2},${ty} ${tx},${ty}`}
-                fill="none"
-                stroke={colors.creaseStroke}
-                strokeWidth={1.6}
-                strokeDasharray="6 4"
-              />
-              <circle
-                cx={ax}
-                cy={ay}
-                r={5.5}
-                fill={colors.creaseStroke}
-                stroke="#FFFFFF"
-                strokeWidth={2}
-                className="cursor-grab"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  (e.currentTarget as Element).setPointerCapture(e.pointerId);
-                  dragRef.current = {
-                    kind: 'pin_target',
-                    pinId: pin.id,
-                    startClientX: e.clientX,
-                    startClientY: e.clientY,
-                    origBox: objBox,
-                    origPin: { ...pin },
-                  };
-                }}
-              />
-              <g
-                className="cursor-grab"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  (e.currentTarget as Element).setPointerCapture(e.pointerId);
-                  dragRef.current = {
-                    kind: 'pin_text',
-                    pinId: pin.id,
-                    startClientX: e.clientX,
-                    startClientY: e.clientY,
-                    origBox: objBox,
-                    origPin: { ...pin },
-                  };
-                }}
-              >
-                <rect
-                  x={tx - pw / 2}
-                  y={ty - 15}
-                  width={pw}
-                  height={30}
-                  rx={6}
-                  fill="#FFFFFF"
-                  stroke={colors.creaseStroke}
-                  strokeWidth={1.5}
-                />
-                <text
-                  x={tx}
-                  y={ty + 5}
-                  textAnchor="middle"
-                  fontSize={14}
-                  fontWeight={700}
-                  fill={colors.linePrimary}
-                >
-                  {pin.label}
-                </text>
-              </g>
-            </g>
-          );
-        })}
-      </g>
-    );
-  };
+  // Put L and H callouts cleanly outside the artifact image onto pure white engineering margin
+  const bottomOffset = Math.max(40, mainImgRect.y + mainImgRect.h - (by + bh) + 38);
+  const rightOffset = Math.max(48, mainImgRect.x + mainImgRect.w - (bx + bw) + 52);
+  const topOffset = Math.max(30, by - mainImgRect.y + 26);
 
   const todayStr = new Date().toISOString().slice(0, 10);
+  const drawingCode = `BY-${todayStr.replace(/-/g, '').slice(2, 6)}-01`;
+
+  const mainDisplayUrl = pickStyledUrl(mainAssets, mainStyle, mainNode.imageUrl || '');
+  const auxDisplayUrl = pickStyledUrl(auxAssets, auxStyle, auxNode.imageUrl || '');
+  const refColorUrl = mainAssets?.original || mainNode.imageUrl || '';
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[3px] flex items-center justify-center p-3 md:p-5"
+      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[3px] flex items-center justify-center p-2.5 md:p-4"
       onClick={onClose}
     >
       <div
-        className="bg-[#FAF8F4] rounded-2xl border border-black/15 w-full max-w-[1280px] max-h-[94vh] flex flex-col overflow-hidden shadow-2xl"
+        className="bg-[#F6F5F1] rounded-2xl border border-black/15 w-full max-w-[1380px] max-h-[95vh] flex flex-col overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top Bar */}
-        <div className="px-5 py-3.5 bg-white border-b border-black/[0.07] flex items-center justify-between gap-3 shrink-0">
+        {/* Top Header */}
+        <div className="px-5 py-3 bg-white border-b border-black/[0.07] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5">
             <span className="w-8 h-8 rounded-xl bg-[#E9F3F1] text-[#135B56] flex items-center justify-center">
               <Ruler className="w-4 h-4" />
             </span>
             <div>
               <h3 className="text-sm font-bold text-[#1A1D1C]">
-                打样尺寸标注工作台（长 × 宽 × 高工程标尺图）
+                文创产品工厂打样图工作台（基于真实文物/方案图 · A3 工程标准）
               </h3>
               <p className="text-[11px] text-[#7A7F7C]">
-                输入精确长宽高自动推导打样参数，实时绘制清晰不乱码的虚线标尺标注图，支持 PNG / 矢量 SVG / 同步生成打样工艺单
+                自动识别器物真实轮廓并标注精准长宽高虚线标尺，组合主视图、工程线稿/多视角、色卡材质参照与工厂技术要求
               </p>
             </div>
           </div>
@@ -1417,67 +971,120 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
         {/* Main Split Body */}
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
           {/* Left Controls */}
-          <div className="w-full lg:w-[345px] shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-black/[0.07] p-4 overflow-y-auto space-y-4">
-            {/* Mode Switch */}
+          <div className="w-full lg:w-[345px] shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-black/[0.07] p-4 overflow-y-auto space-y-3.5">
+            {/* 1. Sheet Layout Selector */}
             <div>
-              <div className="text-[11px] font-semibold text-[#545956] mb-1.5">1. 选择标注图纸类型</div>
-              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F3F1EB]">
-                <button
-                  type="button"
-                  onClick={() => setMode('product_overlay')}
-                  className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-all ${
-                    mode === 'product_overlay'
-                      ? 'bg-white text-[#135B56] shadow-xs'
-                      : 'text-[#6E7370] hover:text-[#1A1D1C]'
-                  }`}
-                >
-                  <ImageIcon className="w-3.5 h-3.5" />
-                  产品实图标注
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMode('box_blueprint')}
-                  className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-all ${
-                    mode === 'box_blueprint'
-                      ? 'bg-white text-[#135B56] shadow-xs'
-                      : 'text-[#6E7370] hover:text-[#1A1D1C]'
-                  }`}
-                >
-                  <Box className="w-3.5 h-3.5" />
-                  3D 盒型工程线稿
-                </button>
+              <div className="text-[11px] font-semibold text-[#545956] mb-1.5">1. 打样图纸版式（A3 横版）</div>
+              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#F3F1EB]">
+                {(
+                  [
+                    { id: 'engineering_sheet', label: '标准工程单', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
+                    { id: 'single_detail', label: '单图全幅', icon: <ImageIcon className="w-3.5 h-3.5" /> },
+                    { id: 'flat_craft', label: '徽章/贴片', icon: <Layers className="w-3.5 h-3.5" /> },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setLayout(item.id)}
+                    className={`flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-all ${
+                      layout === item.id
+                        ? 'bg-white text-[#135B56] shadow-xs'
+                        : 'text-[#6E7370] hover:text-[#1A1D1C]'
+                    }`}
+                  >
+                    {item.icon}
+                    {item.label}
+                  </button>
+                ))}
               </div>
             </div>
 
-            {/* Box Structure Selector when in box_blueprint mode */}
-            {mode === 'box_blueprint' && (
+            {/* 2. View Image & Rendering Style Picker */}
+            <div className="rounded-xl bg-[#FAF8F4] border border-black/[0.06] p-3 space-y-2.5">
+              <div className="text-[11px] font-bold text-[#1A1D1C]">2. 图纸主图与视图风格</div>
               <div>
-                <div className="text-[11px] font-semibold text-[#545956] mb-1.5">包装盒型结构</div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {BOX_TYPES.map((bt) => (
-                    <button
-                      key={bt.id}
-                      type="button"
-                      onClick={() => setBoxType(bt.id)}
-                      className={`p-2 rounded-xl border text-left cursor-pointer transition-all ${
-                        boxType === bt.id
-                          ? 'border-[#135B56] bg-[#E9F3F1]/70 text-[#135B56]'
-                          : 'border-black/10 hover:border-black/25 text-[#1A1D1C]'
-                      }`}
-                    >
-                      <div className="text-[11.5px] font-semibold">{bt.name}</div>
-                      <div className="text-[10px] text-[#7A7F7C] mt-0.5 leading-tight">{bt.desc}</div>
-                    </button>
-                  ))}
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-[10.5px] font-medium text-[#6E7370]">主视图选用画布图稿</span>
+                  <div className="inline-flex rounded-md bg-white border border-black/10 p-0.5 text-[10px]">
+                    {(
+                      [
+                        { id: 'clean_white', label: '白底' },
+                        { id: 'cad_lineart', label: '线稿' },
+                        { id: 'original', label: '原图' },
+                      ] as const
+                    ).map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => setMainStyle(st.id)}
+                        className={`px-1.5 py-0.5 rounded cursor-pointer ${
+                          mainStyle === st.id ? 'bg-[#135B56] text-white font-semibold' : 'text-[#6E7370]'
+                        }`}
+                      >
+                        {st.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
+                <select
+                  value={mainNode.id}
+                  onChange={(e) => setMainNodeId(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-black/15 text-xs focus:outline-none focus:border-[#135B56]"
+                >
+                  {selectableNodes.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      [{n.badge}] {n.title.slice(0, 18)}
+                    </option>
+                  ))}
+                </select>
               </div>
-            )}
 
-            {/* L / W / H Numeric Inputs + Unit */}
-            <div className="space-y-2.5 rounded-xl bg-[#FAF8F4] border border-black/[0.06] p-3">
+              {layout === 'engineering_sheet' && (
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[10.5px] font-medium text-[#6E7370]">右上辅助视图（线稿/三视图）</span>
+                    <div className="inline-flex rounded-md bg-white border border-black/10 p-0.5 text-[10px]">
+                      {(
+                        [
+                          { id: 'cad_lineart', label: '线稿' },
+                          { id: 'clean_white', label: '白底' },
+                          { id: 'original', label: '原图' },
+                        ] as const
+                      ).map((st) => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() => setAuxStyle(st.id)}
+                          className={`px-1.5 py-0.5 rounded cursor-pointer ${
+                            auxStyle === st.id ? 'bg-[#135B56] text-white font-semibold' : 'text-[#6E7370]'
+                          }`}
+                        >
+                          {st.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <select
+                    value={auxNode.id}
+                    onChange={(e) => setAuxNodeId(e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-black/15 text-xs focus:outline-none focus:border-[#135B56]"
+                  >
+                    {selectableNodes.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        [{n.badge}] {n.title.slice(0, 18)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {/* 3. L / W / H Dimensions */}
+            <div className="rounded-xl bg-[#FAF8F4] border border-black/[0.06] p-3 space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="text-[11.5px] font-bold text-[#1A1D1C]">2. 输入精确长宽高</span>
-                <div className="inline-flex rounded-lg bg-white border border-black/10 p-0.5 text-[11px]">
+                <span className="text-[11px] font-bold text-[#1A1D1C]">3. 输入产品精确长宽高</span>
+                <div className="inline-flex rounded-lg bg-white border border-black/10 p-0.5 text-[10.5px]">
                   {(['mm', 'cm'] as const).map((u) => (
                     <button
                       key={u}
@@ -1495,66 +1102,88 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
 
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-[10.5px] font-medium text-[#6E7370] mb-1">
-                    {labelPrefixL} ({unit})
-                  </label>
+                  <input
+                    type="text"
+                    value={prefixL}
+                    onChange={(e) => setPrefixL(e.target.value)}
+                    className="w-full text-[10px] text-[#6E7370] bg-transparent mb-0.5 outline-none focus:text-[#135B56]"
+                  />
                   <input
                     type="number"
-                    min={1}
+                    min={0.5}
                     max={9999}
                     step="any"
                     value={length}
                     onChange={(e) => setLength(Number(e.target.value) || 0)}
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-black/15 text-xs font-mono font-bold text-[#1A1D1C] focus:outline-none focus:border-[#135B56]"
+                    className="w-full px-2 py-1.5 rounded-lg bg-white border border-black/15 text-xs font-mono font-bold text-[#1A1D1C] focus:outline-none focus:border-[#135B56]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[10.5px] font-medium text-[#6E7370] mb-1">
-                    {labelPrefixW} ({unit})
-                  </label>
+                  <input
+                    type="text"
+                    value={prefixW}
+                    onChange={(e) => setPrefixW(e.target.value)}
+                    className="w-full text-[10px] text-[#6E7370] bg-transparent mb-0.5 outline-none focus:text-[#135B56]"
+                  />
                   <input
                     type="number"
-                    min={1}
+                    min={0.5}
                     max={9999}
                     step="any"
                     value={width}
                     onChange={(e) => setWidth(Number(e.target.value) || 0)}
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-black/15 text-xs font-mono font-bold text-[#1A1D1C] focus:outline-none focus:border-[#135B56]"
+                    className="w-full px-2 py-1.5 rounded-lg bg-white border border-black/15 text-xs font-mono font-bold text-[#1A1D1C] focus:outline-none focus:border-[#135B56]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[10.5px] font-medium text-[#6E7370] mb-1">
-                    {labelPrefixH} ({unit})
-                  </label>
+                  <input
+                    type="text"
+                    value={prefixH}
+                    onChange={(e) => setPrefixH(e.target.value)}
+                    className="w-full text-[10px] text-[#6E7370] bg-transparent mb-0.5 outline-none focus:text-[#135B56]"
+                  />
                   <input
                     type="number"
-                    min={1}
+                    min={0.5}
                     max={9999}
                     step="any"
                     value={height}
                     onChange={(e) => setHeight(Number(e.target.value) || 0)}
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-black/15 text-xs font-mono font-bold text-[#1A1D1C] focus:outline-none focus:border-[#135B56]"
+                    className="w-full px-2 py-1.5 rounded-lg bg-white border border-black/15 text-xs font-mono font-bold text-[#1A1D1C] focus:outline-none focus:border-[#135B56]"
                   />
                 </div>
               </div>
 
-              {/* Quick cultural product presets */}
-              <div className="flex flex-wrap gap-1 pt-0.5">
-                {DIMENSION_PRESETS.map((pr) => (
+              <div className="flex flex-wrap gap-1">
+                {PRODUCT_PRESETS.map((pr) => (
                   <button
                     key={pr.label}
                     type="button"
                     onClick={() => {
-                      setMode(pr.mode);
-                      if (pr.boxType) setBoxType(pr.boxType);
+                      setLayout(pr.layout);
                       setLength(pr.L);
                       setWidth(pr.W);
                       setHeight(pr.H);
                       setUnit(pr.unit);
                       setTolerance(pr.tolerance);
-                      setMaterialNote(pr.note);
+                      setShrinkageNote(pr.shrinkage);
+                      setPrefixL(pr.prefixL);
+                      setPrefixW(pr.prefixW);
+                      setPrefixH(pr.prefixH);
+                      if (pr.pins.length > 0) {
+                        setExtraPins(
+                          pr.pins.map((lbl, idx) => ({
+                            id: `pin-pr-${idx}-${Date.now()}`,
+                            label: lbl,
+                            ax: 28,
+                            ay: 26 + idx * 18,
+                            tx: 10,
+                            ty: 24 + idx * 18,
+                          }))
+                        );
+                      }
                     }}
-                    className="px-2 py-0.5 rounded-md bg-white border border-black/10 hover:border-[#135B56] hover:text-[#135B56] text-[10px] text-[#545956] cursor-pointer transition-colors"
+                    className="px-2 py-0.5 rounded-md bg-white border border-black/10 hover:border-[#135B56] hover:text-[#135B56] text-[10px] text-[#545956] cursor-pointer"
                   >
                     {pr.label}
                   </button>
@@ -1562,210 +1191,128 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
               </div>
             </div>
 
-            {/* Auto-Computed Engineering Parameters */}
-            <div className="rounded-xl bg-[#E9F3F1]/60 border border-[#135B56]/15 p-3 space-y-1.5 text-[11px]">
-              <div className="font-bold text-[#135B56]">自动推导打样参数</div>
-              <div className="flex justify-between text-[#1A1D1C]">
-                <span className="text-[#545956]">规格换算：</span>
-                <span className="font-mono font-semibold">{derivedSpecs.altUnit}</span>
+            {/* 4. Local Detail Callout Pins */}
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold text-[#545956]">4. 局部细部引线标注（可拖动）</div>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={newPinText}
+                  onChange={(e) => setNewPinText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddPin();
+                    }
+                  }}
+                  placeholder="如：口径 Ø72mm / 壁厚 3.5mm"
+                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-black/15 text-xs focus:outline-none focus:border-[#135B56]"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddPin}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  加注
+                </button>
               </div>
-              {mode === 'product_overlay' ? (
-                <div className="flex justify-between text-[#1A1D1C]">
-                  <span className="text-[#545956]">建议内盒尺寸：</span>
-                  <span className="font-mono font-semibold">{derivedSpecs.suggestedBoxText}</span>
+              {extraPins.length > 0 && (
+                <div className="space-y-1 max-h-[110px] overflow-y-auto">
+                  {extraPins.map((pin) => (
+                    <div
+                      key={pin.id}
+                      className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#FAF8F4] border border-black/[0.06] text-[11px]"
+                    >
+                      <input
+                        type="text"
+                        value={pin.label}
+                        onChange={(e) =>
+                          setExtraPins((prev) =>
+                            prev.map((x) => (x.id === pin.id ? { ...x, label: e.target.value } : x))
+                          )
+                        }
+                        className="flex-1 bg-transparent font-medium text-[#1A1D1C] outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setExtraPins((prev) => prev.filter((x) => x.id !== pin.id))}
+                        className="text-[#9CA3AF] hover:text-[#B91C1C] cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
                 </div>
-              ) : (
-                <>
-                  <div className="flex justify-between text-[#1A1D1C]">
-                    <span className="text-[#545956]">展开纸张参考：</span>
-                    <span className="font-mono font-semibold">{derivedSpecs.flatSheetText}</span>
-                  </div>
-                  <div className="text-[#545956]">
-                    推荐材质：<span className="text-[#1A1D1C] font-medium">{derivedSpecs.recommendedBoard}</span>
-                  </div>
-                </>
               )}
             </div>
 
-            {/* Tolerance & Craft Note */}
-            <div className="space-y-2.5">
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[11px] font-medium text-[#545956] mb-1">公差标准</label>
-                  <select
-                    value={tolerance}
-                    onChange={(e) => setTolerance(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-black/15 text-xs bg-white focus:outline-none focus:border-[#135B56]"
-                  >
-                    <option value="±0.2 mm">±0.2 mm（金属/饰品）</option>
-                    <option value="±0.5 mm">±0.5 mm（陶瓷/树脂）</option>
-                    <option value="±1.0 mm">±1.0 mm（礼盒/纸品）</option>
-                    <option value="±2.0 mm">±2.0 mm（布艺/大件）</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-[#545956] mb-1">图纸视觉风格</label>
-                  <select
-                    value={theme}
-                    onChange={(e) => setTheme(e.target.value as BlueprintTheme)}
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-black/15 text-xs bg-white focus:outline-none focus:border-[#135B56]"
-                  >
-                    <option value="cad_bw">黑白工程线稿（发厂直打）</option>
-                    <option value="boyun_editorial">青金提案标注版</option>
-                  </select>
-                </div>
+            {/* 5. Technical Requirements */}
+            <div className="space-y-2 pt-2 border-t border-black/[0.06]">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-[#545956]">5. 工厂技术要求（印入图签栏）</span>
+                <select
+                  value={tolerance}
+                  onChange={(e) => setTolerance(e.target.value)}
+                  className="px-2 py-0.5 rounded border border-black/15 text-[10.5px] bg-white"
+                >
+                  <option value="±0.15 mm">±0.15 mm</option>
+                  <option value="±0.2 mm">±0.2 mm</option>
+                  <option value="±0.5 mm">±0.5 mm</option>
+                  <option value="±1.0 mm">±1.0 mm</option>
+                  <option value="±2.0 mm">±2.0 mm</option>
+                </select>
               </div>
-
-              <div>
-                <label className="block text-[11px] font-medium text-[#545956] mb-1">
-                  材质与工艺备注（同步印入图纸标题栏）
-                </label>
-                <input
-                  type="text"
-                  value={materialNote}
-                  onChange={(e) => setMaterialNote(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-black/15 text-xs focus:outline-none focus:border-[#135B56]"
-                />
-              </div>
-
-              {/* Axis Label Customization + Toggles */}
-              <div className="grid grid-cols-3 gap-1.5">
-                <input
-                  type="text"
-                  value={labelPrefixL}
-                  onChange={(e) => setLabelPrefixL(e.target.value)}
-                  title="长轴标注名称（可改为 口径/横宽 等）"
-                  className="px-2 py-1 rounded-lg border border-black/10 text-[11px] text-center"
-                />
-                <input
-                  type="text"
-                  value={labelPrefixW}
-                  onChange={(e) => setLabelPrefixW(e.target.value)}
-                  title="宽轴标注名称（可改为 进深/厚度 等）"
-                  className="px-2 py-1 rounded-lg border border-black/10 text-[11px] text-center"
-                />
-                <input
-                  type="text"
-                  value={labelPrefixH}
-                  onChange={(e) => setLabelPrefixH(e.target.value)}
-                  title="高轴标注名称（可改为 总高/通高 等）"
-                  className="px-2 py-1 rounded-lg border border-black/10 text-[11px] text-center"
-                />
-              </div>
-
-              <div className="flex flex-wrap gap-x-4 gap-y-1.5 pt-0.5 text-[11px] text-[#545956]">
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={showArrows}
-                    onChange={(e) => setShowArrows(e.target.checked)}
-                    className="accent-[#135B56]"
-                  />
-                  标尺端点箭头
-                </label>
-                {mode === 'product_overlay' ? (
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={showDepthOnPhoto}
-                      onChange={(e) => setShowDepthOnPhoto(e.target.checked)}
-                      className="accent-[#135B56]"
-                    />
-                    显示三维厚度/宽标注
-                  </label>
-                ) : (
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={showRefThumb}
-                      onChange={(e) => setShowRefThumb(e.target.checked)}
-                      className="accent-[#135B56]"
-                    />
-                    左上角嵌入产品外观参照
-                  </label>
-                )}
-              </div>
+              <input
+                type="text"
+                value={materialNote}
+                onChange={(e) => setMaterialNote(e.target.value)}
+                placeholder="1. 主材质标准"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-black/12 text-[11px] focus:outline-none focus:border-[#135B56]"
+              />
+              <input
+                type="text"
+                value={craftNote}
+                onChange={(e) => setCraftNote(e.target.value)}
+                placeholder="2. 表面工艺要求"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-black/12 text-[11px] focus:outline-none focus:border-[#135B56]"
+              />
+              <input
+                type="text"
+                value={colorNote}
+                onChange={(e) => setColorNote(e.target.value)}
+                placeholder="3. Pantone / 核色标准"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-black/12 text-[11px] focus:outline-none focus:border-[#135B56]"
+              />
+              <input
+                type="text"
+                value={shrinkageNote}
+                onChange={(e) => setShrinkageNote(e.target.value)}
+                placeholder="4. 公差/收缩率与验收备注"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-black/12 text-[11px] focus:outline-none focus:border-[#135B56]"
+              />
             </div>
-
-            {/* Extra local dimension callout pins (for product overlay mode) */}
-            {mode === 'product_overlay' && (
-              <div className="space-y-2 pt-2 border-t border-black/[0.06]">
-                <div className="text-[11px] font-semibold text-[#545956]">
-                  局部细部标注（如口径、盖高、壁厚）
-                </div>
-                <div className="flex gap-1.5">
-                  <input
-                    type="text"
-                    value={newPinText}
-                    onChange={(e) => setNewPinText(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleAddPin();
-                      }
-                    }}
-                    placeholder="如：口径 Ø68mm / 盖高 62mm"
-                    className="flex-1 px-2.5 py-1.5 rounded-lg border border-black/15 text-xs focus:outline-none focus:border-[#135B56]"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddPin}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    加注
-                  </button>
-                </div>
-                {extraPins.length > 0 && (
-                  <div className="space-y-1">
-                    {extraPins.map((pin) => (
-                      <div
-                        key={pin.id}
-                        className="flex items-center justify-between px-2.5 py-1 rounded-lg bg-[#FAF8F4] border border-black/[0.06] text-[11px]"
-                      >
-                        <span className="font-medium text-[#1A1D1C]">{pin.label}</span>
-                        <button
-                          type="button"
-                          onClick={() => setExtraPins((prev) => prev.filter((x) => x.id !== pin.id))}
-                          className="text-[#9CA3AF] hover:text-[#B91C1C] cursor-pointer"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
           </div>
 
-          {/* Right Live Interactive CAD / Engineering Preview */}
-          <div
-            onWheel={(e) => {
-              if (!e.ctrlKey && Math.abs(e.deltaY) < 4) return;
-              if (e.ctrlKey || mode === 'box_blueprint') {
-                e.preventDefault();
-                setPreviewZoom((z) => Math.max(0.6, Math.min(2.4, Number((z * (e.deltaY < 0 ? 1.12 : 1 / 1.12)).toFixed(2)))));
-              }
-            }}
-            className="flex-1 min-w-0 bg-[#ECE9E2] p-4 flex flex-col items-center justify-center overflow-auto"
-          >
-            <div className="mb-2 w-full max-w-[860px] flex flex-wrap items-center justify-between gap-2">
-              {mode === 'product_overlay' ? (
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/90 border border-black/10 text-[11px] text-[#545956] shadow-2xs">
-                  <Move className="w-3 h-3 text-[#135B56]" />
-                  拖动图中四个绿色角点对齐器物边缘，长/宽/高虚线标尺实时自动跟随
-                </div>
-              ) : (
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/90 border border-black/10 text-[11px] text-[#545956] shadow-2xs">
-                  <Box className="w-3 h-3 text-[#135B56]" />
-                  修改左侧长/宽/高数值，3D 等轴线稿与标注比例实时同步更新
-                </div>
-              )}
+          {/* Right Interactive A3 Engineering Drawing Sheet Preview */}
+          <div className="flex-1 min-w-0 bg-[#E5E3DC] p-3.5 flex flex-col items-center justify-center overflow-auto">
+            <div className="mb-2 w-full max-w-[960px] flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/95 border border-black/10 text-[11px] text-[#545956] shadow-2xs">
+                {processingImg ? (
+                  <>
+                    <Loader2 className="w-3 h-3 animate-spin text-[#135B56]" />
+                    正在自动识别器物轮廓并生成白底/线稿...
+                  </>
+                ) : (
+                  <>
+                    <Move className="w-3 h-3 text-[#135B56]" />
+                    已自动紧贴器物真实边缘 · 可拖动 4 个绿色角点或左侧橙色引线微调标注位置
+                  </>
+                )}
+              </div>
               <div className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-lg bg-white/95 border border-black/10 shadow-2xs">
                 <button
                   type="button"
-                  title="缩小预览"
                   disabled={previewZoom <= 0.6}
                   onClick={() => setPreviewZoom((z) => Math.max(0.6, Number((z - 0.2).toFixed(2))))}
                   className="w-6 h-6 rounded hover:bg-[#F4F3EF] flex items-center justify-center text-[#545956] disabled:opacity-35 cursor-pointer"
@@ -1774,7 +1321,6 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                 </button>
                 <button
                   type="button"
-                  title="重置 100%"
                   onClick={() => setPreviewZoom(1)}
                   className="px-1.5 h-6 rounded hover:bg-[#F4F3EF] text-[11px] font-mono font-semibold text-[#1A1D1C] min-w-[44px] cursor-pointer"
                 >
@@ -1782,9 +1328,8 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                 </button>
                 <button
                   type="button"
-                  title="放大预览"
-                  disabled={previewZoom >= 2.4}
-                  onClick={() => setPreviewZoom((z) => Math.min(2.4, Number((z + 0.2).toFixed(2))))}
+                  disabled={previewZoom >= 2.2}
+                  onClick={() => setPreviewZoom((z) => Math.min(2.2, Number((z + 0.2).toFixed(2))))}
                   className="w-6 h-6 rounded hover:bg-[#F4F3EF] flex items-center justify-center text-[#545956] disabled:opacity-35 cursor-pointer"
                 >
                   <ZoomIn className="w-3.5 h-3.5" />
@@ -1792,7 +1337,6 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                 {previewZoom !== 1 && (
                   <button
                     type="button"
-                    title="还原"
                     onClick={() => setPreviewZoom(1)}
                     className="w-6 h-6 rounded hover:bg-[#F4F3EF] flex items-center justify-center text-[#135B56] cursor-pointer"
                   >
@@ -1803,8 +1347,8 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
             </div>
 
             <div
-              style={{ width: `${Math.round(860 * previewZoom)}px`, maxWidth: previewZoom <= 1 ? '100%' : 'none' }}
-              className="bg-white rounded-xl shadow-[0_14px_38px_rgba(26,29,28,0.14)] border border-black/10 overflow-hidden transition-[width] duration-150"
+              style={{ width: `${Math.round(960 * previewZoom)}px`, maxWidth: previewZoom <= 1 ? '100%' : 'none' }}
+              className="bg-white rounded-lg shadow-[0_16px_42px_rgba(26,29,28,0.18)] border border-black/15 overflow-hidden transition-[width] duration-150"
             >
               <svg
                 ref={svgRef}
@@ -1814,82 +1358,460 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                 onPointerUp={handleSvgPointerUp}
                 onPointerLeave={handleSvgPointerUp}
               >
-                {/* Page Background */}
-                <rect x={0} y={0} width={SVG_W} height={SVG_H} fill={colors.pageBg} />
+                {/* Pure White Engineering Sheet */}
+                <rect x={0} y={0} width={SVG_W} height={SVG_H} fill="#FFFFFF" />
+                <defs>
+                  <pattern id="eng-grid" width="28" height="28" patternUnits="userSpaceOnUse">
+                    <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#F1F3F5" strokeWidth="0.7" />
+                  </pattern>
+                </defs>
+                <rect x={PAD} y={BODY_TOP} width={SVG_W - PAD * 2} height={BODY_H} fill="url(#eng-grid)" />
 
-                {/* Outer Engineering Drawing Border */}
+                {/* Outer Standard A3 Drawing Border */}
+                <rect x={PAD} y={PAD} width={SVG_W - PAD * 2} height={SVG_H - PAD * 2} fill="none" stroke="#1E293B" strokeWidth={2.2} />
+
+                {/* ==================== TOP TITLE STRIP ==================== */}
+                <rect x={PAD} y={PAD} width={SVG_W - PAD * 2} height={TOP_BAR_H} fill="#F8FAFC" stroke="#1E293B" strokeWidth={1.6} />
+                <text x={PAD + 16} y={PAD + 28} fontSize={17} fontWeight={700} fill="#0F172A">
+                  {`博韵云创 · ${taskTitle.slice(0, 28)} — 工厂打样尺寸标注图`}
+                </text>
+                <text x={SVG_W - PAD - 16} y={PAD + 27} textAnchor="end" fontSize={13} fontWeight={600} fill="#475569" fontFamily="monospace">
+                  {`图号：${drawingCode}  |  版本：V1.0  |  单位：${unit.toUpperCase()}  |  图幅：A3`}
+                </text>
+
+                {/* ==================== MAIN ARTIFACT / PRODUCT VIEW ==================== */}
+                <text x={PAD + 16} y={BODY_TOP + 26} fontSize={13} fontWeight={700} fill="#135B56">
+                  {layout === 'flat_craft'
+                    ? 'A. 正面平面图案与异形轮廓（外尺寸标注）'
+                    : layout === 'single_detail'
+                      ? 'A. 主视图 / 多视角全幅尺寸标定'
+                      : 'A. 主视图（正面形态 · 总体尺寸与细部标注）'}
+                </text>
+
+                {mainDisplayUrl && (
+                  <>
+                    <image
+                      href={mainDisplayUrl}
+                      x={mainFrame.x}
+                      y={mainFrame.y}
+                      width={mainFrame.w}
+                      height={mainFrame.h}
+                      preserveAspectRatio="xMidYMid meet"
+                    />
+                    <rect
+                      x={mainImgRect.x}
+                      y={mainImgRect.y}
+                      width={mainImgRect.w}
+                      height={mainImgRect.h}
+                      fill="none"
+                      stroke="#CBD5E1"
+                      strokeWidth={1}
+                    />
+                  </>
+                )}
+
+                {/* Tight Product Silhouette Guide Box (subtle dashed, draggable in editor) */}
                 <rect
-                  x={18}
-                  y={16}
-                  width={SVG_W - 36}
-                  height={SVG_H - 32}
-                  fill="none"
-                  stroke={colors.frameBorder}
-                  strokeWidth={2}
+                  x={bx}
+                  y={by}
+                  width={bw}
+                  height={bh}
+                  fill="transparent"
+                  stroke={layout === 'flat_craft' ? '#DC2626' : '#135B56'}
+                  strokeWidth={layout === 'flat_craft' ? 1.4 : 1}
+                  strokeDasharray="5 4"
+                  strokeOpacity={layout === 'flat_craft' ? 0.7 : 0.4}
+                  className="cursor-move"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+                    dragRef.current = {
+                      kind: 'move',
+                      startClientX: e.clientX,
+                      startClientY: e.clientY,
+                      origBox: { ...mainBox },
+                    };
+                  }}
                 />
 
-                {/* Main Drawing Area */}
-                {mode === 'box_blueprint' ? renderBoxBlueprint() : renderProductOverlay()}
-
-                {/* Bottom Engineering Title Block (GB-style factory proofing bar) */}
-                <g>
-                  <rect
-                    x={18}
-                    y={SVG_H - FOOTER_H - 16}
-                    width={SVG_W - 36}
-                    height={FOOTER_H}
-                    fill={colors.footerBg}
-                    stroke={colors.frameBorder}
-                    strokeWidth={1.6}
+                {/* 4 Draggable Corner Handles (auto-removed on PNG/SVG export) */}
+                {(
+                  [
+                    { kind: 'nw' as const, x: bx, y: by, cursor: 'nwse-resize' },
+                    { kind: 'ne' as const, x: bx + bw, y: by, cursor: 'nesw-resize' },
+                    { kind: 'sw' as const, x: bx, y: by + bh, cursor: 'nesw-resize' },
+                    { kind: 'se' as const, x: bx + bw, y: by + bh, cursor: 'nwse-resize' },
+                  ]
+                ).map((h) => (
+                  <circle
+                    key={h.kind}
+                    data-interactive-only="true"
+                    cx={h.x}
+                    cy={h.y}
+                    r={6.5}
+                    fill="#135B56"
+                    stroke="#FFFFFF"
+                    strokeWidth={2.2}
+                    style={{ cursor: h.cursor }}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+                      dragRef.current = {
+                        kind: h.kind,
+                        startClientX: e.clientX,
+                        startClientY: e.clientY,
+                        origBox: { ...mainBox },
+                      };
+                    }}
                   />
-                  {/* Column dividers */}
-                  <line x1={385} y1={SVG_H - FOOTER_H - 16} x2={385} y2={SVG_H - 16} stroke={colors.frameBorder} strokeWidth={1.2} />
-                  <line x1={820} y1={SVG_H - FOOTER_H - 16} x2={820} y2={SVG_H - 16} stroke={colors.frameBorder} strokeWidth={1.2} />
-                  <line x1={385} y1={SVG_H - FOOTER_H / 2 - 16} x2={SVG_W - 18} y2={SVG_H - FOOTER_H / 2 - 16} stroke={colors.frameBorder} strokeWidth={1} strokeOpacity={0.5} />
+                ))}
 
-                  {/* Col 1: Project & Museum */}
-                  <text x={36} y={SVG_H - FOOTER_H + 14} fontSize={12} fill={colors.mutedText}>
-                    博韵云创 · 工厂打样尺寸标注图
+                {/* Bottom Horizontal L Dimension */}
+                <SvgDimLine
+                  p1={[bx, by + bh]}
+                  p2={[bx + bw, by + bh]}
+                  extDir={[0, 1]}
+                  offset={bottomOffset}
+                  label={`${prefixL} ${fmtDim(derived.L, unit)}`}
+                />
+
+                {/* Right Vertical H Dimension (or W for flat craft) */}
+                <SvgDimLine
+                  p1={[bx + bw, by]}
+                  p2={[bx + bw, by + bh]}
+                  extDir={[1, 0]}
+                  offset={rightOffset}
+                  label={
+                    layout === 'flat_craft'
+                      ? `${prefixW} ${fmtDim(derived.W, unit)}`
+                      : `${prefixH} ${fmtDim(derived.H, unit)}`
+                  }
+                />
+
+                {/* Top W Dimension in single_detail mode */}
+                {layout === 'single_detail' && (
+                  <SvgDimLine
+                    p1={[bx, by]}
+                    p2={[bx + bw, by]}
+                    extDir={[0, -1]}
+                    offset={topOffset}
+                    label={`${prefixW} ${fmtDim(derived.W, unit)}`}
+                    strokeColor="#475569"
+                    textColor="#334155"
+                    fontSize={14}
+                  />
+                )}
+
+                {/* ==================== RIGHT SIDE PANELS BY LAYOUT ==================== */}
+                {layout === 'engineering_sheet' && (
+                  <g>
+                    {/* Vertical divider between Main View and Right Column */}
+                    <line x1={825} y1={BODY_TOP} x2={825} y2={BODY_TOP + BODY_H} stroke="#1E293B" strokeWidth={1.5} />
+                    {/* Horizontal divider between Top-Right (Aux Lineart/Side View) and Bottom-Right (Color Ref + Swatches) */}
+                    <line x1={825} y1={BODY_TOP + 390} x2={SVG_W - PAD} y2={BODY_TOP + 390} stroke="#1E293B" strokeWidth={1.4} />
+
+                    {/* Top-Right: B. Auxiliary Lineart / Side / Multiview */}
+                    <text x={842} y={BODY_TOP + 26} fontSize={13} fontWeight={700} fill="#135B56">
+                      {auxNode.role === 'multiview'
+                        ? 'B. 同源多视角 / 侧视与俯视参照'
+                        : 'B. 工程轮廓线稿 / 侧面进深参照'}
+                    </text>
+                    {auxDisplayUrl && (() => {
+                      const af = { x: 878, y: BODY_TOP + 44, w: 380, h: 274 };
+                      const ar = computeMeetRect(af, auxAssets?.naturalWidth || 1, auxAssets?.naturalHeight || 1);
+                      const ab = auxAssets?.tightBox || { x: 0.14, y: 0.08, w: 0.72, h: 0.84 };
+                      const abx = ar.x + ab.x * ar.w;
+                      const aby = ar.y + ab.y * ar.h;
+                      const abw = ab.w * ar.w;
+                      const abh = ab.h * ar.h;
+                      return (
+                        <g>
+                          <image
+                            href={auxDisplayUrl}
+                            x={af.x}
+                            y={af.y}
+                            width={af.w}
+                            height={af.h}
+                            preserveAspectRatio="xMidYMid meet"
+                          />
+                          <SvgDimLine
+                            p1={[abx, aby + abh]}
+                            p2={[abx + abw, aby + abh]}
+                            extDir={[0, 1]}
+                            offset={Math.max(26, ar.y + ar.h - (aby + abh) + 26)}
+                            label={`${prefixW} ${fmtDim(derived.W, unit)}`}
+                            fontSize={13.5}
+                          />
+                          <SvgDimLine
+                            p1={[abx + abw, aby]}
+                            p2={[abx + abw, aby + abh]}
+                            extDir={[1, 0]}
+                            offset={Math.max(34, ar.x + ar.w - (abx + abw) + 36)}
+                            label={`${prefixH} ${fmtDim(derived.H, unit)}`}
+                            fontSize={13.5}
+                          />
+                        </g>
+                      );
+                    })()}
+
+                    {/* Bottom-Right: C. Color / Material Reference + Swatches + Summary */}
+                    <text x={842} y={BODY_TOP + 416} fontSize={13} fontWeight={700} fill="#135B56">
+                      C. 彩色材质效果参照与色卡
+                    </text>
+                    <rect x={844} y={BODY_TOP + 432} width={220} height={220} rx={6} fill="#F8FAFC" stroke="#CBD5E1" strokeWidth={1.2} />
+                    {refColorUrl && (
+                      <image
+                        href={refColorUrl}
+                        x={850}
+                        y={BODY_TOP + 438}
+                        width={208}
+                        height={208}
+                        preserveAspectRatio="xMidYMid meet"
+                      />
+                    )}
+
+                    {/* Swatches + Spec Summary */}
+                    <text x={1084} y={BODY_TOP + 448} fontSize={12.5} fontWeight={700} fill="#0F172A">
+                      核心配色核样色卡
+                    </text>
+                    {palette.map((c, idx) => (
+                      <g key={c.hex + idx}>
+                        <rect
+                          x={1084}
+                          y={BODY_TOP + 458 + idx * 30}
+                          width={24}
+                          height={20}
+                          rx={3}
+                          fill={c.hex}
+                          stroke="#94A3B8"
+                          strokeWidth={0.8}
+                        />
+                        <text x={1116} y={BODY_TOP + 473 + idx * 30} fontSize={12} fill="#1E293B" fontWeight={600}>
+                          {c.name}
+                        </text>
+                        <text x={SVG_W - PAD - 16} y={BODY_TOP + 473 + idx * 30} textAnchor="end" fontSize={11.5} fill="#64748B" fontFamily="monospace">
+                          {c.hex.toUpperCase()}
+                        </text>
+                      </g>
+                    ))}
+
+                    <line x1={1084} y1={BODY_TOP + 616} x2={SVG_W - PAD - 16} y2={BODY_TOP + 616} stroke="#E2E8F0" />
+                    <text x={1084} y={BODY_TOP + 636} fontSize={12} fill="#475569">
+                      {`建议礼盒内径：${derived.boxInner}`}
+                    </text>
+                    <text x={1084} y={BODY_TOP + 654} fontSize={11} fill="#64748B">
+                      （已预留 12mm EVA 防震内托余量）
+                    </text>
+                  </g>
+                )}
+
+                {layout === 'flat_craft' && (
+                  <g>
+                    <line x1={825} y1={BODY_TOP} x2={825} y2={BODY_TOP + BODY_H} stroke="#1E293B" strokeWidth={1.5} />
+                    <text x={844} y={BODY_TOP + 28} fontSize={13.5} fontWeight={700} fill="#135B56">
+                      B. 剖面厚度层级结构示意（总厚 {fmtDim(derived.H, unit)}）
+                    </text>
+
+                    {/* 4-Layer Real Craft Cross-Section Diagram */}
+                    {(() => {
+                      const layers = [
+                        { name: '1. 表面防护层', desc: '透明环氧滴胶 / 保护哑油', h: 36, ratio: 0.18, fill: '#E0F2FE', stroke: '#0284C7' },
+                        { name: '2. 色彩/图案层', desc: 'UV 平板彩印 / 烤漆珐琅填色', h: 24, ratio: 0.1, fill: '#FEF3C7', stroke: '#D97706' },
+                        { name: '3. 金属/亚克力基层', desc: '锌合金压铸 / 高透亚克力主体', h: 92, ratio: 0.48, fill: '#E2E8F0', stroke: '#334155' },
+                        { name: '4. 背面配件层', desc: '强磁软磁胶片 / 别针底座', h: 48, ratio: 0.24, fill: '#334155', stroke: '#0F172A' },
+                      ];
+                      let curY = BODY_TOP + 105;
+                      const startY = curY;
+                      const barX = 910;
+                      const barW = 240;
+                      const totalH = layers.reduce((acc, l) => acc + l.h, 0);
+                      return (
+                        <g>
+                          {layers.map((ly) => {
+                            const y = curY;
+                            curY += ly.h;
+                            const estMm = Math.max(0.2, Math.round(derived.Hmm * ly.ratio * 10) / 10);
+                            return (
+                              <g key={ly.name}>
+                                <rect x={barX} y={y} width={barW} height={ly.h} fill={ly.fill} stroke={ly.stroke} strokeWidth={1.6} />
+                                <line x1={barX + barW} y1={y + ly.h / 2} x2={barX + barW + 26} y2={y + ly.h / 2} stroke="#475569" strokeDasharray="4 3" />
+                                <text x={barX + barW + 34} y={y + ly.h / 2 - 2} fontSize={12.5} fontWeight={700} fill="#0F172A">
+                                  {`${ly.name} ≈ ${estMm}mm`}
+                                </text>
+                                <text x={barX + barW + 34} y={y + ly.h / 2 + 14} fontSize={11} fill="#64748B">
+                                  {ly.desc}
+                                </text>
+                              </g>
+                            );
+                          })}
+                          <SvgDimLine
+                            p1={[barX, startY]}
+                            p2={[barX, startY + totalH]}
+                            extDir={[-1, 0]}
+                            offset={42}
+                            label={`总厚 ${fmtDim(derived.H, unit)}`}
+                            fontSize={13}
+                          />
+                        </g>
+                      );
+                    })()}
+
+                    {/* Color Reference below cross section */}
+                    <line x1={825} y1={BODY_TOP + 390} x2={SVG_W - PAD} y2={BODY_TOP + 390} stroke="#1E293B" strokeWidth={1.2} />
+                    <text x={844} y={BODY_TOP + 420} fontSize={13} fontWeight={700} fill="#135B56">
+                      C. 刀模线与图层规范
+                    </text>
+                    <text x={844} y={BODY_TOP + 450} fontSize={12.5} fill="#334155">
+                      • 红色虚线框：异形外轮廓裁切 / 刀模参考范围（请制版师傅按 1.5mm 出血复核）
+                    </text>
+                    <text x={844} y={BODY_TOP + 478} fontSize={12.5} fill="#334155">
+                      • 成品总体尺寸：{`${derived.L} × ${derived.W} × ${derived.H} ${unit}`}（{derived.alt}）
+                    </text>
+                    <text x={844} y={BODY_TOP + 506} fontSize={12.5} fill="#334155">
+                      • 背面强磁需通过 500g 拉力与 48 小时防脱落核验
+                    </text>
+                    {palette.map((c, idx) => (
+                      <g key={c.hex + idx}>
+                        <rect x={844 + idx * 104} y={BODY_TOP + 545} width={88} height={36} rx={5} fill={c.hex} stroke="#94A3B8" />
+                        <text x={888 + idx * 104} y={BODY_TOP + 600} textAnchor="middle" fontSize={11} fontWeight={600} fill="#334155">
+                          {c.name}
+                        </text>
+                        <text x={888 + idx * 104} y={BODY_TOP + 616} textAnchor="middle" fontSize={10.5} fill="#64748B" fontFamily="monospace">
+                          {c.hex.toUpperCase()}
+                        </text>
+                      </g>
+                    ))}
+                  </g>
+                )}
+
+                {/* ==================== CUSTOM DRAGGABLE LOCAL DETAIL PINS ==================== */}
+                {extraPins.map((pin) => {
+                  const ax = (pin.ax / 100) * SVG_W;
+                  const ay = (pin.ay / 100) * SVG_H;
+                  const tx = (pin.tx / 100) * SVG_W;
+                  const ty = (pin.ty / 100) * SVG_H;
+                  const pw = Math.max(84, pin.label.length * 12.5 + 20);
+                  return (
+                    <g key={pin.id}>
+                      <polyline
+                        points={`${ax},${ay} ${(ax + tx) / 2},${ty} ${tx},${ty}`}
+                        fill="none"
+                        stroke="#FFFFFF"
+                        strokeWidth={3.6}
+                        strokeOpacity={0.85}
+                      />
+                      <polyline
+                        points={`${ax},${ay} ${(ax + tx) / 2},${ty} ${tx},${ty}`}
+                        fill="none"
+                        stroke="#C2410C"
+                        strokeWidth={1.6}
+                        strokeDasharray="6 4"
+                      />
+                      <circle
+                        cx={ax}
+                        cy={ay}
+                        r={5}
+                        fill="#C2410C"
+                        stroke="#FFFFFF"
+                        strokeWidth={2}
+                        className="cursor-grab"
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          (e.currentTarget as Element).setPointerCapture(e.pointerId);
+                          dragRef.current = {
+                            kind: 'pin_target',
+                            pinId: pin.id,
+                            startClientX: e.clientX,
+                            startClientY: e.clientY,
+                            origBox: mainBox,
+                            origPin: { ...pin },
+                          };
+                        }}
+                      />
+                      <g
+                        className="cursor-grab"
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          (e.currentTarget as Element).setPointerCapture(e.pointerId);
+                          dragRef.current = {
+                            kind: 'pin_text',
+                            pinId: pin.id,
+                            startClientX: e.clientX,
+                            startClientY: e.clientY,
+                            origBox: mainBox,
+                            origPin: { ...pin },
+                          };
+                        }}
+                      >
+                        <rect
+                          x={tx - pw / 2}
+                          y={ty - 14}
+                          width={pw}
+                          height={28}
+                          rx={5}
+                          fill="#FFFFFF"
+                          stroke="#C2410C"
+                          strokeWidth={1.4}
+                        />
+                        <text x={tx} y={ty + 4.5} textAnchor="middle" fontSize={13} fontWeight={700} fill="#7C2D12">
+                          {pin.label}
+                        </text>
+                      </g>
+                    </g>
+                  );
+                })}
+
+                {/* ==================== BOTTOM TECHNICAL REQUIREMENTS & GB TITLE BLOCK ==================== */}
+                <g>
+                  <rect x={PAD} y={SVG_H - PAD - BOT_BAR_H} width={SVG_W - PAD * 2} height={BOT_BAR_H} fill="#F8FAFC" stroke="#1E293B" strokeWidth={1.8} />
+                  {/* Left: Technical Requirements */}
+                  <text x={PAD + 16} y={SVG_H - PAD - BOT_BAR_H + 24} fontSize={13} fontWeight={700} fill="#0F172A">
+                    技术要求与工艺说明：
                   </text>
-                  <text x={36} y={SVG_H - FOOTER_H + 44} fontSize={18} fontWeight={700} fill={colors.linePrimary}>
-                    {(taskTitle || sourceNode.title).slice(0, 18)}
+                  <text x={PAD + 16} y={SVG_H - PAD - BOT_BAR_H + 49} fontSize={12} fill="#334155">
+                    {`1. 材质标准：${materialNote.slice(0, 44)}${materialNote.length > 44 ? '…' : ''}`}
                   </text>
-                  <text x={36} y={SVG_H - FOOTER_H + 74} fontSize={13} fill={colors.mutedText}>
-                    {`${museum || '博物馆文创项目'} · 设计师 ${designerName}`}
+                  <text x={PAD + 16} y={SVG_H - PAD - BOT_BAR_H + 73} fontSize={12} fill="#334155">
+                    {`2. 表面工艺：${craftNote.slice(0, 44)}${craftNote.length > 44 ? '…' : ''}`}
+                  </text>
+                  <text x={PAD + 16} y={SVG_H - PAD - BOT_BAR_H + 97} fontSize={12} fill="#334155">
+                    {`3. 色彩标准：${colorNote.slice(0, 44)}${colorNote.length > 44 ? '…' : ''}`}
+                  </text>
+                  <text x={PAD + 16} y={SVG_H - PAD - BOT_BAR_H + 121} fontSize={12} fill="#334155">
+                    {`4. 公差验收：未注公差 ${tolerance}；${shrinkageNote.slice(0, 38)}${shrinkageNote.length > 38 ? '…' : ''}`}
                   </text>
 
-                  {/* Col 2 Top: Exact L x W x H */}
-                  <text x={402} y={SVG_H - FOOTER_H + 16} fontSize={12} fill={colors.mutedText}>
-                    标注尺寸（长 × 宽 × 高）
-                  </text>
-                  <text x={402} y={SVG_H - FOOTER_H + 34} fontSize={16} fontWeight={700} fill={colors.dimText}>
-                    {`${derivedSpecs.L} × ${derivedSpecs.W} × ${derivedSpecs.H} ${unit}  （公差 ${tolerance}）`}
+                  {/* Right: GB-style Title Block Table */}
+                  <line x1={825} y1={SVG_H - PAD - BOT_BAR_H} x2={825} y2={SVG_H - PAD} stroke="#1E293B" strokeWidth={1.6} />
+                  <line x1={825} y1={SVG_H - PAD - BOT_BAR_H + 49} x2={SVG_W - PAD} y2={SVG_H - PAD - BOT_BAR_H + 49} stroke="#1E293B" strokeWidth={1} />
+                  <line x1={825} y1={SVG_H - PAD - BOT_BAR_H + 98} x2={SVG_W - PAD} y2={SVG_H - PAD - BOT_BAR_H + 98} stroke="#1E293B" strokeWidth={1} />
+                  <line x1={1156} y1={SVG_H - PAD - BOT_BAR_H} x2={1156} y2={SVG_H - PAD} stroke="#1E293B" strokeWidth={1} />
+
+                  <text x={840} y={SVG_H - PAD - BOT_BAR_H + 18} fontSize={11} fill="#64748B">总体尺寸（{prefixL} × {prefixW} × {prefixH}）</text>
+                  <text x={840} y={SVG_H - PAD - BOT_BAR_H + 38} fontSize={13.5} fontWeight={700} fill="#135B56">
+                    {`${derived.L}×${derived.W}×${derived.H} ${unit}  (${derived.alt.replace(/\s+/g, '')})`}
                   </text>
 
-                  {/* Col 2 Bottom: Material & Craft */}
-                  <text x={402} y={SVG_H - FOOTER_H + 62} fontSize={12} fill={colors.mutedText}>
-                    材质与工艺说明
-                  </text>
-                  <text x={402} y={SVG_H - FOOTER_H + 84} fontSize={12.5} fontWeight={600} fill={colors.linePrimary}>
-                    {materialNote.length > 26 ? `${materialNote.slice(0, 26)}…` : materialNote}
+                  <text x={1170} y={SVG_H - PAD - BOT_BAR_H + 18} fontSize={11} fill="#64748B">比例 / 公差</text>
+                  <text x={1170} y={SVG_H - PAD - BOT_BAR_H + 38} fontSize={13} fontWeight={700} fill="#0F172A">
+                    {`1:1 示意 · ${tolerance}`}
                   </text>
 
-                  {/* Col 3 Top: Derived Packaging / Sheet Spec */}
-                  <text x={838} y={SVG_H - FOOTER_H + 16} fontSize={12} fill={colors.mutedText}>
-                    {mode === 'box_blueprint' ? '预估展开尺寸' : '建议配套礼盒内径'}
-                  </text>
-                  <text x={838} y={SVG_H - FOOTER_H + 35} fontSize={14} fontWeight={700} fill={colors.linePrimary}>
-                    {mode === 'box_blueprint'
-                      ? derivedSpecs.flatSheetText.split('（')[0]
-                      : derivedSpecs.suggestedBoxText}
+                  <text x={840} y={SVG_H - PAD - BOT_BAR_H + 67} fontSize={11} fill="#64748B">合作馆方 / 项目</text>
+                  <text x={840} y={SVG_H - PAD - BOT_BAR_H + 87} fontSize={12.5} fontWeight={600} fill="#0F172A">
+                    {(museum || '博物馆文创开发').slice(0, 22)}
                   </text>
 
-                  {/* Col 3 Bottom: Unit / Date / Disclaimer */}
-                  <text x={838} y={SVG_H - FOOTER_H + 62} fontSize={12} fill={colors.mutedText}>
-                    单位：{unit.toUpperCase()} · 日期：{todayStr}
+                  <text x={1170} y={SVG_H - PAD - BOT_BAR_H + 67} fontSize={11} fill="#64748B">设计师 / 日期</text>
+                  <text x={1170} y={SVG_H - PAD - BOT_BAR_H + 87} fontSize={12.5} fontWeight={600} fill="#0F172A">
+                    {`${designerName} · ${todayStr}`}
                   </text>
-                  <text x={838} y={SVG_H - FOOTER_H + 84} fontSize={11.5} fill={colors.mutedText}>
-                    开模前须以工厂首样实测为准
+
+                  <text x={840} y={SVG_H - PAD - BOT_BAR_H + 127} fontSize={11} fill="#475569">
+                    * AI 辅助工程标注图，开模前须以工厂首样实测为准
+                  </text>
+                  <text x={1170} y={SVG_H - PAD - BOT_BAR_H + 127} fontSize={12} fontWeight={700} fill="#0F172A">
+                    {`签核：_________`}
                   </text>
                 </g>
               </svg>
@@ -1903,29 +1825,39 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
             <button
               type="button"
               onClick={() => {
-                onGenerateProofingSpec(buildSpecPayload());
+                onGenerateProofingSpec(buildSpec());
                 onClose();
               }}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#135B56]/30 bg-[#E9F3F1]/70 hover:bg-[#E9F3F1] text-[#135B56] text-xs font-semibold cursor-pointer"
             >
               <ClipboardList className="w-3.5 h-3.5" />
-              按此尺寸生成 AI 打样工艺单
+              按此尺寸同步生成 AI 打样工艺单
             </button>
 
             {onGenerateAiByDimensions && (
               <button
                 type="button"
                 onClick={() => {
-                  onGenerateAiByDimensions(
-                    buildSpecPayload(),
-                    mode === 'box_blueprint' ? 'packaging' : 'multiview'
-                  );
+                  onGenerateAiByDimensions(buildSpec(), 'multiview');
                   onClose();
                 }}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-black/12 bg-[#FAF8F4] hover:border-[#135B56] hover:text-[#135B56] text-[#1A1D1C] text-xs font-medium cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5 text-[#B58E49]" />
-                {mode === 'box_blueprint' ? '按此比例 AI 生成礼盒效果图' : '按此比例 AI 生成同源三视图'}
+                AI 生成同比例白底三视图
+              </button>
+            )}
+            {onGenerateAiByDimensions && (
+              <button
+                type="button"
+                onClick={() => {
+                  onGenerateAiByDimensions(buildSpec(), 'lineart');
+                  onClose();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-black/12 bg-[#FAF8F4] hover:border-[#135B56] hover:text-[#135B56] text-[#1A1D1C] text-xs font-medium cursor-pointer"
+              >
+                <Wand2 className="w-3.5 h-3.5 text-[#135B56]" />
+                AI 提取高精度工程线稿
               </button>
             )}
           </div>
@@ -1961,7 +1893,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold cursor-pointer disabled:opacity-50 shadow-sm"
             >
               {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-              贴回画布（打样标注图）
+              贴回画布（A3 打样图）
             </button>
           </div>
         </div>
