@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { ArrowUp, Loader2, Sparkles, Target, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowUp, Loader2, Move, RotateCcw, Sparkles, Target, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { api } from '../../api';
 import type { ModelId } from '../../types';
 
@@ -76,7 +76,83 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
   const [instruction, setInstruction] = useState(initialInstruction);
   const [keepText, setKeepText] = useState('');
 
+  // Smooth zoom (50% - 450%) & drag-to-pan so designers can inspect tiny patterns and click accurately
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{
+    startX: number;
+    startY: number;
+    origPanX: number;
+    origPanY: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressNextClickRef = useRef(false);
+
+  const clampZoom = (z: number) => Math.max(0.5, Math.min(4.5, Number(z.toFixed(2))));
+
+  const zoomAtPoint = (nextZoomRaw: number, clientX?: number, clientY?: number) => {
+    const nextZoom = clampZoom(nextZoomRaw);
+    if (nextZoom <= 1.01 && nextZoom >= 0.99) {
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      return;
+    }
+    const stage = stageRef.current;
+    if (!stage || clientX === undefined || clientY === undefined) {
+      setZoom(nextZoom);
+      if (nextZoom <= 1) setPan({ x: 0, y: 0 });
+      return;
+    }
+    const rect = stage.getBoundingClientRect();
+    const cx = clientX - (rect.left + rect.width / 2);
+    const cy = clientY - (rect.top + rect.height / 2);
+    const ratio = nextZoom / zoom;
+    setZoom(nextZoom);
+    if (nextZoom <= 1) {
+      setPan({ x: 0, y: 0 });
+    } else {
+      setPan((prev) => ({
+        x: cx - (cx - prev.x) * ratio,
+        y: cy - (cy - prev.y) * ratio,
+      }));
+    }
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (e.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        setZoom((z) => clampZoom(z + 0.35));
+      } else if (e.key === '-') {
+        e.preventDefault();
+        setZoom((z) => {
+          const nz = clampZoom(z - 0.35);
+          if (nz <= 1) setPan({ x: 0, y: 0 });
+          return nz;
+        });
+      } else if (e.key === '0') {
+        e.preventDefault();
+        setZoom(1);
+        setPan({ x: 0, y: 0 });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   const handleImageClick = async (e: React.MouseEvent<HTMLDivElement>) => {
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      return;
+    }
     if (detecting) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const xPct = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
@@ -152,21 +228,66 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
         className="w-full max-w-[920px] max-h-[90vh] bg-white rounded-2xl shadow-2xl border border-black/10 overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="h-12 px-4 border-b border-black/[0.07] flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#2563EB]/10 text-[#1D4ED8] text-xs font-semibold">
+        <div className="h-12 px-4 border-b border-black/[0.07] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#2563EB]/10 text-[#1D4ED8] text-xs font-semibold shrink-0">
               <Target className="w-3.5 h-3.5" />
               指哪改哪 · AI 自动识物局部精修
             </span>
-            <span className="text-xs text-[#6B7280]">直接点击画面中的任意器物或部位即可选中</span>
+            <span className="text-xs text-[#6B7280] truncate hidden sm:inline">
+              滚轮缩放细节 · 拖拽平移 · 单击选中器物
+            </span>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-7 h-7 rounded-lg hover:bg-black/5 flex items-center justify-center text-[#6B7280] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <div className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-lg bg-[#F4F3EF] border border-black/[0.08]">
+              <button
+                type="button"
+                title="缩小 (-)"
+                disabled={zoom <= 0.5}
+                onClick={() => zoomAtPoint(zoom - 0.35)}
+                className="w-6 h-6 rounded hover:bg-white flex items-center justify-center text-[#545956] disabled:opacity-35 cursor-pointer"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                title="重置 100% (0)"
+                onClick={() => zoomAtPoint(1)}
+                className="px-1.5 h-6 rounded hover:bg-white text-[11px] font-mono font-semibold text-[#1A1D1C] min-w-[44px] cursor-pointer"
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                type="button"
+                title="放大 (+)"
+                disabled={zoom >= 4.5}
+                onClick={() => zoomAtPoint(zoom + 0.35)}
+                className="w-6 h-6 rounded hover:bg-white flex items-center justify-center text-[#545956] disabled:opacity-35 cursor-pointer"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+              {(zoom !== 1 || pan.x !== 0 || pan.y !== 0) && (
+                <button
+                  type="button"
+                  title="复位居中"
+                  onClick={() => {
+                    setZoom(1);
+                    setPan({ x: 0, y: 0 });
+                  }}
+                  className="w-6 h-6 rounded hover:bg-white flex items-center justify-center text-[#135B56] cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-7 h-7 rounded-lg hover:bg-black/5 flex items-center justify-center text-[#6B7280] cursor-pointer ml-1"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Detected part pills */}
@@ -191,17 +312,70 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
           </div>
         )}
 
-        {/* Interactive Image Stage */}
-        <div className="flex-1 min-h-0 bg-[#ECEAE4] flex items-center justify-center p-5 overflow-auto">
+        {/* Interactive Zoomable & Pannable Image Stage */}
+        <div
+          ref={stageRef}
+          onWheel={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            zoomAtPoint(zoom * (e.deltaY < 0 ? 1.18 : 1 / 1.18), e.clientX, e.clientY);
+          }}
+          onPointerDown={(e) => {
+            if (e.button !== 0 && e.button !== 1) return;
+            dragRef.current = {
+              startX: e.clientX,
+              startY: e.clientY,
+              origPanX: pan.x,
+              origPanY: pan.y,
+              moved: false,
+            };
+          }}
+          onPointerMove={(e) => {
+            const d = dragRef.current;
+            if (!d) return;
+            const dx = e.clientX - d.startX;
+            const dy = e.clientY - d.startY;
+            if (!d.moved && Math.hypot(dx, dy) >= 5) {
+              d.moved = true;
+              setIsPanning(true);
+            }
+            if (d.moved) {
+              setPan({ x: d.origPanX + dx, y: d.origPanY + dy });
+            }
+          }}
+          onPointerUp={() => {
+            if (dragRef.current?.moved) {
+              suppressNextClickRef.current = true;
+              setTimeout(() => {
+                suppressNextClickRef.current = false;
+              }, 80);
+            }
+            dragRef.current = null;
+            setIsPanning(false);
+          }}
+          onPointerLeave={() => {
+            dragRef.current = null;
+            setIsPanning(false);
+          }}
+          className={`relative flex-1 min-h-0 bg-[#ECEAE4] flex items-center justify-center p-5 overflow-hidden select-none ${
+            isPanning ? 'cursor-grabbing' : ''
+          }`}
+        >
           <div
             onClick={(e) => void handleImageClick(e)}
-            className="relative inline-block max-h-[52vh] select-none cursor-crosshair rounded-xl overflow-hidden shadow-lg ring-1 ring-black/10"
+            style={{
+              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+              transformOrigin: 'center center',
+            }}
+            className={`relative inline-block max-h-[54vh] select-none rounded-xl overflow-hidden shadow-lg ring-1 ring-black/10 transition-transform duration-75 ${
+              isPanning ? 'cursor-grabbing' : 'cursor-crosshair'
+            }`}
           >
             <img
               src={sourceImageUrl}
               alt={sourceTitle}
               draggable={false}
-              className="max-h-[52vh] max-w-full w-auto h-auto block"
+              className="max-h-[54vh] max-w-full w-auto h-auto block"
             />
             {parts.map((p) => {
               const isSel = selectedPart?.id === p.id;
@@ -209,6 +383,7 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
                 <div
                   key={p.id}
                   onClick={(e) => {
+                    if (suppressNextClickRef.current) return;
                     e.stopPropagation();
                     setSelectedPart(p);
                   }}
@@ -245,6 +420,13 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
               </div>
             )}
           </div>
+
+          {zoom > 1.05 && (
+            <div className="absolute bottom-3 right-3 px-2.5 py-1 rounded-full bg-black/65 text-white text-[11px] flex items-center gap-1.5 pointer-events-none backdrop-blur-xs">
+              <Move className="w-3 h-3" />
+              拖动画面可平移 · 滚轮缩放 ({Math.round(zoom * 100)}%)
+            </div>
+          )}
         </div>
 
         {/* Bottom Instruction Composer */}

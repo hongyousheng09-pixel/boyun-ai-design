@@ -332,6 +332,8 @@ export const api = {
     modelVersion?: string;
     companyApiKey?: string;
     companySecretKey?: string;
+    personalApiKey?: string;
+    personalSecretKey?: string;
     monthlyQuotaPerUser?: number;
     bestFor?: string[];
   }) =>
@@ -371,6 +373,8 @@ export const api = {
       personalApiKey?: string;
       personalSecretKey?: string;
       personalWorkflowId?: string;
+      personalEndpoint?: string;
+      personalModelVersion?: string;
       keyPriority?: 'company_first' | 'personal_first';
       modelVersion?: string;
       workflowLineartId?: string;
@@ -535,6 +539,7 @@ export const api = {
     dynasty?: string;
     materials?: string;
     selectedCardTitles?: string[];
+    customDimensions?: string;
     modelId?: ModelId;
     modelVersion?: string;
   }) =>

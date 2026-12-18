@@ -103,6 +103,8 @@ db.exec(`
     personal_api_key_enc TEXT NOT NULL DEFAULT '',
     personal_secret_enc TEXT NOT NULL DEFAULT '',
     personal_workflow_id TEXT NOT NULL DEFAULT '',
+    personal_endpoint TEXT NOT NULL DEFAULT '',
+    personal_model_version TEXT NOT NULL DEFAULT '',
     key_priority TEXT NOT NULL DEFAULT 'company_first',
     updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
     PRIMARY KEY (user_id, model_id),
@@ -212,6 +214,23 @@ function seedIfEmpty() {
 }
 
 seedIfEmpty();
+
+// Safe idempotent migration: add per-user personal endpoint & model version overrides
+function migrateUserModelKeyColumns() {
+  try {
+    const cols = db.prepare('PRAGMA table_info(user_model_keys)').all().map((c) => c.name);
+    if (!cols.includes('personal_endpoint')) {
+      db.exec("ALTER TABLE user_model_keys ADD COLUMN personal_endpoint TEXT NOT NULL DEFAULT ''");
+    }
+    if (!cols.includes('personal_model_version')) {
+      db.exec("ALTER TABLE user_model_keys ADD COLUMN personal_model_version TEXT NOT NULL DEFAULT ''");
+    }
+  } catch {
+    // ignore
+  }
+}
+
+migrateUserModelKeyColumns();
 
 // Upgrade untouched legacy default seed modelVersion values to current 2026 flagship IDs
 function migrateLegacySeedVersions() {
@@ -328,36 +347,46 @@ export function listModelsForUser(userId, role) {
     .all();
   const countMap = new Map(callCounts.map((r) => [r.model_id, r]));
 
-  return rows.map((r) => {
-    const base = JSON.parse(r.payload_json);
-    const companyKeyPlain = decryptSecret(r.company_api_key_enc);
-    const companySecretPlain = decryptSecret(r.company_secret_enc);
-    const uk = keyMap.get(r.id);
-    const personalKeyPlain = uk ? decryptSecret(uk.personal_api_key_enc) : '';
-    const personalSecretPlain = uk ? decryptSecret(uk.personal_secret_enc) : '';
-    const stats = countMap.get(r.id);
+  return rows
+    .map((r) => {
+      const base = JSON.parse(r.payload_json);
+      // Personal custom models created by a designer stay private to that designer (+ lead visibility)
+      if (base.ownerUserId && role !== 'lead' && base.ownerUserId !== userId) {
+        return null;
+      }
+      const companyKeyPlain = decryptSecret(r.company_api_key_enc);
+      const companySecretPlain = decryptSecret(r.company_secret_enc);
+      const uk = keyMap.get(r.id);
+      const personalKeyPlain = uk ? decryptSecret(uk.personal_api_key_enc) : '';
+      const personalSecretPlain = uk ? decryptSecret(uk.personal_secret_enc) : '';
+      const stats = countMap.get(r.id);
+      const canManageEngine = role === 'lead' || (Boolean(base.isCustom) && base.ownerUserId === userId);
 
-    return {
-      ...base,
-      enabled: Boolean(r.enabled),
-      pilotCallsThisWeek: stats ? Number(stats.cnt) : 0,
-      avgLatencySec: stats && stats.avg_ms ? Math.max(1, Math.round(stats.avg_ms / 100) / 10) : base.avgLatencySec,
-      apiConfig: {
-        ...base.apiConfig,
-        keyPriority: uk?.key_priority || base.apiConfig.keyPriority || 'company_first',
-        // Never send raw plaintext keys to browser; send masked indicator so UI knows whether configured!
-        apiKey: companyKeyPlain ? (role === 'lead' ? maskSecret(companyKeyPlain) : '已配置公司池 Key') : '',
-        secretKey: companySecretPlain
-          ? role === 'lead'
-            ? maskSecret(companySecretPlain)
-            : '已配置公司池 Secret'
-          : '',
-        personalApiKey: personalKeyPlain ? maskSecret(personalKeyPlain) : '',
-        personalSecretKey: personalSecretPlain ? maskSecret(personalSecretPlain) : '',
-        personalWorkflowId: uk?.personal_workflow_id || '',
-      },
-    };
-  });
+      return {
+        ...base,
+        enabled: Boolean(r.enabled),
+        canManageEngine,
+        pilotCallsThisWeek: stats ? Number(stats.cnt) : 0,
+        avgLatencySec: stats && stats.avg_ms ? Math.max(1, Math.round(stats.avg_ms / 100) / 10) : base.avgLatencySec,
+        apiConfig: {
+          ...base.apiConfig,
+          keyPriority: uk?.key_priority || base.apiConfig.keyPriority || 'company_first',
+          // Never send raw plaintext keys to browser; send masked indicator so UI knows whether configured!
+          apiKey: companyKeyPlain ? (role === 'lead' ? maskSecret(companyKeyPlain) : '已配置公司池 Key') : '',
+          secretKey: companySecretPlain
+            ? role === 'lead'
+              ? maskSecret(companySecretPlain)
+              : '已配置公司池 Secret'
+            : '',
+          personalApiKey: personalKeyPlain ? maskSecret(personalKeyPlain) : '',
+          personalSecretKey: personalSecretPlain ? maskSecret(personalSecretPlain) : '',
+          personalWorkflowId: uk?.personal_workflow_id || '',
+          personalEndpoint: uk?.personal_endpoint || '',
+          personalModelVersion: uk?.personal_model_version || '',
+        },
+      };
+    })
+    .filter(Boolean);
 }
 
 export function resolveExecutionKey(userId, modelId) {
@@ -417,11 +446,20 @@ export function resolveExecutionKey(userId, modelId) {
     };
   }
 
+  const effectiveEndpoint =
+    keySource === 'personal'
+      ? uk?.personal_endpoint || base.apiConfig?.endpoint || ''
+      : base.apiConfig?.endpoint || '';
+  const effectiveModelVersion =
+    keySource === 'personal'
+      ? uk?.personal_model_version || base.apiConfig?.modelVersion || ''
+      : base.apiConfig?.modelVersion || '';
+
   return {
     model: base,
     enabled: true,
-    endpoint: base.apiConfig?.endpoint || '',
-    modelVersion: base.apiConfig?.modelVersion || '',
+    endpoint: effectiveEndpoint,
+    modelVersion: effectiveModelVersion,
     workflowLineartId: uk?.personal_workflow_id || base.apiConfig?.workflowLineartId || '',
     workflowDeepenId: uk?.personal_workflow_id || base.apiConfig?.workflowDeepenId || '',
     timeoutSec: base.apiConfig?.timeoutSec || 45,

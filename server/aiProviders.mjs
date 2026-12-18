@@ -858,17 +858,22 @@ export async function executeLiveCulturalNarrative({
   dynasty = '',
   materials = '',
   selectedCardTitles = [],
+  customDimensions = '',
 }) {
   if (!resolved?.activeKey) return null;
   const { endpoint, activeKey, modelVersion, timeoutSec } = resolved;
   const chatUrl = await assertSafeOutboundUrlResolved(resolveCompatibleRoute(endpoint, '/chat/completions'));
   const visionModel = modelVersion && !/image|dall/i.test(modelVersion) ? modelVersion : 'gpt-6.3-astra';
 
+  const dimSpecNote = customDimensions
+    ? `，【设计师指定精准成品/打样尺寸：${customDimensions}，请严格按此长宽高规格推导壁厚、公差、内托余量与礼盒刀模尺寸！】`
+    : '';
+
   const promptText =
     mode === 'proofing'
-      ? `你是资深博物馆文创打样工艺师。请针对当前定稿方案（项目：${taskTitle}，文物：${dynasty} ${artifactName}，材质：${materials}，关联图稿：${selectedCardTitles.join('、')}）` +
+      ? `你是资深博物馆文创打样工艺师。请针对当前定稿方案（项目：${taskTitle}，文物：${dynasty} ${artifactName}，材质：${materials}，关联图稿：${selectedCardTitles.join('、')}${dimSpecNote}）` +
         `输出可直接交付工厂核对的打样工艺说明（严格扁平 JSON，除 qcChecklist 为字符串数组外，其余每个字段值都必须是简明单段中文字符串，严禁嵌套对象或 Markdown）：\n` +
-        `{"title":"打样工艺单标题","dimensions":"建议成品参考尺寸（一句纯中文，标注需工程实测复核）","materialSpec":"主材质与配件工艺标准（一句纯中文）","surfaceCraft":"表面釉色/电镀/描金/印刷工艺与公差控制要点（一句纯中文）","colorStandard":"Pantone/传统色号核色要求（一句纯中文）","packagingSpec":"内托/礼盒/刀模与防摔打样要求（一句纯中文）","qcChecklist":["首样验收核查点1","核查点2","核查点3","核查点4"]}`
+        `{"title":"打样工艺单标题","dimensions":"成品精准尺寸与公差（一句纯中文，若已指定长宽高须原样标明并附推荐公差）","materialSpec":"主材质与配件工艺标准（一句纯中文）","surfaceCraft":"表面釉色/电镀/描金/印刷工艺与公差控制要点（一句纯中文）","colorStandard":"Pantone/传统色号核色要求（一句纯中文）","packagingSpec":"内托/礼盒/刀模尺寸与防摔打样要求（一句纯中文）","qcChecklist":["首样验收核查点1","核查点2","核查点3","核查点4"]}`
       : `你是中国顶级博物馆文创策划总监。请结合图片与文物背景（项目：${taskTitle}，馆藏：${museum} · ${dynasty} ${artifactName}，材质：${materials}，入选展示图：${selectedCardTitles.join('、')}）` +
         `写一份能让博物馆馆长与消费市场双双心动的文化叙事提案（严格扁平 JSON，严禁嵌套对象或 Markdown）：\n` +
         `{"seriesNames":["雅致国风命名1（附4字副标）","命名2","命名3"],"culturalOrigin":"文物历史出处与文化典故背书（80-130字，严谨雅致）","designTranslation":"造型与纹样的当代转译逻辑（60-100字）","sellingPoints":["核心卖点1","卖点2","卖点3"],"socialCopy":"一段可直接发小红书/公众号的高审美种草文案（80-120字，带3个话题标签）"}`;

@@ -873,6 +873,8 @@ export function App() {
                   personalApiKey: apiConfig.personalApiKey,
                   personalSecretKey: apiConfig.personalSecretKey,
                   personalWorkflowId: apiConfig.personalWorkflowId,
+                  personalEndpoint: apiConfig.personalEndpoint,
+                  personalModelVersion: apiConfig.personalModelVersion,
                   keyPriority: apiConfig.keyPriority,
                   modelVersion: apiConfig.modelVersion,
                   workflowLineartId: apiConfig.workflowLineartId,
@@ -887,9 +889,7 @@ export function App() {
                 const name = res.models.find((m) => m.id === modelId)?.name ?? '';
                 notify(
                   customToast ||
-                    (role === 'lead'
-                      ? `已加密保存 ${name} 密钥与接口配置`
-                      : `已加密保存你的 ${name} 个人密钥`)
+                    `已加密保存 ${name} 密钥与接口配置`
                 );
               } catch (err) {
                 notify(err instanceof Error ? err.message : '保存配置失败');

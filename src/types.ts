@@ -35,6 +35,8 @@ export interface ModelApiConfig {
   personalApiKey?: string;
   personalSecretKey?: string;
   personalWorkflowId?: string;
+  personalEndpoint?: string;
+  personalModelVersion?: string;
   usePersonalOverride?: boolean;
   monthlyQuotaPerUser?: number;
   secretKey?: string;
@@ -63,6 +65,9 @@ export interface AIModelConfig {
   monogram?: string;
   protocol?: ModelProtocol;
   isCustom?: boolean;
+  ownerUserId?: string;
+  createdByName?: string;
+  canManageEngine?: boolean;
   apiConfig: ModelApiConfig;
 }
 

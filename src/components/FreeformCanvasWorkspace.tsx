@@ -38,6 +38,7 @@ import {
   Plus,
   Redo2,
   RefreshCw,
+  Ruler,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -97,6 +98,9 @@ const ProductVideoPanel = lazy(() =>
 );
 const LineartExportModal = lazy(() =>
   import('./canvas/LineartExportModal').then((m) => ({ default: m.LineartExportModal }))
+);
+const DimensionProofingModal = lazy(() =>
+  import('./canvas/DimensionProofingModal').then((m) => ({ default: m.DimensionProofingModal }))
 );
 
 interface FreeformCanvasWorkspaceProps {
@@ -389,6 +393,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const [patternModalNode, setPatternModalNode] = useState<CanvasNode | null>(null);
   const [pointEditModal, setPointEditModal] = useState<{ node: CanvasNode; initialPrompt?: string } | null>(null);
   const [lineartModalNode, setLineartModalNode] = useState<CanvasNode | null>(null);
+  const [dimensionModalNode, setDimensionModalNode] = useState<CanvasNode | null>(null);
   const [layoutModalNode, setLayoutModalNode] = useState<CanvasNode | null>(null);
   const [studioModal, setStudioModal] = useState<'none' | 'typography' | '3d' | 'video'>('none');
   const [edgeMode, setEdgeMode] = useState<'focus' | 'all' | 'hidden'>('focus');
@@ -1248,7 +1253,11 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   };
 
   // ==================== SUPERPOWER 7: CULTURAL NARRATIVE PITCH & FACTORY PROOFING CARD ====================
-  const handleSpawnNarrativeOrProofing = async (mode: 'pitch' | 'proofing', retryNodeId?: string) => {
+  const handleSpawnNarrativeOrProofing = async (
+    mode: 'pitch' | 'proofing',
+    retryNodeId?: string,
+    customDimensions?: string
+  ) => {
     if (reviewOnlyMode) {
       onNotify('只读审阅模式下不可新建卡片');
       return;
@@ -1302,6 +1311,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         dynasty: task.dynasty,
         materials: (task.materials || []).join('、'),
         selectedCardTitles: selectedNodes.map((n) => n.title),
+        customDimensions,
         modelId: selectedModelId,
         modelVersion: selectedSubModelName || undefined,
       });
@@ -3143,6 +3153,19 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         <div className="text-[10px] text-[#B45309] bg-[#FEF3C7]/60 px-2 py-1 rounded">
                           注：AI 辅助工艺说明不代替工程图纸，尺寸公差须由工艺师与工厂实测确认。
                         </div>
+                        {!reviewOnlyMode && (masterNode || artifactNode) && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDimensionModalNode(masterNode || artifactNode || null);
+                            }}
+                            className="w-full mt-1 py-1.5 px-2.5 rounded-lg bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Ruler className="w-3.5 h-3.5" />
+                            输入长宽高生成工程尺寸标注图
+                          </button>
+                        )}
                       </>
                     ) : (
                       <div className="py-5 text-center space-y-2.5">
@@ -3326,6 +3349,23 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                               className="text-[#135B56] hover:underline font-semibold cursor-pointer"
                             >
                               精修/SVG
+                            </button>
+                          )}
+                          {(node.role === 'multiview' ||
+                            node.role === 'packaging' ||
+                            node.role === 'exploded' ||
+                            node.role === 'concept' ||
+                            node.role === 'edited') && (
+                            <button
+                              type="button"
+                              title="输入长宽高参数，生成带虚线工程标尺的打样尺寸标注图"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setDimensionModalNode(node);
+                              }}
+                              className="text-[#135B56] hover:underline font-semibold cursor-pointer"
+                            >
+                              尺寸标注
                             </button>
                           )}
                           <button
@@ -3600,6 +3640,17 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
                       >
                         🎁 配套特种纸烫金礼盒
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenMenu('none');
+                          setDimensionModalNode(primarySelected);
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 rounded-xl bg-[#E9F3F1]/75 hover:bg-[#E9F3F1] text-[#135B56] font-semibold text-xs cursor-pointer flex items-center gap-1.5"
+                      >
+                        <Ruler className="w-3.5 h-3.5 shrink-0" />
+                        尺寸标注打样图（输入长×宽×高）
                       </button>
                       <button
                         type="button"
@@ -4263,6 +4314,96 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             </div>
           </div>
         </div>
+      )}
+
+      {/* ==================== MODAL: DIMENSION CALLOUT PROOFING STUDIO (长×宽×高打样尺寸标注图) ==================== */}
+      {dimensionModalNode?.imageUrl && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center">
+              <div className="px-4 py-3 rounded-xl bg-white shadow-lg flex items-center gap-2 text-xs text-[#135B56]">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                正在加载打样尺寸标注工作台...
+              </div>
+            </div>
+          }
+        >
+          <DimensionProofingModal
+            sourceNode={dimensionModalNode}
+            taskTitle={task.title}
+            museum={task.museum}
+            designerName={currentUserName}
+            defaultMaterials={(task.materials || []).join('、')}
+            onClose={() => setDimensionModalNode(null)}
+            onApplyToCanvas={async (pngDataUrl, title, spec) => {
+              const persistedUrl = await persistDataUrlToServer(pngDataUrl, title);
+              pushUndoSnapshot(`尺寸标注打样图「${title}」`);
+              const pos = computeChildPosition(dimensionModalNode, 0);
+              const nid = `node-dim-${Date.now()}`;
+              setNodes((prev) => [
+                ...prev,
+                {
+                  id: nid,
+                  type: 'image',
+                  role: spec.mode === 'box_blueprint' ? 'packaging' : 'multiview',
+                  title,
+                  badge: '尺寸打样图',
+                  x: pos.x,
+                  y: pos.y,
+                  width: 320,
+                  imageUrl: persistedUrl,
+                  beforeUrl: dimensionModalNode.imageUrl,
+                  prompt: `工厂打样尺寸标注：${spec.summaryText} · ${spec.materialNote}`,
+                  modelLabel: `${spec.length}×${spec.width}×${spec.height}${spec.unit}`,
+                  pins: [],
+                },
+              ]);
+              setEdges((prev) => [
+                ...prev,
+                {
+                  id: `e-dim-${dimensionModalNode.id}-${nid}`,
+                  from: dimensionModalNode.id,
+                  to: nid,
+                  label: `${spec.length}×${spec.width}×${spec.height}${spec.unit}`,
+                },
+              ]);
+              persistImageIntoTask(
+                persistedUrl,
+                title,
+                spec.mode === 'box_blueprint' ? 'packaging' : 'multiview',
+                `打样尺寸：${spec.summaryText}`,
+                false
+              );
+              setSelectedIds([nid]);
+              onNotify(`已生成高清尺寸标注打样图（${spec.summaryText}）并贴回画布！`);
+            }}
+            onGenerateProofingSpec={(spec) => {
+              void handleSpawnNarrativeOrProofing(
+                'proofing',
+                undefined,
+                `${spec.summaryText}；工艺备注：${spec.materialNote}`
+              );
+            }}
+            onGenerateAiByDimensions={(spec, targetKind) => {
+              const src = dimensionModalNode;
+              const ratioDesc = `长 ${spec.length}${spec.unit} × 宽 ${spec.width}${spec.unit} × 高 ${spec.height}${spec.unit}`;
+              const prompt =
+                targetKind === 'packaging'
+                  ? `为参考图中的文创产品设计配套高端博物馆特种纸烫金礼盒包装，严格遵循盒体实际外形长宽高比例（${ratioDesc}），材质工艺：${spec.materialNote}，礼盒半开启展示定制内托与同源成品，纯白干净棚拍商业摄影，严禁出现任何乱码文字`
+                  : `严格锚定参考图的同一件文创产品，严格保持实物长宽高比例（${ratioDesc}），输出工业设计标准多视角三视图合集（正视图、侧视图、背视图、俯视图规范排列），工艺质感：${spec.materialNote}，纯白无影背景，严禁出现任何乱码文字`;
+              void spawnGeneratedNode({
+                parentIds: [src.id],
+                edgeLabel: `${ratioDesc} AI打样`,
+                role: targetKind,
+                title: `${src.title.slice(0, 10)} · ${spec.length}×${spec.width}×${spec.height}${spec.unit}`,
+                badge: targetKind === 'packaging' ? '定寸礼盒' : '定寸三视图',
+                prompt,
+                referenceImageUrl: src.imageUrl!,
+                stageHint: 'deepen',
+              });
+            }}
+          />
+        </Suspense>
       )}
 
       {/* ==================== MODAL: LINEART CLEANUP + TRANSPARENT PNG / MULTIPLY PSD / VECTOR SVG ==================== */}

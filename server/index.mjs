@@ -1204,7 +1204,7 @@ app.get('/api/models/available', requireAuth, async (req, res) => {
           protocol: m.protocol,
         });
       }
-      const configuredVer = m.apiConfig?.modelVersion?.trim();
+      const configuredVer = resolved?.modelVersion?.trim() || m.apiConfig?.modelVersion?.trim();
       const items = [];
       const seen = new Set();
 
@@ -1312,7 +1312,7 @@ app.get('/api/models/available', requireAuth, async (req, res) => {
   });
 });
 
-app.post('/api/models', requireAuth, requireLead, (req, res) => {
+app.post('/api/models', requireAuth, (req, res) => {
   const b = req.body || {};
   const name = String(b.name || '').trim();
   const endpoint = String(b.endpoint || '').trim();
@@ -1326,9 +1326,14 @@ app.post('/api/models', requireAuth, requireLead, (req, res) => {
   const exists = db.prepare('SELECT id FROM ai_models WHERE id = ?').get(slug);
   const id = exists ? `${slug}-${crypto.randomBytes(2).toString('hex')}` : slug;
 
+  const isLeadUser = req.user.role === 'lead';
   const shortName = String(b.shortName || name).trim().slice(0, 14);
   const monogram = String(b.monogram || shortName.slice(0, 3)).trim();
   const protocol = b.protocol || 'openai_compat';
+  const modelVersion = String(b.modelVersion || '').trim();
+  const suppliedKey = String(b.personalApiKey || b.companyApiKey || '').trim();
+  const suppliedSecret = String(b.personalSecretKey || b.companySecretKey || '').trim();
+
   const payload = {
     id,
     name,
@@ -1336,6 +1341,8 @@ app.post('/api/models', requireAuth, requireLead, (req, res) => {
     monogram,
     protocol,
     isCustom: true,
+    ownerUserId: isLeadUser ? '' : req.user.id,
+    createdByName: req.user.name,
     tagline: String(b.tagline || '自定义第三方 AI 引擎 · 支持随时切换与路由').trim(),
     billing: '',
     status: 'connected',
@@ -1346,27 +1353,44 @@ app.post('/api/models', requireAuth, requireLead, (req, res) => {
     pilotCallsThisWeek: 0,
     enabled: true,
     apiConfig: {
-      keyMode: 'enterprise_pool',
-      keyPriority: 'company_first',
+      keyMode: isLeadUser ? 'enterprise_pool' : 'personal_byok',
+      keyPriority: isLeadUser ? 'company_first' : 'personal_first',
       endpoint,
       apiKey: '',
       secretKey: '',
       monthlyQuotaPerUser: Number(b.monthlyQuotaPerUser) || 200,
-      modelVersion: String(b.modelVersion || '').trim(),
+      modelVersion,
       timeoutSec: 60,
       disableTraining: true,
-      lastTestedAt: b.companyApiKey ? '已配置待测' : '待配置 Key',
+      lastTestedAt: suppliedKey ? (isLeadUser ? '已配置待检测' : '已绑个人 Key') : '待配置 Key',
       lastLatencyMs: 0,
     },
   };
 
-  const keyEnc = b.companyApiKey ? encryptSecret(String(b.companyApiKey).trim()) : '';
-  const secEnc = b.companySecretKey ? encryptSecret(String(b.companySecretKey).trim()) : '';
+  const companyKeyEnc = isLeadUser && suppliedKey ? encryptSecret(suppliedKey) : '';
+  const companySecEnc = isLeadUser && suppliedSecret ? encryptSecret(suppliedSecret) : '';
 
   db.prepare(
     `INSERT INTO ai_models (id, enabled, company_api_key_enc, company_secret_enc, payload_json)
      VALUES (?, 1, ?, ?, ?)`
-  ).run(id, keyEnc, secEnc, JSON.stringify(payload));
+  ).run(id, companyKeyEnc, companySecEnc, JSON.stringify(payload));
+
+  // Designer-added model stores key strictly inside that designer's isolated user_model_keys row
+  if (!isLeadUser) {
+    db.prepare(
+      `INSERT INTO user_model_keys (
+         user_id, model_id, personal_api_key_enc, personal_secret_enc,
+         personal_workflow_id, personal_endpoint, personal_model_version, key_priority, updated_at
+       ) VALUES (?, ?, ?, ?, '', ?, ?, 'personal_first', datetime('now', 'localtime'))`
+    ).run(
+      req.user.id,
+      id,
+      suppliedKey ? encryptSecret(suppliedKey) : '',
+      suppliedSecret ? encryptSecret(suppliedSecret) : '',
+      endpoint,
+      modelVersion
+    );
+  }
 
   const models = listModelsForUser(req.user.id, req.user.role);
   res.status(201).json({
@@ -1388,10 +1412,15 @@ app.put('/api/models/routing', requireAuth, requireLead, (req, res) => {
   res.json({ routingRules: rules });
 });
 
-app.delete('/api/models/:id', requireAuth, requireLead, (req, res) => {
+app.delete('/api/models/:id', requireAuth, (req, res) => {
   const modelId = req.params.id;
-  const row = db.prepare('SELECT id FROM ai_models WHERE id = ?').get(modelId);
+  const row = db.prepare('SELECT id, payload_json FROM ai_models WHERE id = ?').get(modelId);
   if (!row) return res.status(404).json({ error: '引擎不存在' });
+  const existing = JSON.parse(row.payload_json || '{}');
+  const isOwner = Boolean(existing.isCustom) && existing.ownerUserId === req.user.id;
+  if (req.user.role !== 'lead' && !isOwner) {
+    return res.status(403).json({ error: '仅可删除本人新增的自定义引擎，公司预置引擎请联系主管管理' });
+  }
   const total = db.prepare('SELECT COUNT(*) AS cnt FROM ai_models').get().cnt;
   if (total <= 1) return res.status(400).json({ error: '至少保留 1 个可用模型引擎' });
 
@@ -1399,9 +1428,14 @@ app.delete('/api/models/:id', requireAuth, requireLead, (req, res) => {
   res.json({ models: listModelsForUser(req.user.id, req.user.role) });
 });
 
-app.patch('/api/models/:id/toggle', requireAuth, requireLead, (req, res) => {
-  const row = db.prepare('SELECT enabled FROM ai_models WHERE id = ?').get(req.params.id);
+app.patch('/api/models/:id/toggle', requireAuth, (req, res) => {
+  const row = db.prepare('SELECT enabled, payload_json FROM ai_models WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: '引擎不存在' });
+  const existing = JSON.parse(row.payload_json || '{}');
+  const isOwner = Boolean(existing.isCustom) && existing.ownerUserId === req.user.id;
+  if (req.user.role !== 'lead' && !isOwner) {
+    return res.status(403).json({ error: '公司共享引擎启停由主管统一管理，你可启停自己新增的模型引擎' });
+  }
   db.prepare('UPDATE ai_models SET enabled = ?, updated_at = datetime(\'now\', \'localtime\') WHERE id = ?').run(
     row.enabled ? 0 : 1,
     req.params.id
@@ -1416,9 +1450,11 @@ app.put('/api/models/:id/config', requireAuth, (req, res) => {
 
   const cfg = req.body || {};
   const existing = JSON.parse(row.payload_json);
+  const isLeadUser = req.user.role === 'lead';
+  const isOwner = Boolean(existing.isCustom) && existing.ownerUserId === req.user.id;
 
-  // Company-level pool config: lead only
-  if (req.user.role === 'lead') {
+  // Company-level or owner custom engine base metadata & endpoint
+  if (isLeadUser || isOwner) {
     const nextPayload = {
       ...existing,
       name: cfg.name ? String(cfg.name).trim() : existing.name,
@@ -1433,7 +1469,9 @@ app.put('/api/models/:id/config', requireAuth, (req, res) => {
         modelVersion: cfg.modelVersion ?? existing.apiConfig.modelVersion,
         workflowLineartId: cfg.workflowLineartId ?? existing.apiConfig.workflowLineartId,
         workflowDeepenId: cfg.workflowDeepenId ?? existing.apiConfig.workflowDeepenId,
-        monthlyQuotaPerUser: cfg.monthlyQuotaPerUser ?? existing.apiConfig.monthlyQuotaPerUser,
+        monthlyQuotaPerUser: isLeadUser
+          ? (cfg.monthlyQuotaPerUser ?? existing.apiConfig.monthlyQuotaPerUser)
+          : existing.apiConfig.monthlyQuotaPerUser,
         timeoutSec: cfg.timeoutSec ?? existing.apiConfig.timeoutSec,
         disableTraining: cfg.disableTraining ?? existing.apiConfig.disableTraining,
         lastTestedAt: cfg.lastTestedAt ?? existing.apiConfig.lastTestedAt,
@@ -1443,12 +1481,14 @@ app.put('/api/models/:id/config', requireAuth, (req, res) => {
       },
     };
     let nextCompanyKeyEnc = row.company_api_key_enc;
-    if (cfg.companyApiKey !== undefined && !String(cfg.companyApiKey).includes('••••')) {
-      nextCompanyKeyEnc = encryptSecret(cfg.companyApiKey);
-    }
     let nextCompanySecretEnc = row.company_secret_enc;
-    if (cfg.companySecretKey !== undefined && !String(cfg.companySecretKey).includes('••••')) {
-      nextCompanySecretEnc = encryptSecret(cfg.companySecretKey);
+    if (isLeadUser) {
+      if (cfg.companyApiKey !== undefined && !String(cfg.companyApiKey).includes('••••')) {
+        nextCompanyKeyEnc = encryptSecret(cfg.companyApiKey);
+      }
+      if (cfg.companySecretKey !== undefined && !String(cfg.companySecretKey).includes('••••')) {
+        nextCompanySecretEnc = encryptSecret(cfg.companySecretKey);
+      }
     }
     db.prepare(
       `UPDATE ai_models
@@ -1457,7 +1497,7 @@ app.put('/api/models/:id/config', requireAuth, (req, res) => {
     ).run(nextCompanyKeyEnc, nextCompanySecretEnc, JSON.stringify(nextPayload), modelId);
   }
 
-  // Personal BYOK & priority (every user manages their own isolated row!)
+  // Personal BYOK, personal endpoint, personal modelVersion & priority (every user manages their own isolated row!)
   const uk = db
     .prepare('SELECT * FROM user_model_keys WHERE user_id = ? AND model_id = ?')
     .get(req.user.id, modelId);
@@ -1471,18 +1511,42 @@ app.put('/api/models/:id/config', requireAuth, (req, res) => {
     nextPersonalSecretEnc = encryptSecret(cfg.personalSecretKey);
   }
   const nextWorkflow = cfg.personalWorkflowId ?? uk?.personal_workflow_id ?? '';
-  const nextPriority = cfg.keyPriority ?? uk?.key_priority ?? 'company_first';
+  const nextPersonalEndpoint = isOwner && !isLeadUser
+    ? String(cfg.endpoint ?? cfg.personalEndpoint ?? uk?.personal_endpoint ?? '').trim()
+    : cfg.personalEndpoint !== undefined
+      ? String(cfg.personalEndpoint).trim()
+      : (uk?.personal_endpoint || '');
+  const nextPersonalModelVersion = isOwner && !isLeadUser
+    ? String(cfg.modelVersion ?? cfg.personalModelVersion ?? uk?.personal_model_version ?? '').trim()
+    : cfg.personalModelVersion !== undefined
+      ? String(cfg.personalModelVersion).trim()
+      : (uk?.personal_model_version || '');
+  const nextPriority = cfg.keyPriority ?? uk?.key_priority ?? (isOwner && !isLeadUser ? 'personal_first' : 'company_first');
 
   db.prepare(`
-    INSERT INTO user_model_keys (user_id, model_id, personal_api_key_enc, personal_secret_enc, personal_workflow_id, key_priority, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
+    INSERT INTO user_model_keys (
+      user_id, model_id, personal_api_key_enc, personal_secret_enc,
+      personal_workflow_id, personal_endpoint, personal_model_version, key_priority, updated_at
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))
     ON CONFLICT(user_id, model_id) DO UPDATE SET
       personal_api_key_enc = excluded.personal_api_key_enc,
       personal_secret_enc = excluded.personal_secret_enc,
       personal_workflow_id = excluded.personal_workflow_id,
+      personal_endpoint = excluded.personal_endpoint,
+      personal_model_version = excluded.personal_model_version,
       key_priority = excluded.key_priority,
       updated_at = datetime('now', 'localtime')
-  `).run(req.user.id, modelId, nextPersonalKeyEnc, nextPersonalSecretEnc, nextWorkflow, nextPriority);
+  `).run(
+    req.user.id,
+    modelId,
+    nextPersonalKeyEnc,
+    nextPersonalSecretEnc,
+    nextWorkflow,
+    nextPersonalEndpoint,
+    nextPersonalModelVersion,
+    nextPriority
+  );
 
   res.json({ models: listModelsForUser(req.user.id, req.user.role) });
 });
@@ -1493,15 +1557,20 @@ app.post('/api/models/:id/test', requireAuth, async (req, res) => {
   if (!resolved) return res.status(404).json({ error: '引擎不存在' });
 
   const body = req.body || {};
-  // Only lead can override endpoint during connectivity test (prevents SSRF by regular users)
-  const testEndpoint = req.user.role === 'lead' && body.endpoint ? body.endpoint : resolved.endpoint;
-  const testKey =
+  const hasExplicitKey = Boolean(
     body.apiKey && !String(body.apiKey).includes('••••') && !String(body.apiKey).includes('已配置')
-      ? body.apiKey
-      : resolved.activeKey;
+  );
+  const usingOwnKey = hasExplicitKey || resolved.keySource === 'personal';
+  // Lead or a user testing with their own personal/explicit key can specify a custom endpoint;
+  // never send a shared company pool key to a non-lead custom endpoint!
+  const testEndpoint =
+    (req.user.role === 'lead' || usingOwnKey) && body.endpoint
+      ? String(body.endpoint).trim()
+      : resolved.endpoint;
+  const testKey = hasExplicitKey ? String(body.apiKey).trim() : resolved.activeKey;
   const testSecret =
-    body.secretKey && !String(body.secretKey).includes('••••')
-      ? body.secretKey
+    body.secretKey && !String(body.secretKey).includes('••••') && !String(body.secretKey).includes('已配置')
+      ? String(body.secretKey).trim()
       : resolved.activeSecret;
 
   const result = await testProviderConnectivity({
@@ -1937,6 +2006,7 @@ app.post('/api/ai/cultural-narrative', requireAuth, async (req, res) => {
     dynasty = '',
     materials = '',
     selectedCardTitles = [],
+    customDimensions = '',
     modelId = 'chatgpt',
     modelVersion,
   } = req.body || {};
@@ -1968,6 +2038,7 @@ app.post('/api/ai/cultural-narrative', requireAuth, async (req, res) => {
       dynasty,
       materials,
       selectedCardTitles,
+      customDimensions,
     });
     const latencyMs = Date.now() - started;
     recordAiCallLog({

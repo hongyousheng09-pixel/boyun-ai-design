@@ -52,6 +52,7 @@ interface ModelCenterViewProps {
     modelVersion?: string;
     companyApiKey?: string;
     companySecretKey?: string;
+    personalApiKey?: string;
     monthlyQuotaPerUser?: number;
   }) => Promise<void>;
   onDeleteModel?: (modelId: ModelId) => Promise<void>;
@@ -335,6 +336,7 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
 
   const handleConnectivityTest = async () => {
     if (!draftConfig || !activeConfigModel) return;
+    const isPersonalCustom = !isLead && Boolean(activeConfigModel.canManageEngine);
     const testingPersonal = !isLead || modalTab === 'personal';
     const keyToCheck = testingPersonal
       ? draftConfig.personalApiKey ?? ''
@@ -342,8 +344,16 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
     const secretToCheck = testingPersonal
       ? draftConfig.personalSecretKey ?? ''
       : draftConfig.secretKey ?? '';
+    const endpointToCheck =
+      testingPersonal && !isPersonalCustom && draftConfig.personalEndpoint?.trim()
+        ? draftConfig.personalEndpoint.trim()
+        : draftConfig.endpoint.trim();
+    const versionToCheck =
+      testingPersonal && !isPersonalCustom && draftConfig.personalModelVersion?.trim()
+        ? draftConfig.personalModelVersion.trim()
+        : draftConfig.modelVersion;
 
-    if (!draftConfig.endpoint.trim()) {
+    if (!endpointToCheck) {
       setPingState('fail');
       setPingMessage('请先填写完整的接口 Endpoint 地址');
       return;
@@ -353,10 +363,10 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
     setPingMessage(`正在通过后端网关向 ${activeConfigModel.name} 发起真实连通性检测...`);
     try {
       const res = await api.testModelConnection(activeConfigModel.id, {
-        endpoint: draftConfig.endpoint.trim(),
+        endpoint: endpointToCheck,
         apiKey: keyToCheck.trim(),
         secretKey: secretToCheck.trim(),
-        modelVersion: draftConfig.modelVersion,
+        modelVersion: versionToCheck,
       });
       if (res.ok) {
         setPingState('ok');
@@ -384,6 +394,7 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
     e.preventDefault();
     if (!configModelId || !draftConfig || !activeConfigModel) return;
     const priority = getPriority(draftConfig);
+    const canEditMeta = isLead || Boolean(activeConfigModel.canManageEngine);
     const nextName = draftMeta.name.trim() || activeConfigModel.name;
     onUpdateModelConfig(
       configModelId,
@@ -395,7 +406,7 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
       `已保存 ${nextName} 配置（当前：${
         priority === 'personal_first' ? '个人 Key 优先' : '公司 Key 优先'
       }）`,
-      isLead
+      canEditMeta
         ? {
             name: nextName,
             shortName: nextName.slice(0, 12),
@@ -412,6 +423,7 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
     if (!onAddModel || !newModelForm.name.trim() || !newModelForm.endpoint.trim()) return;
     setAddingModel(true);
     try {
+      const trimmedKey = newModelForm.companyApiKey.trim();
       await onAddModel({
         id: newModelForm.id || undefined,
         name: newModelForm.name.trim(),
@@ -422,9 +434,11 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
         endpoint: newModelForm.endpoint.trim(),
         modelVersion: newModelForm.modelVersion.trim(),
         tagline: newModelForm.tagline.trim() || '自定义第三方 AI 引擎',
-        companyApiKey: newModelForm.companyApiKey.trim(),
+        companyApiKey: isLead ? trimmedKey : '',
+        personalApiKey: isLead ? '' : trimmedKey,
         monthlyQuotaPerUser: newModelForm.monthlyQuotaPerUser,
       });
+      setNewModelForm((prev) => ({ ...prev, companyApiKey: '' }));
       setShowAddModal(false);
     } finally {
       setAddingModel(false);
@@ -458,11 +472,11 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
           <p className="text-[13px] text-[#7A756D] mt-1.5">
             {isLead
               ? '管理第三方 AI 引擎接入、配额与环节路由，支持按引擎自由选择公司 Key 或个人 Key 优先'
-              : `配置个人 API Key，并可按引擎自由切换「公司优先」或「个人优先」调用（${currentDesignerName}）`}
+              : `自由新增第三方 AI 模型、配置个人接口与 API Key，并按引擎切换「公司优先」或「个人优先」（${currentDesignerName}）`}
           </p>
         </div>
         <div className="flex items-center gap-2 self-start sm:self-auto">
-          {isLead && onAddModel && (
+          {onAddModel && (
             <button
               type="button"
               onClick={() => setShowAddModal(true)}
@@ -579,7 +593,7 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                     </span>
 
                     <div className="flex items-center gap-1.5">
-                      {isLead && m.isCustom && onDeleteModel && (
+                      {(isLead || m.canManageEngine) && m.isCustom && onDeleteModel && (
                         <button
                           type="button"
                           title="删除此自定义引擎"
@@ -593,7 +607,7 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       )}
-                      {isLead ? (
+                      {isLead || m.canManageEngine ? (
                         <button
                           type="button"
                           role="switch"
@@ -624,7 +638,14 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                   </div>
 
                   <div className="flex items-center justify-between gap-1 mb-1">
-                    <span className="text-[14.5px] font-semibold text-[#1A1816]">{m.name}</span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-[14.5px] font-semibold text-[#1A1816] truncate">{m.name}</span>
+                      {m.ownerUserId && (
+                        <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-[#FEF6E7] text-[#9A6E26] font-medium shrink-0">
+                          {isLead && m.createdByName ? `${m.createdByName}` : '个人接入'}
+                        </span>
+                      )}
+                    </div>
                     <span className="inline-flex items-center gap-1 text-[10px] font-mono text-[#7A756D]">
                       <span
                         className={`w-1.5 h-1.5 rounded-full ${
@@ -699,10 +720,15 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                         <Settings2 className="w-3.5 h-3.5" />
                         Key 与接口配置
                       </>
+                    ) : m.canManageEngine ? (
+                      <>
+                        <Settings2 className="w-3.5 h-3.5" />
+                        编辑模型与 Key
+                      </>
                     ) : (
                       <>
                         <KeyRound className="w-3.5 h-3.5" />
-                        {hasPersonalKey ? '管理我的 Key' : '绑定个人 Key'}
+                        {hasPersonalKey ? '管理接口与 Key' : '配置接口与个人 Key'}
                       </>
                     )}
                   </button>
@@ -718,7 +744,9 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
             <div>
               <span className="text-xs font-semibold text-[#1A1D1C]">环节自动路由策略</span>
               <span className="text-[11px] text-[#7A756D] ml-2">
-                {isLead ? '可直接下拉切换各环节主力与备选模型，实时同步全团队工作台' : '由管理员统一维护默认路由'}
+                {isLead
+                  ? '可直接下拉切换各环节主力与备选模型，实时同步全团队工作台'
+                  : '默认路由由主管维护，设计师可在工作台自由切换任意已接入模型'}
               </span>
             </div>
             <div className="inline-flex flex-wrap gap-1 bg-[#EAE6DD]/90 p-1 rounded-xl">
@@ -994,7 +1022,7 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                 </div>
               </div>
 
-              {/* Lead gets 2 clean tabs (Company Pool Config | My Personal Key); Designer edits Personal Key only while Company Pool stays read-only */}
+              {/* Lead gets 2 tabs (Company | Personal); Designer editing their own custom engine edits full engine + Personal Key; Designer on shared engine sees locked company pool + editable Personal Key / Endpoint / Model ID */}
               {isLead ? (
                 <div className="flex items-center gap-4 border-b border-black/[0.07]">
                   <button
@@ -1026,6 +1054,13 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                     我的个人 Key
                   </button>
                 </div>
+              ) : activeConfigModel.canManageEngine ? (
+                <div className="rounded-xl bg-[#EBF5F4]/70 border border-[#0F5F5B]/15 p-3 flex items-center justify-between text-xs">
+                  <span className="font-medium text-[#0F5F5B] inline-flex items-center gap-1.5">
+                    <Settings2 className="w-3.5 h-3.5" /> 个人接入模型 · 可自由修改名称、接口与密钥
+                  </span>
+                  <span className="text-[11px] text-[#525866]">仅本人可见</span>
+                </div>
               ) : (
                 <div className="rounded-xl bg-[#F7F8FA] border border-black/[0.06] p-3.5 flex items-center justify-between text-xs">
                   <span className="font-medium text-[#111318] inline-flex items-center gap-1.5">
@@ -1033,7 +1068,7 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                   </span>
                   <span className="font-mono text-[#0F5F5B] font-semibold">
                     {draftConfig.apiKey?.trim()
-                      ? `已用 42 / ${draftConfig.monthlyQuotaPerUser ?? 200} 次/月`
+                      ? `配额 ${draftConfig.monthlyQuotaPerUser ?? 200} 次/月`
                       : '公司暂未配置'}
                   </span>
                 </div>
@@ -1262,8 +1297,74 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                   </div>
                 </div>
               ) : (
-                /* Tab Content: Personal Key Config (Both Designer & Lead) */
+                /* Tab Content: Personal Key & Endpoint Config (Designer own custom engine OR Personal BYOK override) */
                 <div className="space-y-4">
+                  {!isLead && activeConfigModel.canManageEngine && (
+                    <>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-medium text-[#525866] mb-1.5">
+                            引擎显示名称
+                          </label>
+                          <input
+                            type="text"
+                            value={draftMeta.name}
+                            onChange={(e) => setDraftMeta({ ...draftMeta, name: e.target.value })}
+                            className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-[#525866] mb-1.5">
+                            接口协议类型
+                          </label>
+                          <StudioSelect
+                            size="sm"
+                            value={draftMeta.protocol}
+                            onChange={(v) =>
+                              setDraftMeta({ ...draftMeta, protocol: v as ModelProtocol })
+                            }
+                            options={[
+                              { value: 'openai_compat', label: 'OpenAI 兼容（通用/中转）' },
+                              { value: 'volcengine', label: '火山方舟（即梦 / 豆包）' },
+                              { value: 'liblib', label: 'Liblib OpenAPI（AK/SK）' },
+                              { value: 'custom_rest', label: '自定义 REST / ComfyUI' },
+                            ]}
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-[#525866] mb-1.5">
+                          API Endpoint（接口地址）
+                        </label>
+                        <input
+                          type="url"
+                          required
+                          value={draftConfig.endpoint}
+                          onChange={(e) =>
+                            setDraftConfig({ ...draftConfig, endpoint: e.target.value })
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-[#525866] mb-1.5">
+                          模型版本标识（Model ID · 可随时切换）
+                        </label>
+                        <input
+                          type="text"
+                          value={draftConfig.modelVersion ?? ''}
+                          onChange={(e) =>
+                            setDraftConfig({ ...draftConfig, modelVersion: e.target.value })
+                          }
+                          placeholder="如：gpt-6.3-astra / deepseek-v4-pro / flux-2-pro"
+                          className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                        />
+                      </div>
+                    </>
+                  )}
+
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label className="text-xs font-medium text-[#525866]">
@@ -1311,6 +1412,62 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                       </button>
                     </div>
                   </div>
+
+                  {(!activeConfigModel.canManageEngine || isLead) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-[#525866] mb-1.5">
+                          个人接口地址（Endpoint，选填）
+                        </label>
+                        <input
+                          type="url"
+                          value={draftConfig.personalEndpoint ?? ''}
+                          placeholder={`留空沿用默认 (${draftConfig.endpoint.slice(0, 26)}...)`}
+                          onChange={(e) =>
+                            setDraftConfig({ ...draftConfig, personalEndpoint: e.target.value })
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-[#525866] mb-1.5">
+                          个人模型版本（Model ID，选填）
+                        </label>
+                        <input
+                          type="text"
+                          value={draftConfig.personalModelVersion ?? ''}
+                          placeholder={`留空沿用 ${draftConfig.modelVersion || '默认版本'}`}
+                          onChange={(e) =>
+                            setDraftConfig({ ...draftConfig, personalModelVersion: e.target.value })
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {(!activeConfigModel.canManageEngine || isLead) &&
+                    (QUICK_VERSION_SUGGESTIONS[activeConfigModel.id] || []).length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1 -mt-1">
+                        <span className="text-[10px] text-[#8C877E]">快捷选模型：</span>
+                        {(QUICK_VERSION_SUGGESTIONS[activeConfigModel.id] || []).map((ver) => (
+                          <button
+                            key={ver}
+                            type="button"
+                            onClick={() =>
+                              setDraftConfig({ ...draftConfig, personalModelVersion: ver })
+                            }
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-mono cursor-pointer transition-colors ${
+                              draftConfig.personalModelVersion === ver
+                                ? 'bg-[#135B56] text-white'
+                                : 'bg-[#F5F3EE] text-[#5C5954] hover:bg-[#E9F3F1] hover:text-[#135B56]'
+                            }`}
+                          >
+                            {ver}
+                          </button>
+                        ))}
+                      </div>
+                    )}
 
                   {activeConfigModel.id === 'liblib' && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1412,7 +1569,9 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
               <div>
                 <h3 className="text-sm font-semibold text-[#111318]">新增 / 接入第三方 AI 模型</h3>
                 <p className="text-[11px] text-[#8C877E] mt-0.5">
-                  点选常用模板自动填充接口，接入后自动出现在工作台引擎列表与环节路由中
+                  {isLead
+                    ? '点选常用模板自动填充接口，接入后自动出现在团队工作台引擎列表与环节路由中'
+                    : '点选常用模板或填入任意兼容中转站，接入后自动出现在你的工作台引擎列表中，个人 Key 独立加密存储'}
                 </p>
               </div>
               <button
@@ -1529,7 +1688,7 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-[#525866] mb-1">
-                    公司公共 API Key（可选，随时可补）
+                    {isLead ? '公司公共 API Key（可选，随时可补）' : '个人 API Key（可选，仅本人加密保存）'}
                   </label>
                   <input
                     type="password"
