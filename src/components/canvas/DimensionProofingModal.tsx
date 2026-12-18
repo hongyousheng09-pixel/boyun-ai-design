@@ -22,7 +22,7 @@ import {
 import type { CanvasNode, ProofingCardData } from './types';
 
 export type ProofingSheetLayout = 'engineering_sheet' | 'single_detail' | 'flat_craft';
-export type ViewRenderStyle = 'original' | 'clean_white' | 'cad_lineart';
+export type ViewRenderStyle = 'original' | 'clean_white';
 
 export interface ExtraCalloutPin {
   id: string;
@@ -142,7 +142,7 @@ const PRODUCT_PRESETS: {
     H: 140,
     unit: 'mm',
     tolerance: '±0.5 mm',
-    shrinkage: '未注公差按 GB/T 1804-m 执行，首样封样确认',
+    shrinkage: '按 GB/T 1804-m 执行，首样封样确认',
     prefixL: '总长',
     prefixW: '总宽',
     prefixH: '总高',
@@ -172,7 +172,7 @@ function fmtDim(v: number, unit: 'mm' | 'cm'): string {
 interface ProcessedImageAssets {
   original: string;
   cleanWhite: string;
-  cadLineart: string;
+  isLightBg: boolean;
   tightBox: { x: number; y: number; w: number; h: number };
   naturalWidth: number;
   naturalHeight: number;
@@ -180,9 +180,10 @@ interface ProcessedImageAssets {
 
 /**
  * Local zero-latency image analyzer:
- * 1. Computes tight bounding box around the real artifact/product (works for white, gray, OR dark studio backgrounds!)
- * 2. Generates a crisp clean-white cutout preview for pure engineering sheets
- * 3. Generates a Sobel black-on-white CAD lineart engineering outline of the actual artifact/product
+ * 1. Computes a robust tight bounding box around the real artifact/product via row/column projection
+ *    (ignores stray grain pixels & dark vignette corners!)
+ * 2. Generates a clean-white background copy ONLY when the backdrop is genuinely uniform & light
+ *    (never fakes ugly Sobel "Find Edges" fuzz as engineering lineart — real lineart always uses AI 白描线稿!)
  */
 async function processArtifactImage(url: string): Promise<ProcessedImageAssets | null> {
   if (!url) return null;
@@ -264,15 +265,6 @@ async function processArtifactImage(url: string): Promise<ProcessedImageAssets |
     const isLightBg = bgLum > 205;
     const distThreshold = isLightBg ? 28 : 42;
 
-    // Also compute edge map for CAD lineart & foreground detection
-    const lineCanvas = document.createElement('canvas');
-    lineCanvas.width = w;
-    lineCanvas.height = h;
-    const lCtx = lineCanvas.getContext('2d')!;
-    const lineImg = lCtx.createImageData(w, h);
-    const ld = lineImg.data;
-    ld.fill(255);
-
     const whiteCanvas = document.createElement('canvas');
     whiteCanvas.width = w;
     whiteCanvas.height = h;
@@ -332,38 +324,16 @@ async function processArtifactImage(url: string): Promise<ProcessedImageAssets |
       }
     }
 
-    // Build cleanWhite + CAD Sobel lineart + tight foreground bounds
-    // Compute per-pixel Sobel edge magnitude and build clean white-bg only when backdrop is genuinely uniform/light
-    const gradMag = new Float32Array(w * h);
+    // Build cleanWhite (only for genuinely light backgrounds) + robust row/column edge-density projection for tight bbox
+    const rowEnergy = new Float32Array(h);
+    const colEnergy = new Float32Array(w);
     let fgPixels = 0;
+    const skip = Math.max(4, Math.round(Math.min(w, h) * 0.035));
+
     for (let y = 1; y < h - 1; y++) {
       for (let x = 1; x < w - 1; x++) {
         const idx = y * w + x;
         const i = idx * 4;
-        const gx =
-          -gray[idx - w - 1] +
-          gray[idx - w + 1] -
-          2 * gray[idx - 1] +
-          2 * gray[idx + 1] -
-          gray[idx + w - 1] +
-          gray[idx + w + 1];
-        const gy =
-          -gray[idx - w - 1] -
-          2 * gray[idx - w] -
-          gray[idx - w + 1] +
-          gray[idx + w - 1] +
-          2 * gray[idx + w] +
-          gray[idx + w + 1];
-        const mag = Math.hypot(gx, gy);
-        gradMag[idx] = mag;
-
-        // Crisp black-on-white technical lineart
-        const ink = mag > 36 ? Math.max(12, Math.round(255 - (mag - 30) * 2.35)) : 255;
-        ld[i] = ink;
-        ld[i + 1] = ink;
-        ld[i + 2] = ink;
-        ld[i + 3] = 255;
-
         const bg = isBgMask[idx] === 1;
         if (bg) {
           wd[i] = 255;
@@ -377,49 +347,74 @@ async function processArtifactImage(url: string): Promise<ProcessedImageAssets |
           wd[i + 3] = 255;
           fgPixels++;
         }
-      }
-    }
 
-    // For dark/vignette studio photos, also compute clean corner-trimmed bounds using strong Sobel edges (ignores dark vignette corners!)
-    const marginSkip = Math.round(Math.min(w, h) * 0.04);
-    for (let y = marginSkip; y < h - marginSkip; y++) {
-      for (let x = marginSkip; x < w - marginSkip; x++) {
-        const idx = y * w + x;
-        const isStrongSubject = isLightBg
-          ? isBgMask[idx] === 0
-          : gradMag[idx] > 42;
-        if (isStrongSubject) {
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
+        if (x >= skip && x < w - skip && y >= skip && y < h - skip) {
+          if (isLightBg) {
+            if (!bg) {
+              rowEnergy[y] += 1;
+              colEnergy[x] += 1;
+            }
+          } else {
+            const gx =
+              -gray[idx - w - 1] +
+              gray[idx - w + 1] -
+              2 * gray[idx - 1] +
+              2 * gray[idx + 1] -
+              gray[idx + w - 1] +
+              gray[idx + w + 1];
+            const gy =
+              -gray[idx - w - 1] -
+              2 * gray[idx - w] -
+              gray[idx - w + 1] +
+              gray[idx + w - 1] +
+              2 * gray[idx + w] +
+              gray[idx + w + 1];
+            const mag = Math.hypot(gx, gy);
+            // Count only strong crisp artifact edges (ignore smooth studio gradient & faint grain)
+            if (mag > 68) {
+              rowEnergy[y] += 1;
+              colEnergy[x] += 1;
+            }
+          }
         }
       }
     }
 
+    // Require minimum edge count per row/column so isolated speckles never bloat the bounding box
+    const minRowHits = isLightBg ? Math.max(2, Math.round(w * 0.008)) : Math.max(5, Math.round(w * 0.022));
+    const minColHits = isLightBg ? Math.max(2, Math.round(h * 0.008)) : Math.max(5, Math.round(h * 0.022));
+    minX = skip;
+    maxX = w - skip;
+    minY = skip;
+    maxY = h - skip;
+    while (minX < maxX && colEnergy[minX] < minColHits) minX++;
+    while (maxX > minX && colEnergy[maxX] < minColHits) maxX--;
+    while (minY < maxY && rowEnergy[minY] < minRowHits) minY++;
+    while (maxY > minY && rowEnergy[maxY] < minRowHits) maxY--;
+
+    // Small 1% outward breathing pad so dashed guide sits just outside the outline
+    const padX = Math.round(w * 0.01);
+    const padY = Math.round(h * 0.01);
     const fgRatio = fgPixels / (w * h);
     let tightBox = { x: 0.16, y: 0.08, w: 0.68, h: 0.84 };
-    if (maxX > minX + 16 && maxY > minY + 16) {
-      tightBox = {
-        x: clampNum(minX / w, 0.03, 0.82),
-        y: clampNum(minY / h, 0.03, 0.82),
-        w: clampNum((maxX - minX) / w, 0.12, 0.94),
-        h: clampNum((maxY - minY) / h, 0.12, 0.94),
-      };
+    if (maxX > minX + w * 0.12 && maxY > minY + h * 0.12) {
+      const fx = Math.max(0.02, (minX - padX) / w);
+      const fy = Math.max(0.02, (minY - padY) / h);
+      const fw = Math.min(0.96 - fx, (maxX - minX + padX * 2) / w);
+      const fh = Math.min(0.96 - fy, (maxY - minY + padY * 2) / h);
+      tightBox = { x: fx, y: fy, w: fw, h: fh };
     }
 
-    // Only keep flood-fill cleanWhite when background is genuinely light & uniform; otherwise keep clean original photo (no jagged dark vignette corners!)
-    if (isLightBg && fgRatio >= 0.04 && fgRatio <= 0.92) {
+    if (isLightBg && fgRatio >= 0.03 && fgRatio <= 0.94) {
       wCtx.putImageData(whiteImg, 0, 0);
     } else {
       wCtx.drawImage(img, 0, 0, w, h);
     }
-    lCtx.putImageData(lineImg, 0, 0);
 
     return {
       original: dataUrl,
       cleanWhite: whiteCanvas.toDataURL('image/png'),
-      cadLineart: lineCanvas.toDataURL('image/png'),
+      isLightBg,
       tightBox,
       naturalWidth: img.naturalWidth || w,
       naturalHeight: img.naturalHeight || h,
@@ -569,7 +564,9 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
 }) => {
   // Automatically pick best auxiliary view from canvas (prefer multiview, then lineart, then artifact)
   const autoAuxNode = useMemo(() => {
-    const others = allImageNodes.filter((n) => n.imageUrl && !n.loading && n.badge !== '尺寸打样图');
+    const others = allImageNodes.filter(
+      (n) => n.imageUrl && !n.loading && n.badge !== '尺寸打样图' && n.badge !== '工程打样图'
+    );
     return (
       others.find((n) => n.role === 'multiview' && n.id !== sourceNode.id) ||
       others.find((n) => n.role === 'lineart') ||
@@ -584,9 +581,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
   const [mainNodeId, setMainNodeId] = useState<string>(sourceNode.id);
   const [auxNodeId, setAuxNodeId] = useState<string>(autoAuxNode.id);
   const [mainStyle, setMainStyle] = useState<ViewRenderStyle>('original');
-  const [auxStyle, setAuxStyle] = useState<ViewRenderStyle>(
-    autoAuxNode.role === 'lineart' ? 'original' : 'cad_lineart'
-  );
+  const [auxStyle, setAuxStyle] = useState<ViewRenderStyle>('original');
 
   const [length, setLength] = useState<number>(110);
   const [width, setWidth] = useState<number>(110);
@@ -606,7 +601,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
     existingProofing?.colorStandard || '参照左侧主色卡及 Pantone Coated 实样核色（ΔE < 1.5）'
   );
   const [shrinkageNote, setShrinkageNote] = useState<string>(
-    '未注公差按 GB/T 1804-m 执行，开模/烧制前须首样封样确认'
+    '按 GB/T 1804-m 执行，开模/烧制前须首样封样确认'
   );
 
   const [mainAssets, setMainAssets] = useState<ProcessedImageAssets | null>(null);
@@ -645,8 +640,16 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
   >(null);
 
   const selectableNodes = useMemo(
-    () => allImageNodes.filter((n) => Boolean(n.imageUrl) && !n.loading && n.badge !== '尺寸打样图'),
+    () => allImageNodes.filter((n) => Boolean(n.imageUrl) && !n.loading && n.badge !== '尺寸打样图' && n.badge !== '工程打样图'),
     [allImageNodes]
+  );
+  const canvasLineartNode = useMemo(
+    () => selectableNodes.find((n) => n.role === 'lineart') || null,
+    [selectableNodes]
+  );
+  const canvasMultiviewNode = useMemo(
+    () => selectableNodes.find((n) => n.role === 'multiview') || null,
+    [selectableNodes]
   );
 
   const mainNode = selectableNodes.find((n) => n.id === mainNodeId) || sourceNode;
@@ -700,8 +703,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
 
   const pickStyledUrl = (assets: ProcessedImageAssets | null, style: ViewRenderStyle, fallback: string) => {
     if (!assets) return fallback;
-    if (style === 'cad_lineart') return assets.cadLineart;
-    if (style === 'clean_white') return assets.cleanWhite;
+    if (style === 'clean_white' && assets.isLightBg) return assets.cleanWhite;
     return assets.original;
   };
 
@@ -933,7 +935,21 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
 
   const mainDisplayUrl = pickStyledUrl(mainAssets, mainStyle, mainNode.imageUrl || '');
   const auxDisplayUrl = pickStyledUrl(auxAssets, auxStyle, auxNode.imageUrl || '');
-  const refColorUrl = mainAssets?.original || mainNode.imageUrl || '';
+  // Section C (彩色材质效果参照) should ALWAYS show a colored artifact/product photo, never black-and-white lineart!
+  const colorRefNode =
+    mainNode.role !== 'lineart'
+      ? mainNode
+      : auxNode.role !== 'lineart'
+        ? auxNode
+        : sourceNode.role !== 'lineart'
+          ? sourceNode
+          : selectableNodes.find((n) => n.role !== 'lineart') || mainNode;
+  const refColorUrl =
+    colorRefNode.id === mainNode.id
+      ? mainAssets?.original || colorRefNode.imageUrl || ''
+      : colorRefNode.id === auxNode.id
+        ? auxAssets?.original || colorRefNode.imageUrl || ''
+        : colorRefNode.imageUrl || '';
 
   return (
     <div
@@ -1000,36 +1016,63 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
               </div>
             </div>
 
-            {/* 2. View Image & Rendering Style Picker */}
+            {/* 2. View Image & Real AI Lineart Picker */}
             <div className="rounded-xl bg-[#FAF8F4] border border-black/[0.06] p-3 space-y-2.5">
-              <div className="text-[11px] font-bold text-[#1A1D1C]">2. 图纸主图与视图风格</div>
+              <div className="text-[11px] font-bold text-[#1A1D1C]">2. 图纸主图与辅助视图</div>
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <span className="text-[10.5px] font-medium text-[#6E7370]">主视图选用画布图稿</span>
+                  <span className="text-[10.5px] font-medium text-[#6E7370]">A 区主视图（画布图稿）</span>
                   <div className="inline-flex rounded-md bg-white border border-black/10 p-0.5 text-[10px]">
-                    {(
-                      [
-                        { id: 'clean_white', label: '白底' },
-                        { id: 'cad_lineart', label: '线稿' },
-                        { id: 'original', label: '原图' },
-                      ] as const
-                    ).map((st) => (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMainNodeId(sourceNode.id);
+                        setMainStyle('original');
+                      }}
+                      className={`px-1.5 py-0.5 rounded cursor-pointer ${
+                        mainNode.id !== canvasLineartNode?.id ? 'bg-[#135B56] text-white font-semibold' : 'text-[#6E7370]'
+                      }`}
+                    >
+                      原图
+                    </button>
+                    {canvasLineartNode ? (
                       <button
-                        key={st.id}
                         type="button"
-                        onClick={() => setMainStyle(st.id)}
+                        onClick={() => {
+                          setMainNodeId(canvasLineartNode.id);
+                          setMainStyle('clean_white');
+                          if (auxNodeId === canvasLineartNode.id) {
+                            setAuxNodeId(canvasMultiviewNode?.id || sourceNode.id);
+                          }
+                        }}
                         className={`px-1.5 py-0.5 rounded cursor-pointer ${
-                          mainStyle === st.id ? 'bg-[#135B56] text-white font-semibold' : 'text-[#6E7370]'
+                          mainNode.id === canvasLineartNode.id ? 'bg-[#135B56] text-white font-semibold' : 'text-[#6E7370]'
                         }`}
                       >
-                        {st.label}
+                        AI 白描线稿
                       </button>
-                    ))}
+                    ) : (
+                      onGenerateAiByDimensions && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onGenerateAiByDimensions(buildSpec(), 'lineart');
+                            onClose();
+                          }}
+                          className="px-1.5 py-0.5 rounded text-[#135B56] hover:bg-[#E9F3F1] font-medium cursor-pointer"
+                        >
+                          + AI提线稿
+                        </button>
+                      )
+                    )}
                   </div>
                 </div>
                 <select
                   value={mainNode.id}
-                  onChange={(e) => setMainNodeId(e.target.value)}
+                  onChange={(e) => {
+                    setMainNodeId(e.target.value);
+                    setMainStyle('original');
+                  }}
                   className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-black/15 text-xs focus:outline-none focus:border-[#135B56]"
                 >
                   {selectableNodes.map((n) => (
@@ -1038,36 +1081,31 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                     </option>
                   ))}
                 </select>
+                <div className="text-[10px] text-[#868B87] mt-1">
+                  线稿仅使用 AI 提取的高精度白描线稿（绝不用失真滤镜糊图）
+                </div>
               </div>
 
               {layout === 'engineering_sheet' && (
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <span className="text-[10.5px] font-medium text-[#6E7370]">右上辅助视图（线稿/三视图）</span>
-                    <div className="inline-flex rounded-md bg-white border border-black/10 p-0.5 text-[10px]">
-                      {(
-                        [
-                          { id: 'cad_lineart', label: '线稿' },
-                          { id: 'clean_white', label: '白底' },
-                          { id: 'original', label: '原图' },
-                        ] as const
-                      ).map((st) => (
-                        <button
-                          key={st.id}
-                          type="button"
-                          onClick={() => setAuxStyle(st.id)}
-                          className={`px-1.5 py-0.5 rounded cursor-pointer ${
-                            auxStyle === st.id ? 'bg-[#135B56] text-white font-semibold' : 'text-[#6E7370]'
-                          }`}
-                        >
-                          {st.label}
-                        </button>
-                      ))}
-                    </div>
+                    <span className="text-[10.5px] font-medium text-[#6E7370]">B 区右上辅图（线稿 / 三视图）</span>
+                    {auxAssets?.isLightBg && (
+                      <button
+                        type="button"
+                        onClick={() => setAuxStyle((s) => (s === 'clean_white' ? 'original' : 'clean_white'))}
+                        className="text-[10px] text-[#135B56] hover:underline cursor-pointer"
+                      >
+                        {auxStyle === 'clean_white' ? '已去灰底' : '一键去灰底'}
+                      </button>
+                    )}
                   </div>
                   <select
                     value={auxNode.id}
-                    onChange={(e) => setAuxNodeId(e.target.value)}
+                    onChange={(e) => {
+                      setAuxNodeId(e.target.value);
+                      setAuxStyle('original');
+                    }}
                     className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-black/15 text-xs focus:outline-none focus:border-[#135B56]"
                   >
                     {selectableNodes.map((n) => (
@@ -1398,15 +1436,17 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                       height={mainFrame.h}
                       preserveAspectRatio="xMidYMid meet"
                     />
-                    <rect
-                      x={mainImgRect.x}
-                      y={mainImgRect.y}
-                      width={mainImgRect.w}
-                      height={mainImgRect.h}
-                      fill="none"
-                      stroke="#CBD5E1"
-                      strokeWidth={1}
-                    />
+                    {mainAssets && !mainAssets.isLightBg && (
+                      <rect
+                        x={mainImgRect.x}
+                        y={mainImgRect.y}
+                        width={mainImgRect.w}
+                        height={mainImgRect.h}
+                        fill="none"
+                        stroke="#CBD5E1"
+                        strokeWidth={1}
+                      />
+                    )}
                   </>
                 )}
 
@@ -1510,13 +1550,17 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                     {/* Horizontal divider between Top-Right (Aux Lineart/Side View) and Bottom-Right (Color Ref + Swatches) */}
                     <line x1={825} y1={BODY_TOP + 390} x2={SVG_W - PAD} y2={BODY_TOP + 390} stroke="#1E293B" strokeWidth={1.4} />
 
-                    {/* Top-Right: B. Auxiliary Lineart / Side / Multiview */}
+                    {/* Top-Right: B. Auxiliary Lineart / Side / Multiview (truthful title & label!) */}
                     <text x={842} y={BODY_TOP + 26} fontSize={13} fontWeight={700} fill="#135B56">
                       {auxNode.role === 'multiview'
-                        ? 'B. 同源多视角 / 侧视与俯视参照'
-                        : 'B. 工程轮廓线稿 / 侧面进深参照'}
+                        ? 'B. 同源多视角三视图（正 / 侧 / 俯）'
+                        : auxNode.role === 'lineart'
+                          ? 'B. AI 高精度白描工程线稿'
+                          : auxNode.role === 'exploded'
+                            ? 'B. 结构拆分爆炸图参照'
+                            : 'B. 辅助参考视图（可切换三视图/线稿）'}
                     </text>
-                    {auxDisplayUrl && (() => {
+                    {auxDisplayUrl && auxNode.id !== mainNode.id ? (() => {
                       const af = { x: 878, y: BODY_TOP + 44, w: 380, h: 274 };
                       const ar = computeMeetRect(af, auxAssets?.naturalWidth || 1, auxAssets?.naturalHeight || 1);
                       const ab = auxAssets?.tightBox || { x: 0.14, y: 0.08, w: 0.72, h: 0.84 };
@@ -1524,6 +1568,12 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                       const aby = ar.y + ab.y * ar.h;
                       const abw = ab.w * ar.w;
                       const abh = ab.h * ar.h;
+                      const bottomAuxLabel =
+                        auxNode.role === 'multiview'
+                          ? `${prefixW} ${fmtDim(derived.W, unit)}`
+                          : auxNode.role === 'lineart'
+                            ? `${prefixL} ${fmtDim(derived.L, unit)}`
+                            : `${prefixW} ${fmtDim(derived.W, unit)}`;
                       return (
                         <g>
                           <image
@@ -1539,7 +1589,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                             p2={[abx + abw, aby + abh]}
                             extDir={[0, 1]}
                             offset={Math.max(26, ar.y + ar.h - (aby + abh) + 26)}
-                            label={`${prefixW} ${fmtDim(derived.W, unit)}`}
+                            label={bottomAuxLabel}
                             fontSize={13.5}
                           />
                           <SvgDimLine
@@ -1552,7 +1602,27 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                           />
                         </g>
                       );
-                    })()}
+                    })() : (
+                      <g>
+                        <rect
+                          x={856}
+                          y={BODY_TOP + 54}
+                          width={492}
+                          height={292}
+                          rx={8}
+                          fill="#F8FAFC"
+                          stroke="#CBD5E1"
+                          strokeWidth={1.5}
+                          strokeDasharray="8 6"
+                        />
+                        <text x={1102} y={BODY_TOP + 185} textAnchor="middle" fontSize={14} fontWeight={700} fill="#475569">
+                          待补充侧视 / 俯视三视图或工程线稿
+                        </text>
+                        <text x={1102} y={BODY_TOP + 212} textAnchor="middle" fontSize={12} fill="#64748B">
+                          请在左侧选择另一张画布图稿，或点击下方「AI 生成同比例白底三视图」
+                        </text>
+                      </g>
+                    )}
 
                     {/* Bottom-Right: C. Color / Material Reference + Swatches + Summary */}
                     <text x={842} y={BODY_TOP + 416} fontSize={13} fontWeight={700} fill="#135B56">
@@ -1778,7 +1848,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                     {`3. 色彩标准：${colorNote.slice(0, 44)}${colorNote.length > 44 ? '…' : ''}`}
                   </text>
                   <text x={PAD + 16} y={SVG_H - PAD - BOT_BAR_H + 121} fontSize={12} fill="#334155">
-                    {`4. 公差验收：未注公差 ${tolerance}；${shrinkageNote.slice(0, 38)}${shrinkageNote.length > 38 ? '…' : ''}`}
+                    {`4. 公差验收：未注公差 ${tolerance}；${shrinkageNote.replace(/^未注公差/, '').slice(0, 38)}${shrinkageNote.length > 38 ? '…' : ''}`}
                   </text>
 
                   {/* Right: GB-style Title Block Table */}
