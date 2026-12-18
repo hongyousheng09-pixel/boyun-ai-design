@@ -280,6 +280,9 @@ export interface KnowledgeAsset {
   department: string;
   scope: PermissionScope;
   authNote?: string;
+  /** External museum / reference source attribution for human verification */
+  sourceUrl?: string;
+  sourceLabel?: string;
   createdAt: string;
   reuseCount: number;
   recommended?: boolean;

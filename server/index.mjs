@@ -22,6 +22,8 @@ import {
   verifyPassword,
 } from './crypto.mjs';
 import {
+  assertSafeOutboundUrlResolved,
+  downloadRemoteImageToUploads,
   executeLiveAgentOrchestrate,
   executeLiveArtifactDna,
   executeLiveArtifactVision,
@@ -718,6 +720,58 @@ app.delete('/api/tasks/:id/permanent', requireAuth, requireLead, (req, res) => {
 });
 
 // List automatic version snapshots for a task
+// Cross-device Freeform Canvas Graph Sync (nodes, edges, stageSections, proofing/narrative text cards)
+app.get('/api/tasks/:id/canvas', requireAuth, (req, res) => {
+  const existing = db.prepare('SELECT id, assignee_id, canvas_graph_json, canvas_updated_at FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '项目不存在' });
+  const accessErr = assertTaskAccess(req, existing);
+  if (accessErr) return res.status(403).json({ error: accessErr });
+  if (!existing.canvas_graph_json) {
+    return res.json({ graph: null, updatedAt: 0 });
+  }
+  try {
+    return res.json({
+      graph: JSON.parse(existing.canvas_graph_json),
+      updatedAt: Number(existing.canvas_updated_at || 0),
+    });
+  } catch {
+    return res.json({ graph: null, updatedAt: 0 });
+  }
+});
+
+app.put('/api/tasks/:id/canvas', requireAuth, (req, res) => {
+  const existing = db.prepare('SELECT id, assignee_id FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '项目不存在' });
+  const accessErr = assertTaskAccess(req, existing);
+  if (accessErr) return res.status(403).json({ error: accessErr });
+
+  const body = req.body || {};
+  const rawNodes = Array.isArray(body.nodes) ? body.nodes : [];
+  const rawEdges = Array.isArray(body.edges) ? body.edges : [];
+  const rawSections = Array.isArray(body.stageSections) ? body.stageSections : [];
+  const savedAt = Number(body.savedAt) || Date.now();
+  const safeUrl = (u) => (typeof u === 'string' && u.startsWith('data:') && u.length > 180000 ? '' : u);
+  const cleanNodes = rawNodes.slice(0, 120).map((n) => ({
+    ...n,
+    imageUrl: safeUrl(n.imageUrl),
+    beforeUrl: safeUrl(n.beforeUrl),
+    loading: false,
+    loadingText: undefined,
+  }));
+  const payload = JSON.stringify({
+    nodes: cleanNodes,
+    edges: rawEdges.slice(0, 240),
+    stageSections: rawSections.slice(0, 12),
+    savedAt,
+  });
+  db.prepare("UPDATE tasks SET canvas_graph_json = ?, canvas_updated_at = ?, updated_at = datetime('now', 'localtime') WHERE id = ?").run(
+    payload,
+    savedAt,
+    req.params.id
+  );
+  res.json({ ok: true, savedAt });
+});
+
 app.get('/api/tasks/:id/snapshots', requireAuth, (req, res) => {
   const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '项目不存在' });
@@ -871,6 +925,177 @@ app.delete('/api/tasks/:id', requireAuth, requireLead, (req, res) => {
 });
 
 // ==================== KNOWLEDGE BASE CRUD ====================
+// External Public Museum Open-Access Artifact Search (with verified source URLs for human review)
+const ZH_TO_MUSEUM_EN = [
+  ['博山炉', 'boshan incense burner'],
+  ['香炉', 'chinese incense burner'],
+  ['青花瓷', 'blue and white porcelain'],
+  ['青花', 'blue and white porcelain'],
+  ['青瓷', 'chinese celadon'],
+  ['汝窑', 'ru ware celadon'],
+  ['越窑', 'yue ware celadon'],
+  ['青铜器', 'chinese bronze'],
+  ['青铜', 'chinese bronze'],
+  ['错金', 'inlaid gold bronze'],
+  ['鎏金', 'gilt bronze'],
+  ['唐三彩', 'sancai tang'],
+  ['玉器', 'chinese jade'],
+  ['玉佩', 'chinese jade pendant'],
+  ['良渚', 'liangzhu jade'],
+  ['漆器', 'chinese lacquer'],
+  ['景泰蓝', 'chinese cloisonne'],
+  ['掐丝珐琅', 'chinese cloisonne'],
+  ['珐琅', 'cloisonne enamel'],
+  ['茶具', 'chinese teapot tea bowl'],
+  ['茶壶', 'chinese teapot'],
+  ['龙纹', 'chinese dragon'],
+  ['行龙', 'chinese dragon'],
+  ['凤纹', 'chinese phoenix'],
+  ['铜镜', 'chinese bronze mirror'],
+  ['金银器', 'chinese gold silver'],
+  ['发簪', 'chinese hairpin'],
+  ['胸针', 'brooch'],
+  ['敦煌', 'dunhuang'],
+  ['敦煌飞天', 'dunhuang apsara'],
+  ['佛像', 'chinese buddhist sculpture'],
+  ['花瓶', 'chinese vase'],
+  ['葫芦', 'chinese gourd vase'],
+  ['书画', 'chinese painting'],
+  ['山水', 'chinese landscape painting'],
+  ['屏风', 'chinese folding screen'],
+  ['印章', 'chinese seal'],
+  ['竹雕', 'chinese bamboo carving'],
+  ['瓷器', 'chinese porcelain'],
+  ['陶器', 'chinese pottery'],
+  ['丝绸', 'chinese silk'],
+  ['织锦', 'chinese brocade'],
+];
+
+const OFFICIAL_MUSEUM_PORTALS = [
+  { name: '故宫博物院 · 数字文物库', url: 'https://digicol.dpm.org.cn/', region: '国内官方', note: '10 万+ 馆藏高清文物，支持按分类/朝代检索' },
+  { name: '中国国家博物馆 · 馆藏精品', url: 'https://www.chnmuseum.cn/zp/zpml/', region: '国内官方', note: '国博官方文物目录与图文说明' },
+  { name: '数字敦煌 · 资源库', url: 'https://www.e-dunhuang.com/', region: '国内官方', note: '敦煌莫高窟壁画与彩塑纹样参考' },
+  { name: '上海博物馆 · 典藏珍品', url: 'https://www.shanghaimuseum.net/mu/frontend/pg/collection/index', region: '国内官方', note: '青铜/陶瓷/书画高清典藏' },
+  { name: '克利夫兰艺术博物馆 (CC0)', url: 'https://www.clevelandart.org/art/collection/search', region: '公开开源', note: 'CC0 公有领域，支持本页直连检索' },
+  { name: '大都会艺术博物馆 (CC0)', url: 'https://www.metmuseum.org/art/collection', region: '公开开源', note: 'CC0 公有领域，支持本页直连检索' },
+];
+
+function translateMuseumQuery(q) {
+  let out = String(q || '').trim();
+  const hasCjk = /[\u4e00-\u9fff]/.test(out);
+  if (!hasCjk) return out || 'chinese bronze';
+  const hits = [];
+  for (const [zh, en] of ZH_TO_MUSEUM_EN) {
+    if (out.includes(zh)) hits.push(en);
+  }
+  if (hits.length > 0) return hits.slice(0, 2).join(' ');
+  return `chinese art ${out}`;
+}
+
+app.get('/api/knowledge/external-search', requireAuth, async (req, res) => {
+  const rawQuery = String(req.query.q || '').trim();
+  if (!rawQuery) {
+    return res.json({ items: [], translatedQuery: '', portals: OFFICIAL_MUSEUM_PORTALS });
+  }
+  const translatedQuery = translateMuseumQuery(rawQuery);
+  const items = [];
+  let warning = '';
+
+  const fetchWithTimeout = async (url, ms = 7500) => {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), ms);
+    try {
+      const r = await fetch(url, {
+        headers: { 'User-Agent': 'BoyunCulturalDesignPlatform/1.0' },
+        signal: ctrl.signal,
+      });
+      if (!r.ok) return null;
+      return await r.json();
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(t);
+    }
+  };
+
+  try {
+    const cmaUrl = `https://openaccess-api.clevelandart.org/api/artworks/?q=${encodeURIComponent(translatedQuery)}&has_image=1&cc0&limit=10`;
+    const metUrl = `https://collectionapi.metmuseum.org/public/collection/v1.1/search?hasImages=true&isPublicDomain=true&q=${encodeURIComponent(translatedQuery)}`;
+    const [cmaData, metData] = await Promise.all([fetchWithTimeout(cmaUrl, 7500), fetchWithTimeout(metUrl, 6500)]);
+
+    if (Array.isArray(cmaData?.data)) {
+      for (const art of cmaData.data) {
+        const webImg = art?.images?.web?.url || art?.images?.print?.url || '';
+        if (!webImg) continue;
+        items.push({
+          id: `ext-cma-${art.id}`,
+          title: String(art.title || '未命名馆藏'),
+          museum: '克利夫兰艺术博物馆 (Cleveland Museum of Art)',
+          dynasty: String(art.creation_date || (Array.isArray(art.culture) ? art.culture[0] : '') || '历史馆藏'),
+          category: String(art.type || art.department || '文物素材'),
+          medium: String(art.technique || ''),
+          image: webImg,
+          sourceUrl: art.url || `https://www.clevelandart.org/art/${art.accession_number || art.id}`,
+          sourceLabel: 'Cleveland Museum of Art Open Access',
+          license: 'CC0 公开馆藏（入库/商用前仍须人工核验）',
+        });
+      }
+    }
+
+    if (Array.isArray(metData?.objectIDs) && metData.objectIDs.length > 0) {
+      const topIds = metData.objectIDs.slice(0, 6);
+      const details = await Promise.all(
+        topIds.map((oid) =>
+          fetchWithTimeout(`https://collectionapi.metmuseum.org/public/collection/v1/objects/${oid}`, 4500)
+        )
+      );
+      for (const obj of details) {
+        const img = obj?.primaryImageSmall || obj?.primaryImage || '';
+        if (!img) continue;
+        items.push({
+          id: `ext-met-${obj.objectID}`,
+          title: String(obj.title || '未命名馆藏'),
+          museum: '大都会艺术博物馆 (The Met)',
+          dynasty: String(obj.dynasty || obj.objectDate || obj.culture || '历史馆藏'),
+          category: String(obj.classification || obj.objectName || '文物素材'),
+          medium: String(obj.medium || ''),
+          image: img,
+          sourceUrl: obj.objectURL || `https://www.metmuseum.org/art/collection/search/${obj.objectID}`,
+          sourceLabel: 'The Met Open Access',
+          license: 'CC0 公有领域（入库/商用前仍须人工核验）',
+        });
+      }
+    }
+
+    if (items.length === 0) {
+      warning = '未从公开开源馆藏接口匹配到图片（或当前网络暂无法直连海外接口）。你可以换用关键词（如「青铜器」「青瓷」「博山炉」「龙纹」），或直接使用下方国内官方数字文物库入口下载后，点「上传外部成品」并填入来源网址留痕。';
+    }
+  } catch {
+    warning = '外部公开馆藏检索暂不可达，请使用下方国内官方数字文物库入口查找并手动上传留痕。';
+  }
+
+  res.json({
+    items: items.slice(0, 16),
+    translatedQuery,
+    warning,
+    portals: OFFICIAL_MUSEUM_PORTALS,
+  });
+});
+
+app.post('/api/knowledge/import-external-image', requireAuth, async (req, res) => {
+  const { imageUrl = '' } = req.body || {};
+  if (!imageUrl || !/^https?:\/\//i.test(String(imageUrl).trim())) {
+    return res.status(400).json({ error: '请提供有效的外部图片网址（http/https）' });
+  }
+  try {
+    const safe = await assertSafeOutboundUrlResolved(String(imageUrl).trim());
+    const localUrl = await downloadRemoteImageToUploads(safe, 'extmuseum');
+    res.json({ url: localUrl });
+  } catch (err) {
+    res.status(400).json({ error: err?.message || '外部图片拉取失败，请检查网址是否可公开访问' });
+  }
+});
+
 app.get('/api/knowledge', requireAuth, (req, res) => {
   const rows = db.prepare('SELECT payload_json FROM knowledge_assets ORDER BY rowid DESC').all();
   const all = rows.map((r) => JSON.parse(r.payload_json));
@@ -2152,6 +2377,7 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
     fallbackImage = '',
     referenceImageUrl = '',
     styleRefImageUrl = '',
+    seed: reqSeed = null,
   } = req.body || {};
 
   const started = Date.now();
@@ -2168,6 +2394,8 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
   let executionMode = 'local_engine';
   let referenceConditioned = false;
   let actualModelUsed = resolved?.modelVersion || '';
+  let usedSeed = reqSeed !== null && reqSeed !== undefined && String(reqSeed).trim() !== '' ? Number(reqSeed) : null;
+  let seedSupported = false;
   let errorMsg = '';
 
   const refBuf = referenceImageUrl ? readLocalAssetBuffer(referenceImageUrl) : null;
@@ -2187,12 +2415,15 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
         referenceBuffer: refBuf,
         styleRefBuffer: styleBuf,
         strictReference,
+        seed: usedSeed,
       });
       if (live?.imageUrl) {
         resultUrl = live.imageUrl;
         executionMode = 'live';
         referenceConditioned = Boolean(live.referenceConditioned);
         if (live.modelUsed) actualModelUsed = live.modelUsed;
+        if (live.seed !== undefined) usedSeed = live.seed;
+        if (live.seedSupported !== undefined) seedSupported = Boolean(live.seedSupported);
       }
     } catch (err) {
       errorMsg = err?.message || '云端生图接口调用失败';
@@ -2234,7 +2465,10 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
     resultUrl = fallbackImage || taskObj?.concepts?.[0]?.image || taskObj?.artifactImage || '/assets/concept_celadon_a.jpg';
   }
 
-  const seed = Math.floor(10000000 + Math.random() * 89999999);
+  const seed =
+    usedSeed !== null && Number.isFinite(usedSeed)
+      ? Math.max(0, Math.floor(usedSeed))
+      : Math.floor(10000000 + Math.random() * 89999999);
   const variant = {
     id: `c-${Date.now()}`,
     title: `${styleTag} #${(taskObj?.concepts?.length || 0) + 1}`,
@@ -2282,6 +2516,8 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
     executionMode,
     referenceConditioned,
     modelUsed: actualModelUsed || undefined,
+    seed,
+    seedSupported,
     keySource: resolved?.keySource || 'local_fallback',
     latencyMs,
     notice:

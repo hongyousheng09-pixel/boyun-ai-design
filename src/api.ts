@@ -215,6 +215,26 @@ export const api = {
       method: 'DELETE',
     }),
 
+  getTaskCanvas: (taskId: string) =>
+    apiFetch<{
+      graph: {
+        nodes: unknown[];
+        edges: unknown[];
+        stageSections?: unknown[];
+        savedAt?: number;
+      } | null;
+      updatedAt: number;
+    }>(`/api/tasks/${encodeURIComponent(taskId)}/canvas`),
+
+  saveTaskCanvas: (
+    taskId: string,
+    payload: { nodes: unknown[]; edges: unknown[]; stageSections?: unknown[]; savedAt: number }
+  ) =>
+    apiFetch<{ ok: boolean; savedAt: number }>(`/api/tasks/${encodeURIComponent(taskId)}/canvas`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
   getTaskSnapshots: (taskId: string) =>
     apiFetch<{
       snapshots: {
@@ -258,6 +278,31 @@ export const api = {
   deleteKnowledge: (id: string) =>
     apiFetch<{ ok: boolean }>(`/api/knowledge/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+    }),
+
+  searchExternalMuseums: (q: string) =>
+    apiFetch<{
+      items: {
+        id: string;
+        title: string;
+        museum: string;
+        dynasty: string;
+        category: string;
+        medium: string;
+        image: string;
+        sourceUrl: string;
+        sourceLabel: string;
+        license: string;
+      }[];
+      translatedQuery: string;
+      warning?: string;
+      portals: { name: string; url: string; region: string; note: string }[];
+    }>(`/api/knowledge/external-search?q=${encodeURIComponent(q)}`),
+
+  importExternalMuseumImage: (imageUrl: string) =>
+    apiFetch<{ url: string }>('/api/knowledge/import-external-image', {
+      method: 'POST',
+      body: JSON.stringify({ imageUrl }),
     }),
 
   // Employees & Groups
@@ -582,6 +627,7 @@ export const api = {
     fallbackImage?: string;
     referenceImageUrl?: string;
     styleRefImageUrl?: string;
+    seed?: number | null;
   }) =>
     apiFetch<{
       variant: ConceptVariant | null;
@@ -589,6 +635,8 @@ export const api = {
       executionMode: string;
       referenceConditioned?: boolean;
       modelUsed?: string;
+      seed?: number;
+      seedSupported?: boolean;
       keySource: string;
       latencyMs: number;
       notice: string;

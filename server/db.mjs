@@ -232,6 +232,23 @@ function migrateUserModelKeyColumns() {
 
 migrateUserModelKeyColumns();
 
+// Safe idempotent migration: add cross-device freeform canvas graph sync columns to tasks
+function migrateTaskCanvasColumns() {
+  try {
+    const cols = db.prepare('PRAGMA table_info(tasks)').all().map((c) => c.name);
+    if (!cols.includes('canvas_graph_json')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN canvas_graph_json TEXT NOT NULL DEFAULT ''");
+    }
+    if (!cols.includes('canvas_updated_at')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN canvas_updated_at INTEGER NOT NULL DEFAULT 0");
+    }
+  } catch {
+    // ignore
+  }
+}
+
+migrateTaskCanvasColumns();
+
 // Upgrade untouched legacy default seed modelVersion values to current 2026 flagship IDs
 function migrateLegacySeedVersions() {
   const LEGACY_MAP = {

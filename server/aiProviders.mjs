@@ -988,12 +988,17 @@ export async function executeLiveImageGeneration({
   referenceBuffer = null,
   styleRefBuffer = null,
   strictReference = false,
+  seed = null,
 }) {
   if (!resolved?.activeKey) return null;
   const { model, endpoint, activeKey, activeSecret, modelVersion, workflowDeepenId, timeoutSec } = resolved;
   await assertSafeOutboundUrlResolved(endpoint);
   const sizeMap = { '1:1': '1024x1024', '4:3': '1152x896', '3:4': '896x1152', '16:9': '1344x768' };
   const size = sizeMap[aspectRatio] || '1024x1024';
+  const parsedSeed =
+    seed !== null && seed !== undefined && String(seed).trim() !== '' && Number.isFinite(Number(seed))
+      ? Math.max(0, Math.floor(Number(seed)))
+      : null;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 150, 150) * 1000);
@@ -1011,6 +1016,7 @@ export async function executeLiveImageGeneration({
             negativePrompt: String(negativePrompt || '').slice(0, 2000),
             aspectRatio,
             imgCount: 1,
+            seed: parsedSeed ?? undefined,
             sourceImageBase64: referenceBuffer ? referenceBuffer.toString('base64') : undefined,
           },
         }),
@@ -1022,7 +1028,12 @@ export async function executeLiveImageGeneration({
       if (!remoteUrl) {
         throw new Error(`Liblib 任务已提交（ID: ${data?.data?.generateUuid || '异步'}），请检查 Workflow ID 配置`);
       }
-      return { imageUrl: await downloadRemoteImageToUploads(remoteUrl, 'liblib'), referenceConditioned: Boolean(referenceBuffer) };
+      return {
+        imageUrl: await downloadRemoteImageToUploads(remoteUrl, 'liblib'),
+        referenceConditioned: Boolean(referenceBuffer),
+        seed: parsedSeed,
+        seedSupported: true,
+      };
     }
 
     const pickImageModelCandidates = async () => {
@@ -1149,13 +1160,23 @@ export async function executeLiveImageGeneration({
         const item = data?.data?.[0];
         if (item?.b64_json) {
           const saved = saveDataUrlToUploads(`data:image/png;base64,${item.b64_json}`, model.id);
-          if (saved) return { imageUrl: saved, referenceConditioned: true, modelUsed: usedModel };
+          if (saved) {
+            return {
+              imageUrl: saved,
+              referenceConditioned: true,
+              modelUsed: usedModel,
+              seed: parsedSeed,
+              seedSupported: !/^gpt-image/i.test(usedModel),
+            };
+          }
         }
         if (item?.url) {
           return {
             imageUrl: await downloadRemoteImageToUploads(item.url, model.id),
             referenceConditioned: true,
             modelUsed: usedModel,
+            seed: parsedSeed,
+            seedSupported: !/^gpt-image/i.test(usedModel),
           };
         }
         return null;
@@ -1231,6 +1252,7 @@ export async function executeLiveImageGeneration({
       };
       if (!gptImg) {
         payload.response_format = 'url';
+        if (parsedSeed !== null) payload.seed = parsedSeed;
       }
       const resp = await fetch(imageUrlEndpoint, {
         method: 'POST',
@@ -1278,13 +1300,23 @@ export async function executeLiveImageGeneration({
     const item = data?.data?.[0];
     if (item?.b64_json) {
       const saved = saveDataUrlToUploads(`data:image/png;base64,${item.b64_json}`, model.id);
-      if (saved) return { imageUrl: saved, referenceConditioned: false, modelUsed: lastTriedModel };
+      if (saved) {
+        return {
+          imageUrl: saved,
+          referenceConditioned: false,
+          modelUsed: lastTriedModel,
+          seed: parsedSeed,
+          seedSupported: !/^gpt-image/i.test(lastTriedModel),
+        };
+      }
     }
     if (item?.url) {
       return {
         imageUrl: await downloadRemoteImageToUploads(item.url, model.id),
         referenceConditioned: false,
         modelUsed: lastTriedModel,
+        seed: parsedSeed,
+        seedSupported: !/^gpt-image/i.test(lastTriedModel),
       };
     }
     throw new Error('接口未返回图片数据');

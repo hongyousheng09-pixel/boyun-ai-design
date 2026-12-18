@@ -42,6 +42,7 @@ interface TaskDispatchViewProps {
   onDeleteTask: (taskId: string) => void;
   onRestoreTask?: (restored: DesignTask) => void;
   onClearSampleData?: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 const STAGE_META: Record<DesignStage, { label: string; idx: number }> = {
@@ -101,6 +102,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
   onDeleteTask,
   onRestoreTask,
   onClearSampleData,
+  onNotify,
 }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | TaskStatus>('all');
   const [showTrashDrawer, setShowTrashDrawer] = useState(false);
@@ -154,6 +156,8 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
   const [reassigningTaskId, setReassigningTaskId] = useState<string | null>(null);
   const [confirmDeleteTaskId, setConfirmDeleteTaskId] = useState<string | null>(null);
   const [meetingNotesFile, setMeetingNotesFile] = useState<string>('');
+  const [meetingNotesUrl, setMeetingNotesUrl] = useState<string>('');
+  const [uploadingMeetingFile, setUploadingMeetingFile] = useState<boolean>(false);
   const [customArtifactUrl, setCustomArtifactUrl] = useState<string | null>(null);
   const [customArtifactName, setCustomArtifactName] = useState<string>('');
   const [customMuseumName, setCustomMuseumName] = useState<string>('浙江省博物馆');
@@ -368,6 +372,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
     setAuthScope('project_only');
     setDueDate('2026-12-22');
     setMeetingNotesFile('');
+    setMeetingNotesUrl('');
     setCustomArtifactUrl(null);
     setCustomArtifactName('');
     setCustomDynasty('');
@@ -396,6 +401,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
     setAuthScope(t.authScope);
     setDueDate(t.dueDate);
     setMeetingNotesFile(t.meetingNotesFile || '');
+    setMeetingNotesUrl(t.meetingNotesUrl || '');
     setCustomArtifactUrl(t.artifactImage);
     setCustomArtifactName(t.artifactName);
     setCustomMuseumName(t.museum);
@@ -423,6 +429,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
             ? customArtifactName.trim() || target.artifactFileName
             : target.artifactFileName,
           meetingNotesFile: meetingNotesFile || undefined,
+          meetingNotesUrl: meetingNotesUrl || undefined,
         });
       }
       setShowCreateDrawer(false);
@@ -512,6 +519,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
     setTitle('');
     setBrief('');
     setMeetingNotesFile('');
+    setMeetingNotesUrl('');
   };
 
   return (
@@ -1346,26 +1354,62 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                   <label className="flex items-center justify-between px-3 py-2.5 rounded-xl border border-dashed border-black/[0.15] hover:border-[#0F5F5B] bg-[#FAFBFD] text-xs text-[#525866] cursor-pointer transition-colors">
                     <span className="flex items-center gap-2 truncate">
                       <Paperclip className="w-3.5 h-3.5 text-[#0F5F5B] shrink-0" />
-                      {meetingNotesFile || '上传立项会议纪要 / 馆方设计要求文档（PDF / Word / 图片）'}
+                      {uploadingMeetingFile
+                        ? '正在上传附件至服务器...'
+                        : meetingNotesFile || '上传立项会议纪要 / 馆方设计要求文档（PDF / Word / TXT / 图片）'}
                     </span>
                     <input
                       type="file"
+                      accept=".pdf,.doc,.docx,.txt,.md,.png,.jpg,.jpeg,.webp"
                       className="hidden"
-                      onChange={(e) => {
+                      disabled={uploadingMeetingFile}
+                      onChange={async (e) => {
                         const f = e.target.files?.[0];
-                        if (f) setMeetingNotesFile(f.name);
+                        e.target.value = '';
+                        if (!f) return;
+                        setUploadingMeetingFile(true);
+                        try {
+                          const uploaded = await api.uploadFile(f);
+                          setMeetingNotesFile(f.name);
+                          setMeetingNotesUrl(uploaded.url);
+                          onNotify?.(`已上传会议纪要附件「${f.name}」`);
+                        } catch (err) {
+                          onNotify?.(err instanceof Error ? `附件上传失败：${err.message}` : '附件上传失败');
+                        } finally {
+                          setUploadingMeetingFile(false);
+                        }
                       }}
                     />
-                    <span className="text-[11px] font-medium text-[#0F5F5B] shrink-0 ml-2">选择文件</span>
+                    <span className="text-[11px] font-medium text-[#0F5F5B] shrink-0 ml-2">
+                      {uploadingMeetingFile ? '上传中...' : '选择文件'}
+                    </span>
                   </label>
                   {meetingNotesFile && (
-                    <button
-                      type="button"
-                      onClick={() => setMeetingNotesFile('')}
-                      className="mt-1 text-[11px] text-[#868C98] hover:text-[#B91C1C] cursor-pointer"
-                    >
-                      移除已选附件
-                    </button>
+                    <div className="mt-1.5 flex items-center gap-3 text-[11px]">
+                      {meetingNotesUrl ? (
+                        <a
+                          href={meetingNotesUrl}
+                          download={meetingNotesFile}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[#0F5F5B] font-medium hover:underline"
+                        >
+                          下载 / 查看已上传附件 ↗
+                        </a>
+                      ) : (
+                        <span className="text-[#9A6E26]">历史记录仅含文件名，请重新选择文件上传</span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMeetingNotesFile('');
+                          setMeetingNotesUrl('');
+                        }}
+                        className="text-[#868C98] hover:text-[#B91C1C] cursor-pointer"
+                      >
+                        移除附件
+                      </button>
+                    </div>
                   )}
                 </div>
 

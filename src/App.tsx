@@ -619,6 +619,7 @@ export function App() {
                 notify(err instanceof Error ? err.message : '清空失败');
               }
             }}
+            onNotify={notify}
           />
         )}
 

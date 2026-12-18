@@ -84,6 +84,10 @@ export interface CanvasNode {
   imageUrl?: string;
   beforeUrl?: string;
   prompt?: string;
+  negativePrompt?: string;
+  seed?: number;
+  seedSupported?: boolean;
+  referenceConditioned?: boolean;
   modelLabel?: string;
   isMaster?: boolean;
   isFinalApproved?: boolean;

@@ -110,9 +110,94 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
   const [extCategory, setExtCategory] = useState('饰品 / 珐琅胸针');
   const [extPrompt, setExtPrompt] = useState('');
   const [extPhilosophy, setExtPhilosophy] = useState('');
-  const [extScope, setExtScope] = useState<PermissionScope>('enterprise');
+  const [extScope, setExtScope] = useState<PermissionScope>('department');
   const [extImagePreview, setExtImagePreview] = useState<string | null>(null);
+  const [extSourceUrl, setExtSourceUrl] = useState('');
+  const [extSourceLabel, setExtSourceLabel] = useState('');
   const [lightbox, setLightbox] = useState<{ src: string; title: string; subtitle?: string } | null>(null);
+
+  // External Public Museum Open-Access Search (with source URL attribution)
+  const [kbTab, setKbTab] = useState<'internal' | 'external'>('internal');
+  const [extSearchQuery, setExtSearchQuery] = useState('');
+  const [extSearching, setExtSearching] = useState(false);
+  const [extSearchWarning, setExtSearchWarning] = useState('');
+  const [extTranslatedQuery, setExtTranslatedQuery] = useState('');
+  const [extResults, setExtResults] = useState<
+    {
+      id: string;
+      title: string;
+      museum: string;
+      dynasty: string;
+      category: string;
+      medium: string;
+      image: string;
+      sourceUrl: string;
+      sourceLabel: string;
+      license: string;
+    }[]
+  >([]);
+  const [extPortals, setExtPortals] = useState<
+    { name: string; url: string; region: string; note: string }[]
+  >([]);
+  const [importingExtId, setImportingExtId] = useState<string | null>(null);
+
+  const runExternalSearch = async (overrideQ?: string) => {
+    const q = (overrideQ ?? extSearchQuery).trim();
+    setExtSearching(true);
+    setExtSearchWarning('');
+    try {
+      const res = await api.searchExternalMuseums(q);
+      setExtResults(res.items || []);
+      setExtTranslatedQuery(res.translatedQuery || '');
+      setExtSearchWarning(res.warning || '');
+      if (res.portals?.length) setExtPortals(res.portals);
+    } catch (err) {
+      setExtSearchWarning(err instanceof Error ? err.message : '外网公开馆藏检索失败');
+    } finally {
+      setExtSearching(false);
+    }
+  };
+
+  useEffect(() => {
+    if (kbTab === 'external' && extPortals.length === 0) {
+      api.searchExternalMuseums('').then((r) => {
+        if (r.portals?.length) setExtPortals(r.portals);
+      }).catch(() => {});
+    }
+  }, [kbTab, extPortals.length]);
+
+  const handleImportExternalResult = async (item: (typeof extResults)[number]) => {
+    setImportingExtId(item.id);
+    try {
+      const saved = await api.importExternalMuseumImage(item.image);
+      const newAsset: KnowledgeAsset = {
+        id: `kb-ext-${Date.now()}`,
+        type: 'artifact',
+        title: item.title,
+        museum: item.museum,
+        dynasty: item.dynasty,
+        category: item.category || '文物素材',
+        tags: ['文物素材', '外部公开馆藏', item.dynasty].filter(Boolean).slice(0, 4),
+        image: saved.url,
+        paramsSummary: item.medium || '公开馆藏导入',
+        designPhilosophy: `来源：${item.sourceLabel}${item.medium ? `；材质/工艺：${item.medium}` : ''}。`,
+        author: currentDesignerName,
+        department: currentDesignerGroup,
+        scope: 'personal',
+        authNote: `${item.license}（默认暂存为个人草稿，经人工核验授权后再改为部门/全员共享）`,
+        sourceUrl: item.sourceUrl,
+        sourceLabel: item.sourceLabel,
+        createdAt: '刚刚',
+        reuseCount: 0,
+      };
+      onAddExternalAsset(newAsset);
+      onNotify(`已下载「${item.title}」并保留官方来源链接入库（暂存为个人草稿，待人工核验）`);
+    } catch (err) {
+      onNotify(err instanceof Error ? `导入失败：${err.message}` : '外部图片导入失败');
+    } finally {
+      setImportingExtId(null);
+    }
+  };
 
   const selectedAsset = assets.find((a) => a.id === selectedAssetId) ?? null;
   const allMuseums = Array.from(new Set(assets.map((a) => a.museum)));
@@ -223,6 +308,9 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
       author: currentDesignerName,
       department: currentDesignerGroup,
       scope: extScope,
+      sourceUrl: extSourceUrl.trim() || undefined,
+      sourceLabel: extSourceLabel.trim() || undefined,
+      authNote: extSourceUrl.trim() ? '外部来源素材，引用或商用前须人工核验授权范围。' : undefined,
       createdAt: '刚刚',
       reuseCount: 0,
     };
@@ -231,6 +319,8 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
     setExtTitle('');
     setExtPrompt('');
     setExtPhilosophy('');
+    setExtSourceUrl('');
+    setExtSourceLabel('');
     setExtImagePreview(null);
   };
 
@@ -253,15 +343,179 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
           </p>
         </div>
 
-        <button
-          onClick={() => setShowUploadModal(true)}
-          className="studio-btn-primary inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-medium cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          上传外部成品
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex p-1 rounded-xl bg-[#EFECE5] border border-[#1C1917]/[0.06] text-xs">
+            <button
+              type="button"
+              onClick={() => setKbTab('internal')}
+              className={`px-3.5 py-1.5 rounded-lg font-medium cursor-pointer transition-all ${
+                kbTab === 'internal' ? 'bg-white text-[#135B56] shadow-2xs' : 'text-[#656A67] hover:text-[#1A1816]'
+              }`}
+            >
+              企业内部知识库 ({assets.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setKbTab('external')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg font-medium cursor-pointer transition-all ${
+                kbTab === 'external' ? 'bg-white text-[#135B56] shadow-2xs' : 'text-[#656A67] hover:text-[#1A1816]'
+              }`}
+            >
+              <Globe className="w-3.5 h-3.5" />
+              公开博物馆检索（含来源）
+            </button>
+          </div>
+          <button
+            onClick={() => setShowUploadModal(true)}
+            className="studio-btn-primary inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-medium cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            上传外部成品
+          </button>
+        </div>
       </div>
 
+      {kbTab === 'external' ? (
+        <div className="space-y-5">
+          {/* External Public Museum Search Bar */}
+          <div className="studio-toolbar rounded-2xl p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-[#8C877E] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={extSearchQuery}
+                  onChange={(e) => setExtSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void runExternalSearch();
+                  }}
+                  placeholder="输入中文或英文文物关键词（如：青铜器、博山炉、青瓷、青花瓷、龙纹、玉器、茶具、景泰蓝）..."
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-[#1C1917]/[0.08] text-xs focus:outline-none focus:border-[#135B56]"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={extSearching || !extSearchQuery.trim()}
+                onClick={() => void runExternalSearch()}
+                className="studio-btn-primary inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-50"
+              >
+                {extSearching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
+                {extSearching ? '检索公开馆藏中...' : '检索 CC0 公开馆藏'}
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="text-[#7A756D]">快捷检索：</span>
+              {['青铜器', '青瓷', '青花瓷', '博山炉', '龙纹', '玉器', '唐三彩', '景泰蓝', '茶具'].map((kw) => (
+                <button
+                  key={kw}
+                  type="button"
+                  onClick={() => {
+                    setExtSearchQuery(kw);
+                    void runExternalSearch(kw);
+                  }}
+                  className="px-2.5 py-0.5 rounded-full bg-white border border-black/[0.08] hover:border-[#135B56] hover:text-[#135B56] text-[#545956] cursor-pointer"
+                >
+                  {kw}
+                </button>
+              ))}
+              {extTranslatedQuery && (
+                <span className="ml-auto text-[10.5px] text-[#8C877E] font-mono">
+                  映射馆藏词：{extTranslatedQuery}
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] text-[#9A6E26] bg-[#FEF6E7] border border-[#B08948]/20 rounded-xl px-3 py-2 flex items-center gap-2">
+              <Shield className="w-3.5 h-3.5 shrink-0" />
+              <span>所有外部检索结果均强制保留官方来源网址与版权说明；一键入库默认先存为「个人草稿」，经人工核验后方可共享给团队。</span>
+            </div>
+          </div>
+
+          {extSearchWarning && (
+            <div className="rounded-2xl bg-white border border-[#1C1917]/[0.08] p-5 text-xs text-[#6E6A63] flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-[#B08948] shrink-0 mt-0.5" />
+              <span>{extSearchWarning}</span>
+            </div>
+          )}
+
+          {extResults.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              {extResults.map((item) => (
+                <div key={item.id} className="studio-card rounded-2xl overflow-hidden flex flex-col">
+                  <div className="relative aspect-[4/3] bg-[#EFECE5] overflow-hidden">
+                    <img
+                      src={item.image}
+                      alt={item.title}
+                      loading="lazy"
+                      className="w-full h-full object-cover hover:scale-[1.03] transition-transform duration-300 cursor-pointer"
+                      onClick={() => setLightbox({ src: item.image, title: item.title, subtitle: `${item.museum} · ${item.dynasty}` })}
+                    />
+                    <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-black/65 text-white text-[10px] backdrop-blur-xs">
+                      {item.sourceLabel.includes('Met') ? 'The Met · CC0' : 'Cleveland · CC0'}
+                    </span>
+                  </div>
+                  <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
+                    <div>
+                      <h3 className="text-xs font-semibold text-[#1A1816] line-clamp-2 leading-snug">{item.title}</h3>
+                      <div className="text-[10.5px] text-[#7A756D] mt-1 truncate">{item.dynasty} · {item.category}</div>
+                      {item.medium && <div className="text-[10px] text-[#8C877E] truncate mt-0.5">{item.medium}</div>}
+                    </div>
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-black/[0.05]">
+                      <a
+                        href={item.sourceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-0.5 text-[11px] text-[#545956] hover:text-[#135B56] hover:underline"
+                      >
+                        官方来源 <ArrowUpRight className="w-3 h-3" />
+                      </a>
+                      <button
+                        type="button"
+                        disabled={importingExtId === item.id}
+                        onClick={() => void handleImportExternalResult(item)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E9F3F1] hover:bg-[#135B56] text-[#135B56] hover:text-white text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                      >
+                        {importingExtId === item.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Plus className="w-3 h-3" />}
+                        入库留痕
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Official Museum Portals (including Chinese domestic official portals!) */}
+          <div className="studio-card rounded-2xl p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-[#1A1816]">权威官方数字文物库直达入口</h2>
+              <span className="text-[11px] text-[#8C877E]">查找参考图后，点右上角「上传外部成品」并粘贴来源网址即可留痕入库</span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {extPortals.map((pt) => (
+                <a
+                  key={pt.url}
+                  href={pt.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="p-3.5 rounded-xl bg-[#FAF8F4] hover:bg-[#E9F3F1]/60 border border-[#1C1917]/[0.07] hover:border-[#135B56]/35 flex items-start justify-between gap-2 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-semibold text-[#1A1816] truncate">{pt.name}</span>
+                      <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-white border border-black/[0.08] text-[#135B56] shrink-0">
+                        {pt.region}
+                      </span>
+                    </div>
+                    <p className="text-[10.5px] text-[#7A756D] mt-1">{pt.note}</p>
+                  </div>
+                  <ArrowUpRight className="w-3.5 h-3.5 text-[#8C877E] shrink-0 mt-0.5" />
+                </a>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : (
+      <>
       {/* Cohesive Frosted Curatorial Command Deck */}
       <div className="studio-toolbar rounded-2xl p-3.5 space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
@@ -521,6 +775,8 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
           );
         })}
       </div>
+      </>
+      )}
 
       {/* Detail & Governance Modal (Recommend / Edit / Reuse) */}
       {selectedAsset && (
@@ -715,6 +971,27 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                       </div>
                     )}
 
+                    {(selectedAsset.sourceUrl || selectedAsset.sourceLabel) && (
+                      <div className="p-3 rounded-xl bg-[#E9F3F1]/70 border border-[#135B56]/15 text-xs flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[10.5px] font-semibold text-[#135B56]">外部素材来源留痕（供人工核验）</div>
+                          <div className="text-[#1A1816] truncate mt-0.5">
+                            {selectedAsset.sourceLabel || selectedAsset.sourceUrl}
+                          </div>
+                        </div>
+                        {selectedAsset.sourceUrl && (
+                          <a
+                            href={selectedAsset.sourceUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[#135B56]/25 text-[#135B56] text-[11px] font-medium hover:bg-[#135B56] hover:text-white shrink-0 transition-colors"
+                          >
+                            核验原链接 <ArrowUpRight className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+                    )}
+
                     <div>
                       <div className="text-xs font-medium text-[#868C98] mb-1.5">设计理念</div>
                       <p className="text-xs text-[#111318] leading-relaxed bg-[#F7F8FA] p-3.5 rounded-xl">
@@ -894,6 +1171,28 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                   onChange={(e) => setExtPrompt(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs"
                 />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#525866] mb-1">来源说明（选填）</label>
+                  <input
+                    type="text"
+                    value={extSourceLabel}
+                    onChange={(e) => setExtSourceLabel(e.target.value)}
+                    placeholder="如：故宫数字文物库 / 馆方原件"
+                    className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#525866] mb-1">外部来源网址（选填留痕）</label>
+                  <input
+                    type="url"
+                    value={extSourceUrl}
+                    onChange={(e) => setExtSourceUrl(e.target.value)}
+                    placeholder="https://digicol.dpm.org.cn/..."
+                    className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono"
+                  />
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-medium text-[#525866] mb-1">设计理念</label>

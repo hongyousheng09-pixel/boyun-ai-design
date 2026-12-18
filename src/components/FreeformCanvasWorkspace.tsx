@@ -12,8 +12,10 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
+  Cloud,
   Columns2,
   Copy,
+  Dices,
   Download,
   Expand,
   FileText,
@@ -33,6 +35,7 @@ import {
   Minus,
   Package,
   Palette,
+  Paperclip,
   PenTool,
   Pencil,
   Plus,
@@ -492,7 +495,15 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     node: CanvasNode;
     title: string;
     prompt: string;
+    negativePrompt: string;
+    seed: string;
   } | null>(null);
+  const [cloudSyncState, setCloudSyncState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [cloudHydrateTick, setCloudHydrateTick] = useState(0);
+  const localSavedAtRef = useRef<number>(0);
+  const cloudHydratedTaskRef = useRef<string>('');
+  const skipNextCloudSaveRef = useRef<boolean>(false);
+  const lastSyncedPinsSigRef = useRef<string>('');
   const [marqueeBox, setMarqueeBox] = useState<{
     x: number;
     y: number;
@@ -602,13 +613,166 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           loading: false,
           loadingText: undefined,
         }));
-        localStorage.setItem(storageKey, JSON.stringify({ nodes: cleanNodes, edges, savedAt: Date.now() }));
+        const nowTs = Date.now();
+        localStorage.setItem(storageKey, JSON.stringify({ nodes: cleanNodes, edges, savedAt: nowTs }));
+        if (cloudHydratedTaskRef.current === taskRef.current.id) {
+          localSavedAtRef.current = nowTs;
+        }
       } catch {
         // ignore storage quota
       }
     }, 350);
     return () => window.clearTimeout(timer);
   }, [nodes, edges, storageKey]);
+
+  // Cross-device SQLite canvas graph hydration (pull newer server layout/cards when opening a project)
+  useEffect(() => {
+    if (isQuickMode || !task.id) {
+      cloudHydratedTaskRef.current = '';
+      setCloudSyncState('idle');
+      return;
+    }
+    let cancelled = false;
+    cloudHydratedTaskRef.current = '';
+    let localTs = 0;
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed?.savedAt === 'number') localTs = parsed.savedAt;
+      }
+    } catch {
+      localTs = 0;
+    }
+    localSavedAtRef.current = localTs;
+    const calcPinsSig = (list: CanvasNode[]) =>
+      list
+        .map((n) => `${n.id}:${(n.pins || []).map((p) => `${p.id}:${p.resolved ? 1 : 0}:${p.content}`).join(',')}`)
+        .join('|');
+    lastSyncedPinsSigRef.current = calcPinsSig(nodesRef.current);
+
+    void api
+      .getTaskCanvas(task.id)
+      .then((res) => {
+        if (cancelled) return;
+        const serverNodes = Array.isArray(res.graph?.nodes) ? (res.graph!.nodes as CanvasNode[]) : [];
+        const serverEdges = Array.isArray(res.graph?.edges) ? (res.graph!.edges as CanvasEdge[]) : [];
+        const serverSections = Array.isArray(res.graph?.stageSections)
+          ? (res.graph!.stageSections as typeof stageSections)
+          : null;
+        if (serverNodes.length > 0 && res.updatedAt > localTs) {
+          const cleanedNodes = serverNodes.map((n) => ({ ...n, loading: false, loadingText: undefined }));
+          const freshFromTask = buildInitialCanvasFromTask(taskRef.current);
+          const seenUrls = new Set(cleanedNodes.map((n) => n.imageUrl).filter(Boolean));
+          const extraNodes: CanvasNode[] = [];
+          const extraEdges: CanvasEdge[] = [];
+          const maxRight = Math.max(760, ...cleanedNodes.map((n) => n.x + n.width));
+          let extraIdx = 0;
+          for (const fn of freshFromTask.nodes) {
+            if (fn.imageUrl && !seenUrls.has(fn.imageUrl)) {
+              seenUrls.add(fn.imageUrl);
+              extraNodes.push({ ...fn, x: maxRight + 64, y: 80 + extraIdx * 400 });
+              const matchedEdge = freshFromTask.edges.find((e) => e.to === fn.id);
+              if (matchedEdge && cleanedNodes.some((cn) => cn.id === matchedEdge.from)) {
+                extraEdges.push(matchedEdge);
+              }
+              extraIdx++;
+            }
+          }
+          const mergedNodes = [...cleanedNodes, ...extraNodes];
+          const mergedEdges = [...serverEdges, ...extraEdges];
+          skipNextCloudSaveRef.current = extraNodes.length === 0;
+          localSavedAtRef.current = res.updatedAt;
+          lastSyncedPinsSigRef.current = calcPinsSig(mergedNodes);
+          nodesRef.current = mergedNodes;
+          setNodes(mergedNodes);
+          setEdges(mergedEdges);
+          if (serverSections) setStageSections(serverSections);
+          try {
+            localStorage.setItem(
+              storageKey,
+              JSON.stringify({ nodes: mergedNodes, edges: mergedEdges, savedAt: res.updatedAt })
+            );
+            if (serverSections && serverSections.length > 0) {
+              localStorage.setItem(`${storageKey}__sections`, JSON.stringify(serverSections));
+            }
+          } catch {
+            // ignore
+          }
+          setCloudSyncState('saved');
+        } else if (res.updatedAt > 0 && res.updatedAt >= localTs) {
+          skipNextCloudSaveRef.current = true;
+          localSavedAtRef.current = res.updatedAt;
+          setCloudSyncState('saved');
+        } else {
+          skipNextCloudSaveRef.current = false;
+        }
+        cloudHydratedTaskRef.current = task.id;
+        setCloudHydrateTick((t) => t + 1);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        cloudHydratedTaskRef.current = task.id;
+        setCloudSyncState('idle');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [task.id, isQuickMode, storageKey]);
+
+  // Debounced SQLite cloud canvas sync (1200ms, skips drag/loading, preserves cross-device layout & text cards)
+  useEffect(() => {
+    if (isQuickMode || !task.id || cloudHydratedTaskRef.current !== task.id) return;
+    if (skipNextCloudSaveRef.current) {
+      skipNextCloudSaveRef.current = false;
+      return;
+    }
+    const pinsSig = nodes
+      .map((n) => `${n.id}:${(n.pins || []).map((p) => `${p.id}:${p.resolved ? 1 : 0}:${p.content}`).join(',')}`)
+      .join('|');
+    if (reviewOnlyMode && pinsSig === lastSyncedPinsSigRef.current) return;
+    if (nodes.some((n) => n.loading)) return;
+
+    const timer = window.setTimeout(() => {
+      if (nodeDragRef.current || panDragRef.current) return;
+      if (nodesRef.current.some((n) => n.loading)) return;
+      const safeUrl = (u?: string) => (u && u.startsWith('data:') && u.length > 180000 ? '' : u);
+      const cleanNodes = nodesRef.current.map((n) => ({
+        ...n,
+        imageUrl: safeUrl(n.imageUrl),
+        beforeUrl: safeUrl(n.beforeUrl),
+        loading: false,
+        loadingText: undefined,
+      }));
+      const savedAt = Date.now();
+      setCloudSyncState('saving');
+      void api
+        .saveTaskCanvas(task.id, {
+          nodes: cleanNodes,
+          edges,
+          stageSections: stageSectionsRef.current,
+          savedAt,
+        })
+        .then((res) => {
+          localSavedAtRef.current = res.savedAt || savedAt;
+          lastSyncedPinsSigRef.current = pinsSig;
+          setCloudSyncState('saved');
+          try {
+            localStorage.setItem(
+              storageKey,
+              JSON.stringify({ nodes: cleanNodes, edges, savedAt: res.savedAt || savedAt })
+            );
+          } catch {
+            // ignore
+          }
+        })
+        .catch(() => {
+          setCloudSyncState('error');
+        });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [nodes, edges, stageSections, task.id, isQuickMode, reviewOnlyMode, cloudHydrateTick, storageKey]);
 
   // Handle reused knowledge banner -> immediately drop onto canvas!
   useEffect(() => {
@@ -1224,6 +1388,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     title: string;
     badge: string;
     prompt: string;
+    negativePrompt?: string;
+    seed?: number | null;
     referenceImageUrl: string;
     styleRefImageUrl?: string;
     offsetIndex?: number;
@@ -1269,6 +1435,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       width: 300,
       beforeUrl: opts.referenceImageUrl,
       prompt: finalPrompt,
+      negativePrompt: opts.negativePrompt?.trim() || undefined,
+      seed: typeof opts.seed === 'number' && Number.isFinite(opts.seed) ? opts.seed : undefined,
       loading: true,
       loadingText: `正在生成「${opts.title}」...`,
       pins: [],
@@ -1295,6 +1463,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       const res = await api.aiGenerate({
         taskId: taskRef.current.id,
         prompt: finalPrompt,
+        negativePrompt: opts.negativePrompt?.trim() || undefined,
+        seed: typeof opts.seed === 'number' && Number.isFinite(opts.seed) ? opts.seed : undefined,
         modelId: selectedModelId,
         modelVersion: selectedSubModelName || undefined,
         aspectRatio: '1:1',
@@ -1322,6 +1492,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             modelLabel: `${res.modelUsed || selectedSubModelName || selectedModelId}${
               res.referenceConditioned ? ' · 已锁图' : ''
             }`,
+            seed: res.seed ?? n.seed,
+            seedSupported: res.seedSupported,
+            referenceConditioned: res.referenceConditioned,
           };
           return completedNode;
         })
@@ -2579,7 +2752,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     },
     {
       title: '提取白描线稿（可导 SVG / PSD）',
-      desc: '先从文物原图提纯黑白线稿；线稿出图后点卡片右下角「精修/SVG」可直接导给 PS/Procreate 或 Illustrator。',
+      desc: '先从文物原图提纯黑白线稿；线稿出图后点卡片右下角「导出线稿」可直接导给 PS/Procreate 或 Illustrator。',
       ctaLabel: '一键从原图提线稿',
       disabled: !artifactNode?.imageUrl || reviewOnlyMode,
       onAction: () => {
@@ -2765,6 +2938,20 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             }}
           />
 
+          {!isQuickMode && task.meetingNotesFile && task.meetingNotesUrl && (
+            <a
+              href={task.meetingNotesUrl}
+              target="_blank"
+              rel="noreferrer"
+              download={task.meetingNotesFile}
+              title={`下载会议纪要 / 设计要求：${task.meetingNotesFile}`}
+              className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium text-[#135B56] bg-[#E9F3F1]/80 hover:bg-[#D4EAE6] border border-[#135B56]/15 max-w-[150px]"
+            >
+              <Paperclip className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">会议纪要</span>
+            </a>
+          )}
+
           <button
             type="button"
             onClick={() => setShowKnowledgeDrawer(true)}
@@ -2865,6 +3052,24 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         <div data-canvas-ui="true" className="absolute top-3 left-3.5 z-20 flex items-center gap-2 pointer-events-none">
           <div className="pointer-events-auto inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/90 backdrop-blur-md border border-black/[0.07] shadow-xs text-[11px] text-[#545956]">
             <span>画布节点 <strong className="text-[#1A1D1C]">{nodes.length}</strong></span>
+            {!isQuickMode && cloudSyncState === 'saving' && (
+              <>
+                <span className="w-px h-3 bg-black/10" />
+                <span className="inline-flex items-center gap-1 text-[#6B7280]">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  云端同步中
+                </span>
+              </>
+            )}
+            {!isQuickMode && cloudSyncState === 'saved' && (
+              <>
+                <span className="w-px h-3 bg-black/10" />
+                <span className="inline-flex items-center gap-1 text-[#135B56] font-medium" title="画布排布、连线与工艺文字卡已保存至服务器，换电脑或主管打开自动同步">
+                  <Cloud className="w-3 h-3" />
+                  已云端同步
+                </span>
+              </>
+            )}
             {totalPinCount > 0 && (
               <>
                 <span className="w-px h-3 bg-black/10" />
@@ -3435,6 +3640,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           node,
                           title: node.title,
                           prompt: node.prompt || '',
+                          negativePrompt: node.negativePrompt || '',
+                          seed: node.seed != null ? String(node.seed) : '',
                         });
                       }}
                       className="text-[11.5px] font-semibold text-[#1A1D1C] hover:text-[#135B56] truncate text-left cursor-pointer"
@@ -5462,6 +5669,59 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 />
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-[#1A1D1C]">反向提示词（严禁出现）</label>
+                  <input
+                    type="text"
+                    disabled={reviewOnlyMode}
+                    value={inspectNodeDraft.negativePrompt}
+                    onChange={(e) => setInspectNodeDraft({ ...inspectNodeDraft, negativePrompt: e.target.value })}
+                    placeholder="如：现代塑料感、畸变、水印文字..."
+                    className="w-full px-3 py-1.5 rounded-xl border border-black/15 text-xs outline-none focus:border-[#135B56] disabled:bg-[#F4F3EF]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-medium text-[#1A1D1C]">随机种子（Seed 复现）</label>
+                    {!reviewOnlyMode && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setInspectNodeDraft({
+                            ...inspectNodeDraft,
+                            seed: String(Math.floor(Math.random() * 2147483647)),
+                          })
+                        }
+                        className="inline-flex items-center gap-0.5 text-[10.5px] text-[#135B56] hover:underline cursor-pointer"
+                      >
+                        <Dices className="w-3 h-3" />
+                        随机
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    disabled={reviewOnlyMode}
+                    value={inspectNodeDraft.seed}
+                    onChange={(e) =>
+                      setInspectNodeDraft({
+                        ...inspectNodeDraft,
+                        seed: e.target.value.replace(/[^\d]/g, '').slice(0, 10),
+                      })
+                    }
+                    placeholder="留空随机（如 428193）"
+                    className="w-full px-3 py-1.5 rounded-xl border border-black/15 text-xs outline-none focus:border-[#135B56] disabled:bg-[#F4F3EF]"
+                  />
+                  {inspectNodeDraft.node.seedSupported === false && (
+                    <p className="text-[10px] text-[#B45309] leading-snug">
+                      注：当前 GPT-Image 系列接口暂不支持固定 Seed，切换至 Liblib / Flux 等引擎时将严格按此种子复现。
+                    </p>
+                  )}
+                </div>
+              </div>
+
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-black/[0.06]">
                 {!reviewOnlyMode && inspectNodeDraft.node.imageUrl && inspectNodeDraft.prompt.trim() ? (
                   <button
@@ -5469,6 +5729,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     onClick={() => {
                       const src = inspectNodeDraft.node;
                       const nextPrompt = inspectNodeDraft.prompt.trim();
+                      const nextNeg = inspectNodeDraft.negativePrompt.trim();
+                      const parsedSeed = inspectNodeDraft.seed.trim() ? Number(inspectNodeDraft.seed.trim()) : null;
                       const nextTitle = `${(inspectNodeDraft.title.trim() || src.title).slice(0, 12)} · 微调版`;
                       setInspectNodeDraft(null);
                       void spawnGeneratedNode({
@@ -5478,6 +5740,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         title: nextTitle,
                         badge: '微调版本',
                         prompt: nextPrompt,
+                        negativePrompt: nextNeg || undefined,
+                        seed: parsedSeed !== null && Number.isFinite(parsedSeed) ? parsedSeed : null,
                         referenceImageUrl: src.beforeUrl || src.imageUrl!,
                       });
                     }}
@@ -5504,14 +5768,24 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         const nid = inspectNodeDraft.node.id;
                         const nextTitle = inspectNodeDraft.title.trim() || inspectNodeDraft.node.title;
                         const nextPrompt = inspectNodeDraft.prompt;
+                        const nextNeg = inspectNodeDraft.negativePrompt.trim();
+                        const parsedSeed = inspectNodeDraft.seed.trim() ? Number(inspectNodeDraft.seed.trim()) : undefined;
                         pushUndoSnapshot(`修改卡片名称「${nextTitle}」`);
                         setNodes((prev) =>
                           prev.map((n) =>
-                            n.id === nid ? { ...n, title: nextTitle, prompt: nextPrompt || n.prompt } : n
+                            n.id === nid
+                              ? {
+                                  ...n,
+                                  title: nextTitle,
+                                  prompt: nextPrompt || n.prompt,
+                                  negativePrompt: nextNeg || undefined,
+                                  seed: parsedSeed !== undefined && Number.isFinite(parsedSeed) ? parsedSeed : undefined,
+                                }
+                              : n
                           )
                         );
                         setInspectNodeDraft(null);
-                        onNotify('已更新卡片名称与提示词记录');
+                        onNotify('已更新卡片名称与生成参数记录');
                       }}
                       className="px-4 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold cursor-pointer"
                     >
