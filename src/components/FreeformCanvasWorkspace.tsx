@@ -834,6 +834,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     styleRefImageUrl?: string;
     offsetIndex?: number;
     stageHint?: DesignStage;
+    fixedPos?: { x: number; y: number };
   }): Promise<CanvasNode | null> => {
     if (reviewOnlyMode) {
       onNotify('当前为只读审阅防误改模式，无法生图；可扎图钉批注，或点右上角「切换编辑」');
@@ -843,7 +844,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       return null;
     }
     const primaryParent = nodes.find((n) => n.id === opts.parentIds[0]) || null;
-    const pos = computeChildPosition(primaryParent, opts.offsetIndex || 0);
+    const pos = opts.fixedPos || computeChildPosition(primaryParent, opts.offsetIndex || 0);
     const nodeId = `node-gen-${Date.now()}-${Math.floor(Math.random() * 9999)}`;
 
     // Inject active DNA motifs cleanly (idempotent on retry so prefix/suffix never duplicates!)
@@ -906,17 +907,24 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       if (!imageUrl) {
         throw new Error(res.errorMessage || '模型未返回图片');
       }
-      const completed: CanvasNode = {
-        ...placeholder,
-        imageUrl,
-        loading: false,
-        loadingText: undefined,
-        errorText: undefined,
-        modelLabel: selectedSubModelName || selectedModelId,
-      };
-      setNodes((prev) => prev.map((n) => (n.id === nodeId ? completed : n)));
+      let completedNode: CanvasNode | null = null;
+      setNodes((prev) =>
+        prev.map((n) => {
+          if (n.id !== nodeId) return n;
+          // Preserve live x/y/pins/selection flags so dragging a generating card NEVER snaps back!
+          completedNode = {
+            ...n,
+            imageUrl,
+            loading: false,
+            loadingText: undefined,
+            errorText: undefined,
+            modelLabel: selectedSubModelName || selectedModelId,
+          };
+          return completedNode;
+        })
+      );
       persistImageIntoTask(imageUrl, opts.title, opts.role, finalPrompt, false);
-      return completed;
+      return completedNode || { ...placeholder, imageUrl, loading: false };
     } catch (err) {
       if (!isMountedRef.current || deletedNodeIdsRef.current.has(nodeId)) return null;
       const msg = err instanceof Error ? err.message : '生成失败';
@@ -2620,6 +2628,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                                       badge: node.badge,
                                       prompt: node.prompt!,
                                       referenceImageUrl: node.beforeUrl!,
+                                      fixedPos: { x: node.x, y: node.y },
                                     });
                                   }}
                                   className="px-2.5 py-1 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-[11px] font-medium cursor-pointer"
