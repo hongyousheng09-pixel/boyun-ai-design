@@ -68,7 +68,7 @@ import { WorkbenchModelSwitcher, type ThinkingEffort } from './WorkbenchModelSwi
 import { KnowledgePickerDrawer, type KnowledgeImportMode } from './studio/KnowledgePickerDrawer';
 import { ImageLightbox } from './ImageLightbox';
 import { PatternMockupModal } from './canvas/PatternMockupModal';
-import { PointEditModal } from './canvas/PointEditModal';
+import { PointEditModal, type PointEditSubmitPayload } from './canvas/PointEditModal';
 import {
   CRAFT_MATERIALS,
   SERIES_MATRIX_PRESETS,
@@ -1001,6 +1001,97 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       );
       onNotify(`「${opts.title}」生成失败：${msg}`);
       return null;
+    }
+  };
+
+  // ==================== NON-BLOCKING BACKGROUND POINT-EDIT (指哪改哪原地画布加载卡) ====================
+  const handleRunPointEditInBackground = async (
+    srcNode: CanvasNode,
+    payload: PointEditSubmitPayload
+  ) => {
+    if (!srcNode.imageUrl) return;
+    if (reviewOnlyMode) {
+      onNotify('当前为只读审阅防误改模式，无法执行局部精修');
+      return;
+    }
+    if (
+      !ensureOutboundAllowed(`局部精修「${payload.regionLabel}」`, () =>
+        void handleRunPointEditInBackground(srcNode, payload)
+      )
+    ) {
+      return;
+    }
+
+    const pos = computeChildPosition(srcNode, 0);
+    const nid = `node-edit-${Date.now()}-${Math.floor(Math.random() * 999)}`;
+    const placeholder: CanvasNode = {
+      id: nid,
+      type: 'image',
+      role: 'edited',
+      title: payload.title,
+      badge: '局部精修',
+      x: pos.x,
+      y: pos.y,
+      width: 300,
+      beforeUrl: srcNode.imageUrl,
+      prompt: payload.prompt,
+      loading: true,
+      loadingText: `正在精修「${payload.regionLabel}」...`,
+      pins: [],
+    };
+    pushUndoSnapshot(`指哪改哪「${payload.title}」`);
+    setNodes((prev) => {
+      const next = [...prev, placeholder];
+      nodesRef.current = next;
+      return next;
+    });
+    setEdges((prev) => [
+      ...prev,
+      { id: `e-ed-${srcNode.id}-${nid}`, from: srcNode.id, to: nid, label: '局部精修' },
+    ]);
+    setSelectedIds([nid]);
+    onNotify(`已派发「${payload.regionLabel}」局部精修到画布，加载中可自由拖动或继续操作`);
+
+    try {
+      const res = await api.aiInpaint({
+        taskId: taskRef.current.id,
+        sourceImageUrl: srcNode.imageUrl,
+        prompt: payload.prompt,
+        keepPrompt: payload.keepPrompt,
+        glazeName: payload.regionLabel,
+        modelId: selectedModelId,
+        modelVersion: selectedSubModelName || undefined,
+      });
+      if (!isMountedRef.current || deletedNodeIdsRef.current.has(nid)) return;
+      onAiCallCompleted?.();
+      if (res.executionMode === 'live_error' || !res.resultUrl) {
+        throw new Error(res.errorMessage || res.notice || '云端局部精修未返回结果图');
+      }
+      setNodes((prev) =>
+        prev.map((n) =>
+          n.id === nid
+            ? {
+                ...n,
+                imageUrl: res.resultUrl,
+                loading: false,
+                loadingText: undefined,
+                errorText: undefined,
+                modelLabel: res.modelUsed || selectedSubModelName || selectedModelId,
+              }
+            : n
+        )
+      );
+      persistImageIntoTask(res.resultUrl, payload.title, 'edited', payload.prompt, false);
+      onNotify(`「${payload.regionLabel}」局部精修完成，可点卡片底部「对照」滑块查看前后差异`);
+    } catch (err) {
+      if (!isMountedRef.current || deletedNodeIdsRef.current.has(nid)) return;
+      const msg = err instanceof Error ? err.message : '局部精修失败';
+      setNodes((prev) =>
+        prev.map((n) =>
+          n.id === nid ? { ...n, loading: false, loadingText: undefined, errorText: msg } : n
+        )
+      );
+      onNotify(`「${payload.regionLabel}」精修失败：${msg}`);
     }
   };
 
@@ -3784,7 +3875,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         />
       )}
 
-      {/* ==================== MODAL: POINT-AND-EDIT (指哪改哪) ==================== */}
+      {/* ==================== MODAL: POINT-AND-EDIT (指哪改哪 — 非阻塞画布加载) ==================== */}
       {pointEditModal?.node.imageUrl && (
         <PointEditModal
           taskId={task.id}
@@ -3793,35 +3884,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           modelId={selectedModelId}
           modelVersion={selectedSubModelName || undefined}
           initialInstruction={pointEditModal.initialPrompt}
-          onResultReady={(newUrl, title, prompt) => {
-            pushUndoSnapshot(`指哪改哪「${title}」`);
+          onSubmitEdit={(payload) => {
             const src = pointEditModal.node;
-            const pos = computeChildPosition(src, 0);
-            const nid = `node-edit-${Date.now()}`;
-            setNodes((prev) => [
-              ...prev,
-              {
-                id: nid,
-                type: 'image',
-                role: 'edited',
-                title,
-                badge: '局部精修',
-                x: pos.x,
-                y: pos.y,
-                width: 300,
-                imageUrl: newUrl,
-                beforeUrl: src.imageUrl,
-                prompt,
-                pins: [],
-              },
-            ]);
-            setEdges((prev) => [
-              ...prev,
-              { id: `e-ed-${src.id}-${nid}`, from: src.id, to: nid, label: '局部精修' },
-            ]);
-            persistImageIntoTask(newUrl, title, 'edited', prompt, false);
-            setSelectedIds([nid]);
-            onNotify(`局部改稿完成，已作为新版本连线贴在「${src.title}」右侧！`);
+            void handleRunPointEditInBackground(src, payload);
           }}
           onClose={() => setPointEditModal(null)}
           onNotify={onNotify}

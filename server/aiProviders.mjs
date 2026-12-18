@@ -1184,12 +1184,20 @@ export async function executeLiveInpaint({
     : String(prompt || '').slice(0, 4000);
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 90, 90) * 1000);
+  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 130, 130) * 1000);
   try {
     if (model.id === 'chatgpt' || model.apiConfig?.protocol === 'openai_compat') {
       const editUrl = await assertSafeOutboundUrlResolved(
         resolveCompatibleRoute(endpoint, '/images/edits')
       );
+      const detectBufMime = (buf) => {
+        if (buf && buf.length >= 4) {
+          if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return { mime: 'image/png', ext: 'png' };
+          if (buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46) return { mime: 'image/webp', ext: 'webp' };
+        }
+        return { mime: 'image/jpeg', ext: 'jpg' };
+      };
+      const srcMeta = detectBufMime(sourceBuffer);
       const liveIds = await fetchProviderLiveModels({
         modelId: model.id,
         endpoint,
@@ -1223,7 +1231,7 @@ export async function executeLiveInpaint({
         const form = new FormData();
         form.append('model', useModel);
         form.append('prompt', fullPrompt);
-        form.append('image', new Blob([sourceBuffer], { type: 'image/png' }), 'source.png');
+        form.append('image', new Blob([sourceBuffer], { type: srcMeta.mime }), `source.${srcMeta.ext}`);
         if (withMask && maskBuffer) {
           form.append('mask', new Blob([maskBuffer], { type: 'image/png' }), 'mask.png');
         }
@@ -1240,7 +1248,9 @@ export async function executeLiveInpaint({
 
       let lastResp = null;
       let lastData = null;
+      let lastModel = editCandidates[0];
       for (const editModel of editCandidates.slice(0, 4)) {
+        lastModel = editModel;
         let { resp, data } = await sendEdit(editModel, Boolean(maskBuffer));
         lastResp = resp;
         lastData = data;
@@ -1271,10 +1281,10 @@ export async function executeLiveInpaint({
       }
       const item = data?.data?.[0];
       if (item?.b64_json) {
-        return { imageUrl: saveDataUrlToUploads(`data:image/png;base64,${item.b64_json}`, 'inpaint') };
+        return { imageUrl: saveDataUrlToUploads(`data:image/png;base64,${item.b64_json}`, 'inpaint'), modelUsed: lastModel };
       }
       if (item?.url) {
-        return { imageUrl: await downloadRemoteImageToUploads(item.url, 'inpaint') };
+        return { imageUrl: await downloadRemoteImageToUploads(item.url, 'inpaint'), modelUsed: lastModel };
       }
       throw new Error('重绘接口未返回结果图');
     }

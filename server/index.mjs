@@ -2243,6 +2243,7 @@ app.post('/api/ai/inpaint', requireAuth, async (req, res) => {
 
   let resultUrl = '';
   let executionMode = 'local_masked';
+  let actualModelUsed = resolved?.modelVersion || '';
   let errorMsg = '';
 
   // 1) Try live cloud provider when API key is configured
@@ -2250,25 +2251,59 @@ app.post('/api/ai/inpaint', requireAuth, async (req, res) => {
     try {
       const sourceBuf = readLocalAssetBuffer(sourceImageUrl);
       const maskBuf = maskDataUrl ? readLocalAssetBuffer(maskDataUrl) : null;
-      if (sourceBuf) {
-        const live = await executeLiveInpaint({
-          resolved,
-          sourceBuffer: sourceBuf,
-          maskBuffer: maskBuf,
-          prompt,
-          keepPrompt,
-        });
-        if (live?.imageUrl) {
-          resultUrl = live.imageUrl;
-          executionMode = 'live';
-        }
+      if (!sourceBuf) {
+        throw new Error('无法读取待精修原图文件');
+      }
+      const live = await executeLiveInpaint({
+        resolved,
+        sourceBuffer: sourceBuf,
+        maskBuffer: maskBuf,
+        prompt,
+        keepPrompt,
+      });
+      if (live?.imageUrl) {
+        resultUrl = live.imageUrl;
+        executionMode = 'live';
+        if (live.modelUsed) actualModelUsed = live.modelUsed;
+      } else {
+        throw new Error('云端精修接口未返回结果图');
       }
     } catch (err) {
       errorMsg = err?.message || '云端重绘调用失败';
+      executionMode = 'live_error';
     }
   }
 
-  // 2) Persist real pixel-masked composite image to /uploads/ so only the painted area changed!
+  // If user configured a real API key and cloud edit failed, report honestly instead of returning the unchanged source image!
+  if (executionMode === 'live_error') {
+    const latencyMs = Date.now() - started;
+    recordAiCallLog({
+      userId: req.user.id,
+      userName: req.user.name,
+      taskId: taskObj?.id || '',
+      taskTitle: taskObj?.title || '',
+      action: `局部重绘 · ${glazeName}`,
+      modelId,
+      keySource: resolved?.keySource || 'company',
+      executionMode: 'live_error',
+      status: 'error',
+      latencyMs,
+      promptSummary: `${prompt} | 保留: ${keepPrompt}`,
+      resultUrl: '',
+      errorMessage: errorMsg,
+    });
+    return res.json({
+      resultUrl: '',
+      task: taskObj,
+      executionMode: 'live_error',
+      keySource: resolved?.keySource || 'company',
+      latencyMs,
+      errorMessage: errorMsg,
+      notice: `云端局部精修失败：${errorMsg}`,
+    });
+  }
+
+  // 2) Persist real pixel-masked composite image to /uploads/ only when running without cloud API key
   if (!resultUrl && localCompositeDataUrl) {
     const saved = saveDataUrlToUploads(localCompositeDataUrl, 'inpaint');
     if (saved) resultUrl = saved;
@@ -2319,14 +2354,13 @@ app.post('/api/ai/inpaint', requireAuth, async (req, res) => {
     resultUrl,
     task: taskObj,
     executionMode,
+    modelUsed: actualModelUsed || undefined,
     keySource: resolved?.keySource || 'local_fallback',
     latencyMs,
     notice:
       executionMode === 'live'
-        ? `云端 ${resolved?.model?.shortName} 局部重绘已完成并生成新版本`
-        : errorMsg
-          ? `云端接口暂未连通（${errorMsg}），已按您的涂抹蒙版完成本地像素级局部重绘并存档`
-          : '已按涂抹蒙版与文字要求完成本地精准局部重绘并写入版本库（填入第三方 Key 后自动切云端模型）',
+        ? `云端 ${actualModelUsed || resolved?.model?.shortName} 局部精修已完成并生成新版本`
+        : '已按涂抹蒙版与文字要求完成本地局部重绘并写入版本库',
   });
 });
 

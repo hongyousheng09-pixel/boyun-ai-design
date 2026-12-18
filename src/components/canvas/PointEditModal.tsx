@@ -10,6 +10,14 @@ interface DetectedPart {
   box: { x: number; y: number; w: number; h: number };
 }
 
+export interface PointEditSubmitPayload {
+  prompt: string;
+  keepPrompt?: string;
+  regionLabel: string;
+  title: string;
+  rawInstruction: string;
+}
+
 interface PointEditModalProps {
   taskId: string;
   sourceImageUrl: string;
@@ -17,7 +25,7 @@ interface PointEditModalProps {
   modelId: ModelId;
   modelVersion?: string;
   initialInstruction?: string;
-  onResultReady: (newImageUrl: string, title: string, prompt: string) => void;
+  onSubmitEdit: (payload: PointEditSubmitPayload) => void;
   onClose: () => void;
   onNotify: (msg: string) => void;
   onAiCallCompleted?: () => void;
@@ -56,7 +64,7 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
   modelId,
   modelVersion,
   initialInstruction = '',
-  onResultReady,
+  onSubmitEdit,
   onClose,
   onNotify,
   onAiCallCompleted,
@@ -67,10 +75,9 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
   const [clickProbe, setClickProbe] = useState<{ x: number; y: number } | null>(null);
   const [instruction, setInstruction] = useState(initialInstruction);
   const [keepText, setKeepText] = useState('');
-  const [generating, setGenerating] = useState(false);
 
   const handleImageClick = async (e: React.MouseEvent<HTMLDivElement>) => {
-    if (detecting || generating) return;
+    if (detecting) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const xPct = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
     const yPct = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100));
@@ -112,40 +119,39 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
     }
   };
 
-  const handleRunEdit = async () => {
+  const handleRunEdit = () => {
     const clean = instruction.trim();
-    if (!clean || generating) return;
-    setGenerating(true);
-    try {
-      const regionLabel = selectedPart?.name || '画面指定主体';
-      const prompt = `仅针对画面中的「${regionLabel}」执行局部修改：${clean}。${
-        keepText.trim() ? `必须严格保留：${keepText.trim()}。` : ''
-      }画面其余所有器物、构图、背景光影与文物核心基因必须保持 100% 像素级一致。`;
+    if (!clean) return;
+    const regionLabel = selectedPart?.name || '画面指定主体';
+    const boxHint = selectedPart
+      ? `（位于画面水平 ${Math.round(selectedPart.box.x)}%~${Math.round(selectedPart.box.x + selectedPart.box.w)}%、垂直 ${Math.round(selectedPart.box.y)}%~${Math.round(selectedPart.box.y + selectedPart.box.h)}%）`
+      : '';
+    const prompt =
+      `【重点局部精修指令】请对画面中的「${regionLabel}」${boxHint}进行清晰、直观的视觉改造：${clean}。` +
+      `务必让「${regionLabel}」的材质、色彩或器型样式发生明确可见的变化，与原图形成清晰区别，且光影透视自然融入场景。` +
+      `${keepText.trim() ? `必须保留不变：${keepText.trim()}。` : '未选中的其余器物与桌面背景构图保持基本一致。'}` +
+      `严格禁止出现任何文字、标签或水印。`;
 
-      const res = await api.aiInpaint({
-        taskId,
-        sourceImageUrl,
-        prompt,
-        keepPrompt: keepText.trim() || undefined,
-        modelId,
-        modelVersion,
-      });
-      onAiCallCompleted?.();
-      if (!res.resultUrl) {
-        throw new Error(res.notice || '模型未返回修改后的图片');
-      }
-      onResultReady(res.resultUrl, `${sourceTitle.slice(0, 12)} · 改「${regionLabel}」`, clean);
-      onClose();
-    } catch (err) {
-      onNotify(err instanceof Error ? `局部改稿失败：${err.message}` : '局部改稿失败');
-    } finally {
-      setGenerating(false);
-    }
+    // Non-blocking handoff: immediately close modal and spawn a live draggable loading card on the canvas!
+    onSubmitEdit({
+      prompt,
+      keepPrompt: keepText.trim() || undefined,
+      regionLabel,
+      title: `${sourceTitle.slice(0, 12)} · 改「${regionLabel}」`,
+      rawInstruction: clean,
+    });
+    onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4">
-      <div className="w-full max-w-[920px] max-h-[90vh] bg-white rounded-2xl shadow-2xl border border-black/10 overflow-hidden flex flex-col">
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-[920px] max-h-[90vh] bg-white rounded-2xl shadow-2xl border border-black/10 overflow-hidden flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="h-12 px-4 border-b border-black/[0.07] flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#2563EB]/10 text-[#1D4ED8] text-xs font-semibold">
@@ -265,27 +271,31 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
               value={instruction}
               onChange={(e) => setInstruction(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') void handleRunEdit();
+                if (e.key === 'Enter') handleRunEdit();
               }}
-              placeholder={selectedPart ? `告诉 AI 把「${selectedPart.name}」改成什么样...` : '描述你想修改的地方（可先点击图片选中器物）...'}
+              placeholder={
+                selectedPart
+                  ? `描述把「${selectedPart.name}」怎么改（如：改成古法鎏金青铜 / 换成釉里红花纹）...`
+                  : '先点击上方画面选中具体器物，再输入修改要求（如：把主器改成古法鎏金）...'
+              }
               className="flex-1 h-10 px-3.5 rounded-xl border border-black/15 text-sm outline-none focus:border-[#2563EB]"
             />
             <input
               type="text"
               value={keepText}
               onChange={(e) => setKeepText(e.target.value)}
-              placeholder="保持不变（选填，默认锁死其余器物）"
+              placeholder="保持不变（选填，默认保留其余器物）"
               className="w-[220px] hidden sm:block h-10 px-3 rounded-xl border border-black/10 bg-[#FAF9F6] text-xs outline-none focus:border-[#2563EB]"
             />
             <button
               type="button"
-              disabled={!instruction.trim() || generating}
-              onClick={() => void handleRunEdit()}
+              disabled={!instruction.trim()}
+              onClick={handleRunEdit}
               className="h-10 px-4 rounded-xl bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 shrink-0"
             >
-              {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-              {generating ? 'AI 精修中...' : '生成修改版'}
-              {!generating && <ArrowUp className="w-3.5 h-3.5" />}
+              <Sparkles className="w-4 h-4" />
+              提交并在画布精修
+              <ArrowUp className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>

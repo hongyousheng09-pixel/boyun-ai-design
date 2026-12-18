@@ -605,9 +605,11 @@ export const api = {
       resultUrl: string;
       task: DesignTask | null;
       executionMode: string;
+      modelUsed?: string;
       keySource: string;
       latencyMs: number;
       notice: string;
+      errorMessage?: string;
     }>('/api/ai/inpaint', { method: 'POST', body: JSON.stringify(payload) }),
 
   aiLineart: (payload: {
