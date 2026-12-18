@@ -141,6 +141,49 @@ interface FreeformCanvasWorkspaceProps {
 
 type OpenMenu = 'none' | 'pattern' | 'material' | 'scene_land' | 'tidy';
 type TidyLayoutMode = 'stage' | 'tree' | 'grid';
+type CanvasStageKey = '01_source' | '02_lineart' | '03_concept' | '04_views' | '05_proofing';
+
+const CANVAS_STAGE_DEFS: {
+  key: CanvasStageKey;
+  label: string;
+  bg: string;
+  border: string;
+  accent: string;
+}[] = [
+  { key: '01_source', label: '01 文物与基因', bg: 'rgba(244, 240, 232, 0.72)', border: 'rgba(138, 121, 93, 0.22)', accent: '#6B5B45' },
+  { key: '02_lineart', label: '02 线稿与纹样', bg: 'rgba(238, 242, 246, 0.72)', border: 'rgba(71, 85, 105, 0.2)', accent: '#334155' },
+  { key: '03_concept', label: '03 创意与方案', bg: 'rgba(233, 243, 241, 0.68)', border: 'rgba(19, 91, 86, 0.22)', accent: '#135B56' },
+  { key: '04_views', label: '04 三视图与展陈', bg: 'rgba(251, 245, 232, 0.72)', border: 'rgba(181, 142, 73, 0.25)', accent: '#9A6E26' },
+  { key: '05_proofing', label: '05 打样与提案', bg: 'rgba(239, 239, 248, 0.72)', border: 'rgba(91, 82, 163, 0.2)', accent: '#4C4391' },
+];
+
+function resolveNodeStageKey(
+  n: Pick<CanvasNode, 'type' | 'role' | 'badge' | 'title' | 'customStage'>
+): CanvasStageKey {
+  if (n.customStage) return n.customStage;
+  const badge = n.badge || '';
+  const title = n.title || '';
+  if (n.type === 'artifact' || n.type === 'dna' || n.role === 'reference' || badge === '上传参考' || badge === '本地拖入' || title.startsWith('上传参考')) {
+    return '01_source';
+  }
+  if (n.role === 'lineart' || n.role === 'pattern' || /线稿|纹样|样机/.test(badge)) {
+    return '02_lineart';
+  }
+  if (n.type === 'proofing' || n.type === 'narrative' || n.role === 'sample' || /打样图|工艺单|文化叙事|实物样/.test(badge) || /工程打样图/.test(title)) {
+    return '05_proofing';
+  }
+  if (
+    n.role === 'multiview' ||
+    n.role === 'exploded' ||
+    n.role === 'packaging' ||
+    n.role === 'scene' ||
+    /multiview|三视图|拆分|爆炸|礼盒|展陈|实拍/i.test(badge) ||
+    /三视图/.test(title)
+  ) {
+    return '04_views';
+  }
+  return '03_concept';
+}
 
 export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = ({
   task,
@@ -408,8 +451,33 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   });
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [stageSections, setStageSections] = useState<
-    { id: string; label: string; count: number; x: number; y: number; w: number; h: number; bg: string; border: string; accent: string }[]
-  >([]);
+    { id: CanvasStageKey; label: string; count: number; x: number; y: number; w: number; h: number; bg: string; border: string; accent: string }[]
+  >(() => {
+    try {
+      const raw = localStorage.getItem(`${storageKey}__sections`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+  const stageSectionsRef = useRef(stageSections);
+  stageSectionsRef.current = stageSections;
+
+  useEffect(() => {
+    try {
+      if (stageSections.length > 0) {
+        localStorage.setItem(`${storageKey}__sections`, JSON.stringify(stageSections));
+      } else {
+        localStorage.removeItem(`${storageKey}__sections`);
+      }
+    } catch {
+      // ignore
+    }
+  }, [stageSections, storageKey]);
   const [inspectNodeDraft, setInspectNodeDraft] = useState<{
     node: CanvasNode;
     title: string;
@@ -605,7 +673,11 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   }, []);
 
   const computeChildPosition = useCallback(
-    (parent: CanvasNode | null, _offsetIndex = 0): { x: number; y: number } => {
+    (
+      parent: CanvasNode | null,
+      _offsetIndex = 0,
+      targetHint?: Partial<Pick<CanvasNode, 'type' | 'role' | 'badge' | 'title' | 'customStage'>>
+    ): { x: number; y: number } => {
       const liveNodes = nodesRef.current;
       const rects = liveNodes.map((n) => getLiveNodeRect(n));
       const gapX = 44;
@@ -613,20 +685,60 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       const cardW = 300;
       const cardH = 382;
 
-      const parentRect = parent ? getLiveNodeRect(parent) : { x: 60, y: 80, w: 300, h: 382 };
-      const anchorX = parentRect.x + parentRect.w + gapX;
-      const anchorY = parentRect.y;
-
       const overlapsAny = (tx: number, ty: number) =>
         rects.some(
           (r) =>
             !(
-              tx + cardW + 20 <= r.x ||
-              tx >= r.x + r.w + 20 ||
-              ty + cardH + 20 <= r.y ||
-              ty >= r.y + r.h + 20
+              tx + cardW + 18 <= r.x ||
+              tx >= r.x + r.w + 18 ||
+              ty + cardH + 18 <= r.y ||
+              ty >= r.y + r.h + 18
             )
         );
+
+      // If stage swimlanes are active, drop ONLY the new card neatly inside its matching stage column
+      // without ever moving or rearranging any existing card the user already placed!
+      const liveSections = stageSectionsRef.current;
+      if (liveSections.length > 0 && targetHint) {
+        const stageKey = resolveNodeStageKey({
+          type: targetHint.type || 'image',
+          role: targetHint.role || 'concept',
+          badge: targetHint.badge || '',
+          title: targetHint.title || '',
+          customStage: targetHint.customStage,
+        });
+        const sec = liveSections.find((s) => s.id === stageKey);
+        if (sec) {
+          const padX = 22;
+          const padTop = 52;
+          const subGap = 24;
+          const rowGap = 28;
+          const subCols = sec.w >= 620 ? 2 : 1;
+          const colXs = Array.from({ length: subCols }, (_, i) => sec.x + padX + i * (cardW + subGap));
+          // Try finding the highest (smallest Y) non-overlapping slot inside this stage's column(s)
+          const secNodeBottoms = colXs.map((cx) => {
+            const inCol = rects.filter((r) => Math.abs(r.x - cx) < 110 && r.y >= sec.y - 20);
+            if (inCol.length === 0) return sec.y + padTop;
+            return Math.max(...inCol.map((r) => r.y + r.h)) + rowGap;
+          });
+          // Sort columns by shortest bottom first so the card fills empty slots neatly
+          const ordered = colXs
+            .map((cx, i) => ({ cx, y: secNodeBottoms[i] }))
+            .sort((a, b) => a.y - b.y);
+          for (const slot of ordered) {
+            let cy = slot.y;
+            for (let step = 0; step < 12; step++) {
+              if (!overlapsAny(slot.cx, cy)) return { x: slot.cx, y: cy };
+              cy += cardH + rowGap;
+            }
+          }
+          return { x: ordered[0].cx, y: ordered[0].y };
+        }
+      }
+
+      const parentRect = parent ? getLiveNodeRect(parent) : { x: 60, y: 80, w: 300, h: 382 };
+      const anchorX = parentRect.x + parentRect.w + gapX;
+      const anchorY = parentRect.y;
 
       // Build compact, real-grid-aligned candidate positions right beside & below parent (preferring closest Euclidean distance!)
       const candidateCols: number[] = [];
@@ -764,35 +876,50 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     setPan({ x: nextPanX, y: nextPanY });
   }, [nodes]);
 
-  // Auto-fit canvas neatly right when opening a project
+  // Auto-fit canvas neatly right when opening a project (restore its saved swimlane frames if any)
   useEffect(() => {
-    setStageSections([]);
+    try {
+      const raw = localStorage.getItem(`${storageKey}__sections`);
+      setStageSections(raw ? (JSON.parse(raw) || []) : []);
+    } catch {
+      setStageSections([]);
+    }
     const raf = requestAnimationFrame(() => handleFitAll());
     return () => cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [task.id]);
 
-  const getNodeStageKey = (n: CanvasNode): '01_source' | '02_lineart' | '03_concept' | '04_views' | '05_proofing' => {
-    if (n.type === 'artifact' || n.type === 'dna' || n.badge === '上传参考' || n.title.startsWith('上传参考')) {
-      return '01_source';
-    }
-    if (n.role === 'lineart' || n.role === 'pattern' || /线稿|纹样|样机/.test(n.badge)) {
-      return '02_lineart';
-    }
-    if (n.type === 'proofing' || n.type === 'narrative' || /打样图|工艺单|文化叙事/.test(n.badge) || /工程打样图/.test(n.title)) {
-      return '05_proofing';
-    }
-    if (
-      n.role === 'multiview' ||
-      n.role === 'exploded' ||
-      n.role === 'packaging' ||
-      n.role === 'scene' ||
-      /multiview|三视图|拆分|爆炸|礼盒|展陈|实拍/i.test(n.badge)
-    ) {
-      return '04_views';
-    }
-    return '03_concept';
-  };
+  // Keep active stage section frame heights & card counts synced with live cards (NEVER moves any card!)
+  useEffect(() => {
+    if (stageSectionsRef.current.length === 0) return;
+    setStageSections((prev) => {
+      if (prev.length === 0) return prev;
+      let changed = false;
+      const next = prev.map((sec) => {
+        const inside = nodes.filter((n) => {
+          const cx = n.x + n.width / 2;
+          return cx >= sec.x - 10 && cx <= sec.x + sec.w + 10 && n.y >= sec.y - 20;
+        });
+        const count = inside.length;
+        const maxBottom =
+          inside.length > 0
+            ? Math.max(...inside.map((n) => {
+                const r = getLiveNodeRect(n);
+                return r.y + r.h;
+              }))
+            : sec.y + 420;
+        const desiredH = Math.max(460, maxBottom - sec.y + 24);
+        if (count !== sec.count || Math.abs(desiredH - sec.h) > 6) {
+          changed = true;
+          return { ...sec, count, h: desiredH };
+        }
+        return sec;
+      });
+      return changed ? next : prev;
+    });
+  }, [nodes, getLiveNodeRect]);
+
+  const getNodeStageKey = (n: CanvasNode): CanvasStageKey => resolveNodeStageKey(n);
 
   const handleTidySelectedOrAll = (selectedOnly = false, mode: TidyLayoutMode = 'stage') => {
     setOpenMenu('none');
@@ -835,19 +962,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 
     if (!isSubset && mode === 'stage') {
       // 5 clean Figma-style left-to-right design workflow swimlane columns!
-      const STAGE_DEFS: {
-        key: ReturnType<typeof getNodeStageKey>;
-        label: string;
-        bg: string;
-        border: string;
-        accent: string;
-      }[] = [
-        { key: '01_source', label: '01 文物与基因', bg: 'rgba(244, 240, 232, 0.72)', border: 'rgba(138, 121, 93, 0.22)', accent: '#6B5B45' },
-        { key: '02_lineart', label: '02 线稿与纹样', bg: 'rgba(238, 242, 246, 0.72)', border: 'rgba(71, 85, 105, 0.2)', accent: '#334155' },
-        { key: '03_concept', label: '03 创意与方案', bg: 'rgba(233, 243, 241, 0.68)', border: 'rgba(19, 91, 86, 0.22)', accent: '#135B56' },
-        { key: '04_views', label: '04 三视图与展陈', bg: 'rgba(251, 245, 232, 0.72)', border: 'rgba(181, 142, 73, 0.25)', accent: '#9A6E26' },
-        { key: '05_proofing', label: '05 打样与提案', bg: 'rgba(239, 239, 248, 0.72)', border: 'rgba(91, 82, 163, 0.2)', accent: '#4C4391' },
-      ];
+      const STAGE_DEFS = CANVAS_STAGE_DEFS;
       const padX = 22;
       const padTop = 52;
       const padBot = 24;
@@ -1110,7 +1225,14 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       return null;
     }
     const primaryParent = nodes.find((n) => n.id === opts.parentIds[0]) || null;
-    const pos = opts.fixedPos || computeChildPosition(primaryParent, opts.offsetIndex || 0);
+    const pos =
+      opts.fixedPos ||
+      computeChildPosition(primaryParent, opts.offsetIndex || 0, {
+        type: 'image',
+        role: opts.role,
+        badge: opts.badge,
+        title: opts.title,
+      });
     const nodeId = `node-gen-${Date.now()}-${Math.floor(Math.random() * 9999)}`;
 
     // Inject active DNA motifs cleanly (idempotent on retry so prefix/suffix never duplicates!)
@@ -1224,7 +1346,12 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       return;
     }
 
-    const pos = computeChildPosition(srcNode, 0);
+    const pos = computeChildPosition(srcNode, 0, {
+      type: 'image',
+      role: 'edited',
+      badge: '局部精修',
+      title: payload.title,
+    });
     const nid = `node-edit-${Date.now()}-${Math.floor(Math.random() * 999)}`;
     const placeholder: CanvasNode = {
       id: nid,
@@ -1474,7 +1601,11 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         )
       );
     } else {
-      const pos = computeChildPosition(anchor, 0);
+      const pos = computeChildPosition(anchor, 0, {
+        type: mode === 'pitch' ? 'narrative' : 'proofing',
+        role: 'edited',
+        badge: mode === 'pitch' ? '文化叙事' : '打样工艺单',
+      });
       const placeholder: CanvasNode = {
         id: nodeId,
         type: mode === 'pitch' ? 'narrative' : 'proofing',
@@ -1647,7 +1778,11 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           });
         }
         const cleanTitle = file.name.replace(/\.[^.]+$/, '');
-        const pos = computeChildPosition(asSampleFor || primarySelected || null, i);
+        const pos = computeChildPosition(asSampleFor || primarySelected || null, i, {
+          type: 'image',
+          role: asSampleFor ? 'sample' : 'reference',
+          badge: asSampleFor ? '工厂实物样' : '本地拖入',
+        });
         lastPlaced = pos;
         const nid = `node-up-${Date.now()}-${i}`;
         const newNode: CanvasNode = {
@@ -2063,6 +2198,34 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         nodeDragRef.current = null;
         if (finished.moved) {
           pushUndoSnapshot('移动卡片', finished.beforeNodes, finished.beforeEdges);
+          // Remember user's manual swimlane drop so future "整理" keeps the card in the column they dragged it to!
+          const liveSections = stageSectionsRef.current;
+          if (liveSections.length > 0) {
+            const movedIds = new Set(finished.items.map((it) => it.id));
+            const updates = new Map<string, CanvasStageKey>();
+            let lastLabel = '';
+            let lastTitle = '';
+            for (const n of nodesRef.current) {
+              if (!movedIds.has(n.id)) continue;
+              const cx = n.x + n.width / 2;
+              const hit = liveSections.find((s) => cx >= s.x - 10 && cx <= s.x + s.w + 10 && n.y >= s.y - 40);
+              if (hit && resolveNodeStageKey(n) !== hit.id) {
+                updates.set(n.id, hit.id);
+                lastLabel = hit.label;
+                lastTitle = n.title;
+              }
+            }
+            if (updates.size > 0) {
+              setNodes((prev) =>
+                prev.map((n) => (updates.has(n.id) ? { ...n, customStage: updates.get(n.id) } : n))
+              );
+              onNotify(
+                updates.size === 1
+                  ? `已记住「${lastTitle.slice(0, 12)}」归入「${lastLabel}」，后续整理将保持此分类`
+                  : `已记住 ${updates.size} 张卡片的手动分组位置`
+              );
+            }
+          }
         }
         setTimeout(() => {
           suppressNextCardClickRef.current = false;
@@ -4306,7 +4469,11 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           onAddMockupToCanvas={async (imgUrl, title) => {
             const persistedUrl = await persistDataUrlToServer(imgUrl, title);
             pushUndoSnapshot(`贴入样机「${title}」`);
-            const pos = computeChildPosition(patternModalNode, 0);
+            const pos = computeChildPosition(patternModalNode, 0, {
+              type: 'image',
+              role: 'pattern',
+              badge: '四方样机',
+            });
             const nid = `node-pat-${Date.now()}`;
             setNodes((prev) => [
               ...prev,
@@ -4390,7 +4557,11 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   onSaveBackToProject={async (newUrl, title) => {
                     const persistedUrl = await persistDataUrlToServer(newUrl, title);
                     pushUndoSnapshot(`排版回传「${title}」`);
-                    const pos = computeChildPosition(layoutModalNode, 0);
+                    const pos = computeChildPosition(layoutModalNode, 0, {
+                      type: 'image',
+                      role: 'edited',
+                      badge: '精修排版',
+                    });
                     const nid = `node-lay-${Date.now()}`;
                     setNodes((prev) => [
                       ...prev,
@@ -4508,7 +4679,11 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               return;
             }
             pushUndoSnapshot(`引入知识库「${asset.title}」`);
-            const pos = computeChildPosition(primarySelected || artifactNode || null, 0);
+            const pos = computeChildPosition(primarySelected || artifactNode || null, 0, {
+              type: 'image',
+              role: 'reference',
+              badge: '上传参考',
+            });
             const nid = `node-kb-${Date.now()}`;
             setNodes((prev) => [
               ...prev,
@@ -4667,7 +4842,12 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             onApplyToCanvas={async (pngDataUrl, title, spec) => {
               const persistedUrl = await persistDataUrlToServer(pngDataUrl, title);
               pushUndoSnapshot(`工程打样图「${title}」`);
-              const pos = computeChildPosition(dimensionModalNode, 0);
+              const pos = computeChildPosition(dimensionModalNode, 0, {
+                type: 'image',
+                role: 'multiview',
+                badge: '工程打样图',
+                title,
+              });
               const nid = `node-dim-${Date.now()}`;
               setNodes((prev) => [
                 ...prev,
@@ -4755,7 +4935,12 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             onAddCleanLineartToCanvas={async (transparentDataUrl, title) => {
               const persistedUrl = await persistDataUrlToServer(transparentDataUrl, title);
               pushUndoSnapshot(`线稿精修「${title}」`);
-              const pos = computeChildPosition(lineartModalNode, 0);
+              const pos = computeChildPosition(lineartModalNode, 0, {
+                type: 'image',
+                role: 'lineart',
+                badge: '精修透明线稿',
+                title,
+              });
               const nid = `node-lineclean-${Date.now()}`;
               setNodes((prev) => [
                 ...prev,
@@ -4832,7 +5017,12 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       const persistedUrl = await persistDataUrlToServer(dataUrl, title);
                       pushUndoSnapshot(`艺术字「${title}」`);
                       const anchor = primarySelected || masterNode || artifactNode || null;
-                      const pos = computeChildPosition(anchor, 0);
+                      const pos = computeChildPosition(anchor, 0, {
+                        type: 'image',
+                        role: 'concept',
+                        badge: '国风艺术字',
+                        title,
+                      });
                       const nid = `node-typo-${Date.now()}`;
                       setNodes((prev) => [
                         ...prev,

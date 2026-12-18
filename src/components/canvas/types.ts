@@ -87,6 +87,8 @@ export interface CanvasNode {
   modelLabel?: string;
   isMaster?: boolean;
   isFinalApproved?: boolean;
+  /** User manually dragged this card into a specific stage swimlane; preserved across tidy operations */
+  customStage?: '01_source' | '02_lineart' | '03_concept' | '04_views' | '05_proofing';
   loading?: boolean;
   loadingText?: string;
   errorText?: string;
