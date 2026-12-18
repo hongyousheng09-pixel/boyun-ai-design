@@ -583,6 +583,7 @@ export const api = {
       task: DesignTask | null;
       executionMode: string;
       referenceConditioned?: boolean;
+      modelUsed?: string;
       keySource: string;
       latencyMs: number;
       notice: string;

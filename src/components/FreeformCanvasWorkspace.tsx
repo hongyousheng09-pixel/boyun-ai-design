@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowLeft,
@@ -11,9 +11,12 @@ import {
   ChevronDown,
   ClipboardCheck,
   Columns2,
+  Copy,
+  Download,
   Expand,
   FileText,
   Film,
+  GitBranch,
   Grid,
   History,
   ImagePlus,
@@ -28,6 +31,7 @@ import {
   Package,
   Palette,
   PenTool,
+  Pencil,
   Plus,
   Redo2,
   RefreshCw,
@@ -59,14 +63,9 @@ import type {
 } from '../types';
 import { WorkbenchModelSwitcher, type ThinkingEffort } from './WorkbenchModelSwitcher';
 import { KnowledgePickerDrawer, type KnowledgeImportMode } from './studio/KnowledgePickerDrawer';
-import { CanvaLayoutPanel } from './studio/CanvaLayoutPanel';
-import { ArtTypographyPanel } from './studio/ArtTypographyPanel';
-import { Jewelry3DPreviewPanel } from './studio/Jewelry3DPreviewPanel';
-import { ProductVideoPanel } from './studio/ProductVideoPanel';
 import { ImageLightbox } from './ImageLightbox';
 import { PatternMockupModal } from './canvas/PatternMockupModal';
 import { PointEditModal } from './canvas/PointEditModal';
-import { LineartExportModal } from './canvas/LineartExportModal';
 import {
   CRAFT_MATERIALS,
   SERIES_MATRIX_PRESETS,
@@ -78,8 +77,24 @@ import {
   type NarrativeCardData,
   type ProofingCardData,
 } from './canvas/types';
-import { buildSingleImagePsdBuffer } from '../utils/psdExporter';
 import { buildZipBlob, triggerBlobDownload, type ZipEntryInput } from '../utils/zipBuilder';
+
+// Code-split heavy professional engines (Fabric.js, Three.js, Vectorizer/ag-psd, Typography, Video) so initial load stays ultra-fast
+const CanvaLayoutPanel = lazy(() =>
+  import('./studio/CanvaLayoutPanel').then((m) => ({ default: m.CanvaLayoutPanel }))
+);
+const ArtTypographyPanel = lazy(() =>
+  import('./studio/ArtTypographyPanel').then((m) => ({ default: m.ArtTypographyPanel }))
+);
+const Jewelry3DPreviewPanel = lazy(() =>
+  import('./studio/Jewelry3DPreviewPanel').then((m) => ({ default: m.Jewelry3DPreviewPanel }))
+);
+const ProductVideoPanel = lazy(() =>
+  import('./studio/ProductVideoPanel').then((m) => ({ default: m.ProductVideoPanel }))
+);
+const LineartExportModal = lazy(() =>
+  import('./canvas/LineartExportModal').then((m) => ({ default: m.LineartExportModal }))
+);
 
 interface FreeformCanvasWorkspaceProps {
   task: DesignTask;
@@ -373,6 +388,19 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const [lineartModalNode, setLineartModalNode] = useState<CanvasNode | null>(null);
   const [layoutModalNode, setLayoutModalNode] = useState<CanvasNode | null>(null);
   const [studioModal, setStudioModal] = useState<'none' | 'typography' | '3d' | 'video'>('none');
+  const [edgeMode, setEdgeMode] = useState<'focus' | 'all' | 'hidden'>('focus');
+  const [inspectNodeDraft, setInspectNodeDraft] = useState<{
+    node: CanvasNode;
+    title: string;
+    prompt: string;
+  } | null>(null);
+  const [marqueeBox, setMarqueeBox] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null>(null);
+  const marqueeRef = useRef<{ startX: number; startY: number; curX: number; curY: number } | null>(null);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [packingZip, setPackingZip] = useState(false);
   const [archiveDraft, setArchiveDraft] = useState<{
@@ -605,7 +633,28 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     [getLiveNodeRect]
   );
 
-  // Sync generated image into SQLite task using live taskRef so multi-card loops NEVER overwrite previous results!
+  // Upload inline data:image/* results (from Fabric layout / Lineart cleanup / Pattern mockup / Art typography) to /uploads/
+  // so high-res exports NEVER vanish on page refresh or hit localStorage 5MB quota!
+  const persistDataUrlToServer = useCallback(async (rawUrl: string, baseName: string): Promise<string> => {
+    if (!rawUrl || !rawUrl.startsWith('data:image/')) return rawUrl;
+    try {
+      const m = rawUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+      if (!m) return rawUrl;
+      const mime = m[1];
+      const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+      const bin = atob(m[2]);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const safeName = (baseName || 'canvas_export').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 24);
+      const file = new File([bytes], `${safeName}_${Date.now()}.${ext}`, { type: mime });
+      const uploaded = await api.uploadFile(file);
+      return uploaded?.url || rawUrl;
+    } catch {
+      return rawUrl;
+    }
+  }, []);
+
+  // Sync generated image into SQLite task using live taskRef (deduplicates by imageUrl to prevent concurrent duplicates!)
   const persistImageIntoTask = useCallback(
     (
       imageUrl: string,
@@ -639,8 +688,11 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         timestamp: '刚刚',
         note: prompt.slice(0, 60),
       };
+      const existingDeduped = (curTask.concepts || [])
+        .filter((c) => c.image !== imageUrl)
+        .map((c) => (isMaster ? { ...c, isMaster: false } : c));
       const patch: Partial<DesignTask> = {
-        concepts: [variant, ...(curTask.concepts || []).map((c) => (isMaster ? { ...c, isMaster: false } : c))],
+        concepts: [variant, ...existingDeduped],
         versions: [snap, ...(curTask.versions || [])],
       };
       if (role === 'lineart') patch.lineartImage = imageUrl;
@@ -918,7 +970,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             loading: false,
             loadingText: undefined,
             errorText: undefined,
-            modelLabel: selectedSubModelName || selectedModelId,
+            modelLabel: res.modelUsed || selectedSubModelName || selectedModelId,
           };
           return completedNode;
         })
@@ -1514,6 +1566,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         exportImgNodes.find((n) => n.type === 'image' && n.imageUrl);
       if (psdTarget?.imageUrl) {
         try {
+          const { buildSingleImagePsdBuffer } = await import('../utils/psdExporter');
           const psdRes = await buildSingleImagePsdBuffer({
             imageSrc: psdTarget.imageUrl,
             layerTitle: psdTarget.title,
@@ -1541,10 +1594,11 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     }
   };
 
-  // ==================== EXPORT SINGLE NODE PSD ====================
+  // ==================== EXPORT SINGLE NODE PSD & RAW ORIGINAL IMAGE ====================
   const handleQuickExportPsd = async (node: CanvasNode) => {
     if (!node.imageUrl) return;
     try {
+      const { buildSingleImagePsdBuffer } = await import('../utils/psdExporter');
       const res = await buildSingleImagePsdBuffer({
         imageSrc: node.imageUrl,
         layerTitle: node.title,
@@ -1559,9 +1613,36 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     }
   };
 
-  // ==================== SILKY WINDOW-LEVEL PAN, CARD DRAG & CURSOR-CENTERED WHEEL ZOOM ====================
+  const handleDownloadOriginalImage = async (node: CanvasNode) => {
+    if (!node.imageUrl) return;
+    try {
+      const resp = await fetch(node.imageUrl);
+      const blob = await resp.blob();
+      const ext = blob.type.includes('png') ? 'png' : blob.type.includes('webp') ? 'webp' : 'jpg';
+      const safeName = (node.title || '文创成图').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 24);
+      triggerBlobDownload(blob, `${safeName}.${ext}`);
+      onNotify(`已下载高清原图「${node.title}」`);
+    } catch {
+      onNotify('下载原图失败，请右键图片另存为');
+    }
+  };
+
+  // ==================== SILKY WINDOW-LEVEL PAN, CARD DRAG, SHIFT MARQUEE & CURSOR-CENTERED WHEEL ZOOM ====================
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
+      if (marqueeRef.current && viewportRef.current) {
+        const rect = viewportRef.current.getBoundingClientRect();
+        const curX = e.clientX - rect.left;
+        const curY = e.clientY - rect.top;
+        marqueeRef.current.curX = curX;
+        marqueeRef.current.curY = curY;
+        const x = Math.min(marqueeRef.current.startX, curX);
+        const y = Math.min(marqueeRef.current.startY, curY);
+        const w = Math.abs(curX - marqueeRef.current.startX);
+        const h = Math.abs(curY - marqueeRef.current.startY);
+        if (w > 4 || h > 4) setMarqueeBox({ x, y, w, h });
+        return;
+      }
       if (nodeDragRef.current) {
         const d = nodeDragRef.current;
         const dist = Math.hypot(e.clientX - d.startClientX, e.clientY - d.startClientY);
@@ -1590,6 +1671,30 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     };
 
     const onPointerUp = () => {
+      if (marqueeRef.current) {
+        const m = marqueeRef.current;
+        marqueeRef.current = null;
+        setMarqueeBox(null);
+        const x1 = Math.min(m.startX, m.curX);
+        const y1 = Math.min(m.startY, m.curY);
+        const x2 = Math.max(m.startX, m.curX);
+        const y2 = Math.max(m.startY, m.curY);
+        if (x2 - x1 > 8 || y2 - y1 > 8) {
+          const curZ = zoomRef.current || 1;
+          const curP = panRef.current;
+          const wx1 = (x1 - curP.x) / curZ;
+          const wy1 = (y1 - curP.y) / curZ;
+          const wx2 = (x2 - curP.x) / curZ;
+          const wy2 = (y2 - curP.y) / curZ;
+          const hits = nodesRef.current
+            .filter((n) => {
+              const nh = n.type === 'dna' ? 740 : n.type === 'narrative' || n.type === 'proofing' ? 440 : 375;
+              return !(n.x + n.width < wx1 || n.x > wx2 || n.y + nh < wy1 || n.y > wy2);
+            })
+            .map((n) => n.id);
+          if (hits.length > 0) setSelectedIds(hits);
+        }
+      }
       if (panDragRef.current) {
         panDragRef.current = null;
         setIsDraggingCanvas(false);
@@ -1614,11 +1719,12 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     };
   }, [pushUndoSnapshot]);
 
-  // Ctrl+Z Undo / Ctrl+Shift+Z or Ctrl+Y Redo / Delete / Backspace / Escape
+  // Ctrl+Z Undo / Ctrl+Shift+Z or Ctrl+Y Redo / Space Lightbox / Delete / Backspace / Escape
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (lightboxImage) setLightboxImage(null);
+        else if (inspectNodeDraft) setInspectNodeDraft(null);
         else if (restrictedGuardModal) setRestrictedGuardModal(null);
         else if (archiveDraft) setArchiveDraft(null);
         else if (pendingPinDraft) setPendingPinDraft(null);
@@ -1642,7 +1748,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
       if (inEditable) return;
 
-      // Skip canvas-level Undo/Redo when a modal canvas (like Fabric layout) is open
+      // Space key: instant full-screen Lightbox toggle for selected image card (Figma/Eagle UX)
       const modalOpen = Boolean(
         layoutModalNode ||
           patternModalNode ||
@@ -1650,8 +1756,25 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           lineartModalNode ||
           studioModal !== 'none' ||
           archiveDraft ||
-          restrictedGuardModal
+          inspectNodeDraft ||
+          restrictedGuardModal ||
+          pendingPinDraft ||
+          activePinPopover
       );
+      if (e.code === 'Space' && !modalOpen) {
+        if (lightboxImage) {
+          e.preventDefault();
+          setLightboxImage(null);
+          return;
+        }
+        const selImg = nodes.find((n) => selectedIds.includes(n.id) && n.imageUrl && !n.loading);
+        if (selImg?.imageUrl) {
+          e.preventDefault();
+          setLightboxImage({ src: selImg.imageUrl, title: selImg.title });
+          return;
+        }
+      }
+
       if (!modalOpen && (e.ctrlKey || e.metaKey)) {
         const k = e.key.toLowerCase();
         if (k === 'z' && !e.shiftKey) {
@@ -1688,6 +1811,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     selectedIds,
     nodes,
     lightboxImage,
+    inspectNodeDraft,
     restrictedGuardModal,
     archiveDraft,
     pendingPinDraft,
@@ -1754,7 +1878,15 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     setOpenMenu('none');
     setShowExportMenu(false);
     setActivePinPopover(null);
-    if (!isMiddle && !e.shiftKey) setSelectedIds([]);
+    // Shift + left-drag on empty canvas draws a rubber-band multi-selection box!
+    if (!isMiddle && e.shiftKey && viewportRef.current) {
+      const rect = viewportRef.current.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      marqueeRef.current = { startX: sx, startY: sy, curX: sx, curY: sy };
+      return;
+    }
+    if (!isMiddle) setSelectedIds([]);
     panDragRef.current = {
       startX: e.clientX,
       startY: e.clientY,
@@ -2020,7 +2152,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             )}
             <span className="w-px h-3 bg-black/10 hidden sm:inline" />
             <span className="text-[#868B87] hidden sm:inline">
-              滚轮缩放 · 拖拽空白平移 · 拖任意卡片移动 · Shift 多选跨图混搭
+              滚轮缩放 · 拖拽空白平移 · Shift 拖框多选 · 空格看大图
             </span>
           </div>
         </div>
@@ -2086,6 +2218,25 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             <LayoutGrid className="w-3.5 h-3.5" />
             <span className="hidden xl:inline">整理</span>
           </button>
+          <button
+            type="button"
+            title="切换连线显示：聚焦选中 / 显示全部 / 隐藏连线"
+            onClick={() =>
+              setEdgeMode((m) => (m === 'focus' ? 'all' : m === 'all' ? 'hidden' : 'focus'))
+            }
+            className={`px-2 h-7 rounded-lg flex items-center gap-1 cursor-pointer transition-colors ${
+              edgeMode === 'hidden'
+                ? 'text-[#9CA3AF] hover:bg-black/5'
+                : edgeMode === 'all'
+                  ? 'bg-[#E9F3F1] text-[#135B56] font-medium'
+                  : 'hover:bg-black/5'
+            }`}
+          >
+            <GitBranch className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">
+              {edgeMode === 'focus' ? '聚焦线' : edgeMode === 'all' ? '全连线' : '无连线'}
+            </span>
+          </button>
         </div>
 
         {/* Pin mode active banner */}
@@ -2121,7 +2272,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           }}
           className="absolute inset-0 pointer-events-none"
         >
-          {/* Smart 4-Port SVG Bezier Connection Lineage Curves (never loops backwards!) */}
+          {/* Smart 4-Port SVG Bezier Connection Lineage Curves (focus/all/hidden declutter modes) */}
+          {edgeMode !== 'hidden' && (
           <svg
             width="6000"
             height="6000"
@@ -2142,7 +2294,6 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 
               let x1: number, y1: number, x2: number, y2: number, path: string;
               if (Math.abs(dx) >= Math.abs(dy) * 0.85) {
-                // Horizontal connection: Right->Left or Left->Right
                 if (dx >= 0) {
                   x1 = fromNode.x + fromNode.width;
                   y1 = fromNode.y + Math.min(180, fH * 0.45);
@@ -2158,7 +2309,6 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 const dir = dx >= 0 ? 1 : -1;
                 path = `M ${x1} ${y1} C ${x1 + bend * dir} ${y1}, ${x2 - bend * dir} ${y2}, ${x2} ${y2}`;
               } else {
-                // Vertical connection: Bottom->Top or Top->Bottom
                 if (dy >= 0) {
                   x1 = fCx;
                   y1 = fromNode.y + fH;
@@ -2176,19 +2326,21 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               }
 
               const isHighlighted = selectedIds.includes(edge.from) || selectedIds.includes(edge.to);
+              const isFocusMuted = edgeMode === 'focus' && !isHighlighted;
+              const showLabel = Boolean(edge.label) && (edgeMode === 'all' || isHighlighted);
               const midX = (x1 + x2) / 2;
               const midY = (y1 + y2) / 2;
               return (
-                <g key={edge.id}>
+                <g key={edge.id} style={{ opacity: isFocusMuted ? 0.28 : 1 }}>
                   <path
                     d={path}
                     fill="none"
-                    stroke={isHighlighted ? '#135B56' : '#C5BFB3'}
-                    strokeWidth={isHighlighted ? 2.4 : 1.7}
+                    stroke={isHighlighted ? '#135B56' : '#B8B1A4'}
+                    strokeWidth={isHighlighted ? 2.5 : isFocusMuted ? 1.25 : 1.7}
                     strokeDasharray={edge.label === '混搭参考' ? '6 4' : undefined}
                   />
-                  <circle cx={x2} cy={y2} r={4} fill={isHighlighted ? '#135B56' : '#B5AFA3'} />
-                  {edge.label && (
+                  <circle cx={x2} cy={y2} r={isHighlighted ? 4.2 : 3} fill={isHighlighted ? '#135B56' : '#B5AFA3'} />
+                  {showLabel && edge.label && (
                     <g transform={`translate(${midX}, ${midY})`}>
                       <rect
                         x={-36}
@@ -2216,6 +2368,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               );
             })}
           </svg>
+          )}
 
           {/* Canvas Cards */}
           {nodes.map((node) => {
@@ -2311,7 +2464,21 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     >
                       {node.badge}
                     </span>
-                    <span className="text-[11.5px] font-semibold text-[#1A1D1C] truncate">{node.title}</span>
+                    <button
+                      type="button"
+                      title={`${node.title}（点击改名或查看完整提示词）`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setInspectNodeDraft({
+                          node,
+                          title: node.title,
+                          prompt: node.prompt || '',
+                        });
+                      }}
+                      className="text-[11.5px] font-semibold text-[#1A1D1C] hover:text-[#135B56] truncate text-left cursor-pointer"
+                    >
+                      {node.title}
+                    </button>
                   </div>
 
                   {/* Quick actions on card header — Delete ALWAYS visible for failed/loading/text/image non-artifact cards! */}
@@ -2721,6 +2888,17 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                               精修/SVG
                             </button>
                           )}
+                          <button
+                            type="button"
+                            title="下载高清原图 (PNG/JPG)"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleDownloadOriginalImage(node);
+                            }}
+                            className="hover:text-[#135B56] font-medium cursor-pointer"
+                          >
+                            原图
+                          </button>
                           <button
                             type="button"
                             onClick={(e) => {
@@ -3142,6 +3320,19 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           </div>
         </div>
 
+        {/* Shift Rubber-Band Marquee Selection Rectangle */}
+        {marqueeBox && (
+          <div
+            style={{
+              left: marqueeBox.x,
+              top: marqueeBox.y,
+              width: marqueeBox.w,
+              height: marqueeBox.h,
+            }}
+            className="absolute z-30 pointer-events-none border-2 border-[#135B56] bg-[#135B56]/10 rounded-lg"
+          />
+        )}
+
         {/* Drag-over local image file overlay */}
         {isDragOverFile && (
           <div className="absolute inset-0 z-40 bg-[#135B56]/12 border-2 border-dashed border-[#135B56] flex items-center justify-center pointer-events-none">
@@ -3294,7 +3485,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           sourceTitle={patternModalNode.title}
           paletteHexes={(dnaNode?.dna?.colorPalette || []).map((c) => c.hex)}
           reviewOnlyMode={reviewOnlyMode}
-          onAddMockupToCanvas={(imgUrl, title) => {
+          onAddMockupToCanvas={async (imgUrl, title) => {
+            const persistedUrl = await persistDataUrlToServer(imgUrl, title);
             pushUndoSnapshot(`贴入样机「${title}」`);
             const pos = computeChildPosition(patternModalNode, 0);
             const nid = `node-pat-${Date.now()}`;
@@ -3309,7 +3501,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 x: pos.x,
                 y: pos.y,
                 width: 300,
-                imageUrl: imgUrl,
+                imageUrl: persistedUrl,
                 beforeUrl: patternModalNode.imageUrl,
                 pins: [],
               },
@@ -3318,9 +3510,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               ...prev,
               { id: `e-pat-${patternModalNode.id}-${nid}`, from: patternModalNode.id, to: nid, label: '实物贴图' },
             ]);
-            persistImageIntoTask(imgUrl, title, 'pattern', `四方连续纹样样机：${title}`, false);
+            persistImageIntoTask(persistedUrl, title, 'pattern', `四方连续纹样样机：${title}`, false);
             setSelectedIds([nid]);
-            onNotify(`已将「${title}」贴入自由画布！`);
+            onNotify(`已将「${title}」永久保存并贴入自由画布！`);
           }}
           onClose={() => setPatternModalNode(null)}
           onNotify={onNotify}
@@ -3390,41 +3582,51 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               </button>
             </div>
             <div className="flex-1 min-h-0">
-              <CanvaLayoutPanel
-                task={task}
-                initialImageUrl={layoutModalNode.imageUrl}
-                initialTitle={layoutModalNode.title}
-                reviewOnlyMode={reviewOnlyMode}
-                onSaveBackToProject={(newUrl, title) => {
-                  pushUndoSnapshot(`排版回传「${title}」`);
-                  const pos = computeChildPosition(layoutModalNode, 0);
-                  const nid = `node-lay-${Date.now()}`;
-                  setNodes((prev) => [
-                    ...prev,
-                    {
-                      id: nid,
-                      type: 'image',
-                      role: 'edited',
-                      title,
-                      badge: '精修排版',
-                      x: pos.x,
-                      y: pos.y,
-                      width: 300,
-                      imageUrl: newUrl,
-                      beforeUrl: layoutModalNode.imageUrl,
-                      pins: [],
-                    },
-                  ]);
-                  setEdges((prev) => [
-                    ...prev,
-                    { id: `e-lay-${layoutModalNode.id}-${nid}`, from: layoutModalNode.id, to: nid, label: '排版定稿' },
-                  ]);
-                  persistImageIntoTask(newUrl, title, 'edited', title, false);
-                  setLayoutModalNode(null);
-                  setSelectedIds([nid]);
-                }}
-                onNotify={onNotify}
-              />
+              <Suspense
+                fallback={
+                  <div className="h-full flex items-center justify-center gap-2 text-xs text-[#135B56]">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    正在加载精修与排版引擎...
+                  </div>
+                }
+              >
+                <CanvaLayoutPanel
+                  task={task}
+                  initialImageUrl={layoutModalNode.imageUrl}
+                  initialTitle={layoutModalNode.title}
+                  reviewOnlyMode={reviewOnlyMode}
+                  onSaveBackToProject={async (newUrl, title) => {
+                    const persistedUrl = await persistDataUrlToServer(newUrl, title);
+                    pushUndoSnapshot(`排版回传「${title}」`);
+                    const pos = computeChildPosition(layoutModalNode, 0);
+                    const nid = `node-lay-${Date.now()}`;
+                    setNodes((prev) => [
+                      ...prev,
+                      {
+                        id: nid,
+                        type: 'image',
+                        role: 'edited',
+                        title,
+                        badge: '精修排版',
+                        x: pos.x,
+                        y: pos.y,
+                        width: 300,
+                        imageUrl: persistedUrl,
+                        beforeUrl: layoutModalNode.imageUrl,
+                        pins: [],
+                      },
+                    ]);
+                    setEdges((prev) => [
+                      ...prev,
+                      { id: `e-lay-${layoutModalNode.id}-${nid}`, from: layoutModalNode.id, to: nid, label: '排版定稿' },
+                    ]);
+                    persistImageIntoTask(persistedUrl, title, 'edited', title, false);
+                    setLayoutModalNode(null);
+                    setSelectedIds([nid]);
+                  }}
+                  onNotify={onNotify}
+                />
+              </Suspense>
             </div>
           </div>
         </div>
@@ -3650,42 +3852,54 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 
       {/* ==================== MODAL: LINEART CLEANUP + TRANSPARENT PNG / MULTIPLY PSD / VECTOR SVG ==================== */}
       {lineartModalNode?.imageUrl && (
-        <LineartExportModal
-          sourceImageUrl={lineartModalNode.imageUrl}
-          originalRefUrl={lineartModalNode.beforeUrl || artifactNode?.imageUrl || task.artifactImage}
-          sourceTitle={lineartModalNode.title}
-          reviewOnlyMode={reviewOnlyMode}
-          onAddCleanLineartToCanvas={(transparentDataUrl, title) => {
-            pushUndoSnapshot(`线稿精修「${title}」`);
-            const pos = computeChildPosition(lineartModalNode, 0);
-            const nid = `node-lineclean-${Date.now()}`;
-            setNodes((prev) => [
-              ...prev,
-              {
-                id: nid,
-                type: 'image',
-                role: 'lineart',
-                title,
-                badge: '精修透明线稿',
-                x: pos.x,
-                y: pos.y,
-                width: 300,
-                imageUrl: transparentDataUrl,
-                beforeUrl: lineartModalNode.imageUrl,
-                pins: [],
-              },
-            ]);
-            setEdges((prev) => [
-              ...prev,
-              { id: `e-lc-${lineartModalNode.id}-${nid}`, from: lineartModalNode.id, to: nid, label: '透明精修' },
-            ]);
-            persistImageIntoTask(transparentDataUrl, title, 'lineart', title, false);
-            setSelectedIds([nid]);
-            onNotify(`已将去噪透明线稿「${title}」贴入自由画布！`);
-          }}
-          onClose={() => setLineartModalNode(null)}
-          onNotify={onNotify}
-        />
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center">
+              <div className="px-4 py-3 rounded-xl bg-white shadow-lg flex items-center gap-2 text-xs text-[#135B56]">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                正在加载线稿矢量工坊...
+              </div>
+            </div>
+          }
+        >
+          <LineartExportModal
+            sourceImageUrl={lineartModalNode.imageUrl}
+            originalRefUrl={lineartModalNode.beforeUrl || artifactNode?.imageUrl || task.artifactImage}
+            sourceTitle={lineartModalNode.title}
+            reviewOnlyMode={reviewOnlyMode}
+            onAddCleanLineartToCanvas={async (transparentDataUrl, title) => {
+              const persistedUrl = await persistDataUrlToServer(transparentDataUrl, title);
+              pushUndoSnapshot(`线稿精修「${title}」`);
+              const pos = computeChildPosition(lineartModalNode, 0);
+              const nid = `node-lineclean-${Date.now()}`;
+              setNodes((prev) => [
+                ...prev,
+                {
+                  id: nid,
+                  type: 'image',
+                  role: 'lineart',
+                  title,
+                  badge: '精修透明线稿',
+                  x: pos.x,
+                  y: pos.y,
+                  width: 300,
+                  imageUrl: persistedUrl,
+                  beforeUrl: lineartModalNode.imageUrl,
+                  pins: [],
+                },
+              ]);
+              setEdges((prev) => [
+                ...prev,
+                { id: `e-lc-${lineartModalNode.id}-${nid}`, from: lineartModalNode.id, to: nid, label: '透明精修' },
+              ]);
+              persistImageIntoTask(persistedUrl, title, 'lineart', title, false);
+              setSelectedIds([nid]);
+              onNotify(`已将去噪透明线稿「${title}」永久保存并贴入自由画布！`);
+            }}
+            onClose={() => setLineartModalNode(null)}
+            onNotify={onNotify}
+          />
+        </Suspense>
       )}
 
       {/* ==================== MODAL: SPECIALIZED STUDIO TOOLS (国风艺术字 / 3D 预演 / 图生短视频) ==================== */}
@@ -3718,77 +3932,87 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               </button>
             </div>
             <div className="flex-1 min-h-0 overflow-y-auto p-4">
-              {studioModal === 'typography' && (
-                <ArtTypographyPanel
-                  task={task}
-                  onSaveAsConcept={(dataUrl, title, prompt) => {
-                    pushUndoSnapshot(`艺术字「${title}」`);
-                    const anchor = primarySelected || masterNode || artifactNode || null;
-                    const pos = computeChildPosition(anchor, 0);
-                    const nid = `node-typo-${Date.now()}`;
-                    setNodes((prev) => [
-                      ...prev,
-                      {
-                        id: nid,
-                        type: 'image',
-                        role: 'concept',
-                        title,
-                        badge: '国风艺术字',
-                        x: pos.x,
-                        y: pos.y,
-                        width: 300,
-                        imageUrl: dataUrl,
-                        prompt,
-                        pins: [],
-                      },
-                    ]);
-                    if (anchor) {
-                      setEdges((prev) => [
+              <Suspense
+                fallback={
+                  <div className="h-64 flex items-center justify-center gap-2 text-xs text-[#135B56]">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    正在加载专项创作引擎...
+                  </div>
+                }
+              >
+                {studioModal === 'typography' && (
+                  <ArtTypographyPanel
+                    task={task}
+                    onSaveAsConcept={async (dataUrl, title, prompt) => {
+                      const persistedUrl = await persistDataUrlToServer(dataUrl, title);
+                      pushUndoSnapshot(`艺术字「${title}」`);
+                      const anchor = primarySelected || masterNode || artifactNode || null;
+                      const pos = computeChildPosition(anchor, 0);
+                      const nid = `node-typo-${Date.now()}`;
+                      setNodes((prev) => [
                         ...prev,
-                        { id: `e-typo-${anchor.id}-${nid}`, from: anchor.id, to: nid, label: '题字设计' },
+                        {
+                          id: nid,
+                          type: 'image',
+                          role: 'concept',
+                          title,
+                          badge: '国风艺术字',
+                          x: pos.x,
+                          y: pos.y,
+                          width: 300,
+                          imageUrl: persistedUrl,
+                          prompt,
+                          pins: [],
+                        },
                       ]);
-                    }
-                    persistImageIntoTask(dataUrl, title, 'concept', prompt, false);
-                    setSelectedIds([nid]);
-                    setStudioModal('none');
-                    onNotify(`已将艺术字「${title}」贴入自由画布！`);
-                  }}
-                  onNotify={onNotify}
-                />
-              )}
-              {studioModal === '3d' && (
-                <Jewelry3DPreviewPanel
-                  task={{
-                    ...task,
-                    concepts:
-                      primarySelected?.imageUrl
-                        ? [
-                            {
-                              id: primarySelected.id,
-                              title: primarySelected.title,
-                              image: primarySelected.imageUrl,
-                              modelId: selectedModelId,
-                              prompt: primarySelected.prompt || task.brief,
-                              seed: 10000001,
-                              aspectRatio: '1:1',
-                              isMaster: true,
-                              createdAt: '当前选中',
-                              styleTag: primarySelected.badge,
-                            },
-                            ...task.concepts.filter((c) => c.image !== primarySelected.imageUrl),
-                          ]
-                        : task.concepts,
-                  }}
-                  onNotify={onNotify}
-                />
-              )}
-              {studioModal === 'video' && (
-                <ProductVideoPanel
-                  task={task}
-                  masterImage={primarySelected?.imageUrl || masterNode?.imageUrl || task.artifactImage}
-                  onNotify={onNotify}
-                />
-              )}
+                      if (anchor) {
+                        setEdges((prev) => [
+                          ...prev,
+                          { id: `e-typo-${anchor.id}-${nid}`, from: anchor.id, to: nid, label: '题字设计' },
+                        ]);
+                      }
+                      persistImageIntoTask(persistedUrl, title, 'concept', prompt, false);
+                      setSelectedIds([nid]);
+                      setStudioModal('none');
+                      onNotify(`已将艺术字「${title}」永久保存并贴入自由画布！`);
+                    }}
+                    onNotify={onNotify}
+                  />
+                )}
+                {studioModal === '3d' && (
+                  <Jewelry3DPreviewPanel
+                    task={{
+                      ...task,
+                      concepts:
+                        primarySelected?.imageUrl
+                          ? [
+                              {
+                                id: primarySelected.id,
+                                title: primarySelected.title,
+                                image: primarySelected.imageUrl,
+                                modelId: selectedModelId,
+                                prompt: primarySelected.prompt || task.brief,
+                                seed: 10000001,
+                                aspectRatio: '1:1',
+                                isMaster: true,
+                                createdAt: '当前选中',
+                                styleTag: primarySelected.badge,
+                              },
+                              ...task.concepts.filter((c) => c.image !== primarySelected.imageUrl),
+                            ]
+                          : task.concepts,
+                    }}
+                    onNotify={onNotify}
+                  />
+                )}
+                {studioModal === 'video' && (
+                  <ProductVideoPanel
+                    task={task}
+                    masterImage={primarySelected?.imageUrl || masterNode?.imageUrl || task.artifactImage}
+                    onNotify={onNotify}
+                  />
+                )}
+              </Suspense>
             </div>
           </div>
         </div>
@@ -3980,6 +4204,154 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               >
                 已核实授权，继续执行
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: CARD INSPECTOR (改名 / 查看微调提示词再生成 / 原图直下) ==================== */}
+      {inspectNodeDraft && (
+        <div
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setInspectNodeDraft(null)}
+        >
+          <div
+            className="w-full max-w-[500px] bg-white rounded-2xl shadow-2xl border border-black/10 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="h-12 px-5 border-b border-black/[0.07] flex items-center justify-between bg-[#FAF9F6]">
+              <span className="text-sm font-bold text-[#1A1D1C] flex items-center gap-1.5">
+                <Pencil className="w-4 h-4 text-[#135B56]" />
+                卡片命名与提示词微调
+              </span>
+              <button
+                type="button"
+                onClick={() => setInspectNodeDraft(null)}
+                className="p-1 rounded-lg hover:bg-black/5 text-[#545956] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              {inspectNodeDraft.node.imageUrl && (
+                <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[#FAF8F4] border border-black/[0.06]">
+                  <img
+                    src={inspectNodeDraft.node.imageUrl}
+                    alt={inspectNodeDraft.title}
+                    className="w-16 h-16 rounded-lg object-cover border border-black/10 shrink-0"
+                  />
+                  <div className="min-w-0 flex-1 space-y-1 text-[11px] text-[#545956]">
+                    <div className="font-semibold text-[#1A1D1C]">{inspectNodeDraft.node.badge}</div>
+                    <div className="truncate">
+                      出图引擎：{inspectNodeDraft.node.modelLabel || '本地/已锚定原图'}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadOriginalImage(inspectNodeDraft.node)}
+                      className="inline-flex items-center gap-1 text-[#135B56] font-medium hover:underline cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" />
+                      下载高清原图
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[#1A1D1C]">卡片名称</label>
+                <input
+                  type="text"
+                  disabled={reviewOnlyMode}
+                  value={inspectNodeDraft.title}
+                  onChange={(e) => setInspectNodeDraft({ ...inspectNodeDraft, title: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-black/15 text-xs outline-none focus:border-[#135B56] disabled:bg-[#F4F3EF]"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-[#1A1D1C]">生成提示词（可复制或微调后再出一张）</label>
+                  {inspectNodeDraft.prompt.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(inspectNodeDraft.prompt);
+                        onNotify('已复制完整提示词');
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] text-[#135B56] hover:underline cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" />
+                      复制
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  rows={4}
+                  value={inspectNodeDraft.prompt}
+                  onChange={(e) => setInspectNodeDraft({ ...inspectNodeDraft, prompt: e.target.value })}
+                  placeholder="此卡暂无提示词，可直接写下修改方向点击下方「按微调提示词再出一张」..."
+                  className="w-full px-3 py-2 rounded-xl border border-black/15 text-xs leading-relaxed outline-none focus:border-[#135B56]"
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-black/[0.06]">
+                {!reviewOnlyMode && inspectNodeDraft.node.imageUrl && inspectNodeDraft.prompt.trim() ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const src = inspectNodeDraft.node;
+                      const nextPrompt = inspectNodeDraft.prompt.trim();
+                      const nextTitle = `${(inspectNodeDraft.title.trim() || src.title).slice(0, 12)} · 微调版`;
+                      setInspectNodeDraft(null);
+                      void spawnGeneratedNode({
+                        parentIds: [src.id],
+                        edgeLabel: '提示词微调',
+                        role: src.role === 'artifact' ? 'concept' : src.role,
+                        title: nextTitle,
+                        badge: '微调版本',
+                        prompt: nextPrompt,
+                        referenceImageUrl: src.beforeUrl || src.imageUrl!,
+                      });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] text-xs font-semibold cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    按微调提示词再出一张
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setInspectNodeDraft(null)}
+                    className="px-3 py-1.5 rounded-lg text-xs text-[#6B7280] hover:bg-black/5 cursor-pointer"
+                  >
+                    关闭
+                  </button>
+                  {!reviewOnlyMode && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nid = inspectNodeDraft.node.id;
+                        const nextTitle = inspectNodeDraft.title.trim() || inspectNodeDraft.node.title;
+                        const nextPrompt = inspectNodeDraft.prompt;
+                        pushUndoSnapshot(`修改卡片名称「${nextTitle}」`);
+                        setNodes((prev) =>
+                          prev.map((n) =>
+                            n.id === nid ? { ...n, title: nextTitle, prompt: nextPrompt || n.prompt } : n
+                          )
+                        );
+                        setInspectNodeDraft(null);
+                        onNotify('已更新卡片名称与提示词记录');
+                      }}
+                      className="px-4 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      保存修改
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         </div>

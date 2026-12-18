@@ -2096,6 +2096,7 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
   let resultUrl = '';
   let executionMode = 'local_engine';
   let referenceConditioned = false;
+  let actualModelUsed = resolved?.modelVersion || '';
   let errorMsg = '';
 
   const refBuf = referenceImageUrl ? readLocalAssetBuffer(referenceImageUrl) : null;
@@ -2115,6 +2116,7 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
         resultUrl = live.imageUrl;
         executionMode = 'live';
         referenceConditioned = Boolean(live.referenceConditioned);
+        if (live.modelUsed) actualModelUsed = live.modelUsed;
       }
     } catch (err) {
       errorMsg = err?.message || '云端生图接口调用失败';
@@ -2170,7 +2172,7 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
     isMaster: false,
     notes:
       executionMode === 'live'
-        ? `${referenceConditioned ? '已锁定参考图像素一致生成 · ' : ''}由 ${resolved?.model?.name}（${resolved?.modelVersion || '生图引擎'}）实时生成`
+        ? `${referenceConditioned ? '已锁定参考图像素一致生成 · ' : ''}由 ${resolved?.model?.name}（${actualModelUsed || resolved?.modelVersion || '生图引擎'}）实时生成`
         : '当前引擎尚未配置 API Key，已展示本地预演方案；在模型中心填入 Key 后即可真实调用云端生图',
   };
 
@@ -2203,6 +2205,7 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
     task: taskObj,
     executionMode,
     referenceConditioned,
+    modelUsed: actualModelUsed || undefined,
     keySource: resolved?.keySource || 'local_fallback',
     latencyMs,
     notice:
