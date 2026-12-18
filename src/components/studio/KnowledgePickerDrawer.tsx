@@ -387,7 +387,7 @@ export const KnowledgePickerDrawer: React.FC<KnowledgePickerDrawerProps> = ({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#171717] hover:bg-[#262626] text-white text-[11.5px] font-medium transition-colors cursor-pointer"
                   >
                     <Layers className="w-3.5 h-3.5" />
-                    整套引入当前任务（成品图 + 提示词）
+                    整套引入当前任务（成品图 + 参考图 + 提示词）
                   </button>
                   <div className="flex items-center gap-1">
                     <button

@@ -1001,7 +1001,7 @@ export async function executeLiveImageGeneration({
       : null;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 150, 150) * 1000);
+  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 180, 180) * 1000);
   try {
     if (model.id === 'liblib') {
       const signedUrl = buildLiblibSignedUrl(endpoint, activeKey, activeSecret);
@@ -1343,7 +1343,7 @@ export async function executeLiveInpaint({
     : String(prompt || '').slice(0, 4000);
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 130, 130) * 1000);
+  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 160, 160) * 1000);
   try {
     if (model.id === 'chatgpt' || model.apiConfig?.protocol === 'openai_compat') {
       const editUrl = await assertSafeOutboundUrlResolved(

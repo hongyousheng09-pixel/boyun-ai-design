@@ -170,6 +170,12 @@ export const api = {
       body: JSON.stringify({ dataUrl, prefix }),
     }),
 
+  uploadLineartSvg: (svgString: string, prefix = 'lineart') =>
+    apiFetch<{ url: string; filename: string }>('/api/uploads/svg', {
+      method: 'POST',
+      body: JSON.stringify({ svgString, prefix }),
+    }),
+
   // Tasks
   createTask: (task: DesignTask) =>
     apiFetch<{ task: DesignTask }>('/api/tasks', {
@@ -648,6 +654,8 @@ export const api = {
     referenceImageUrl?: string;
     styleRefImageUrl?: string;
     seed?: number | null;
+    refWeight?: number | null;
+    immutableElements?: string[];
   }) =>
     apiFetch<{
       variant: ConceptVariant | null;
@@ -657,6 +665,8 @@ export const api = {
       modelUsed?: string;
       seed?: number;
       seedSupported?: boolean;
+      refWeight?: number | null;
+      immutableElements?: string[];
       keySource: string;
       latencyMs: number;
       notice: string;
@@ -699,8 +709,10 @@ export const api = {
       resultUrl: string;
       task: DesignTask | null;
       executionMode: string;
+      modelUsed?: string;
       latencyMs: number;
       notice?: string;
+      errorMessage?: string;
     }>('/api/ai/lineart', { method: 'POST', body: JSON.stringify(payload) }),
 
   aiVideo: (payload: {

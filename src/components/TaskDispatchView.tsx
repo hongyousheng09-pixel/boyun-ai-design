@@ -466,6 +466,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
         brief.trim() ||
         `基于「${finalArtifactName}」提取核心器型与装饰纹样，结合 ${materials} 完成线稿、概念方案与多视角深化出图。`,
       meetingNotesFile: meetingNotesFile || undefined,
+      meetingNotesUrl: meetingNotesUrl || undefined,
       assigneeId,
       dispatchedBy: currentUserName,
       dispatchedAt: '刚刚',
@@ -526,6 +527,9 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
     setBrief('');
     setMeetingNotesFile('');
     setMeetingNotesUrl('');
+    if (!isLead) {
+      window.setTimeout(() => onOpenInWorkbench(newTask.id), 120);
+    }
   };
 
   return (
@@ -1413,7 +1417,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-[#111318] mb-1.5">会议结论与设计附件（选填）</label>
+                  <label className="block text-xs font-medium text-[#111318] mb-1.5">会议纪要 / 设计要求附件（选填 · 原文件存档与下载）</label>
                   <label className="flex items-center justify-between px-3 py-2.5 rounded-xl border border-dashed border-black/[0.15] hover:border-[#0F5F5B] bg-[#FAFBFD] text-xs text-[#525866] cursor-pointer transition-colors">
                     <span className="flex items-center gap-2 truncate">
                       <Paperclip className="w-3.5 h-3.5 text-[#0F5F5B] shrink-0" />

@@ -82,12 +82,18 @@ export interface CanvasNode {
   y: number;
   width: number;
   imageUrl?: string;
+  /** Auto-vectorized sanitized SVG URL for lineart cards (rendered directly on canvas; imageUrl keeps original raster for editing/PSD) */
+  svgUrl?: string;
+  svgPathCount?: number;
+  svgAnchorCount?: number;
   beforeUrl?: string;
   prompt?: string;
   negativePrompt?: string;
   seed?: number;
   seedSupported?: boolean;
   referenceConditioned?: boolean;
+  refWeight?: number;
+  executionMode?: string;
   modelLabel?: string;
   isMaster?: boolean;
   isFinalApproved?: boolean;

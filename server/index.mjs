@@ -120,7 +120,10 @@ app.use(
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'private, max-age=3600');
       const ext = path.extname(filePath).toLowerCase();
-      if (!SAFE_INLINE_IMAGE_EXTS.has(ext)) {
+      if (ext === '.svg') {
+        res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+        res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+      } else if (!SAFE_INLINE_IMAGE_EXTS.has(ext)) {
         res.setHeader('Content-Disposition', 'attachment');
       }
     },
@@ -198,6 +201,15 @@ function nowLabel() {
   const d = new Date();
   const pad = (n) => String(n).padStart(2, '0');
   return `今日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function friendlyAiError(err, fallback = '云端模型调用失败') {
+  const raw = String(err?.message || '').trim();
+  if (!raw) return fallback;
+  if (/aborted|abort|timeout|ETIMEDOUT|ECONNRESET/i.test(raw)) {
+    return '上游生图请求超时（排队较久或同时生图过多），请稍后重试或减少并发数量';
+  }
+  return raw;
 }
 
 function shortDateTime() {
@@ -613,6 +625,35 @@ app.post('/api/uploads', requireAuth, requireNonReviewer, upload.single('file'),
   return res.status(400).json({ error: '未收到有效上传文件' });
 });
 
+// Strictly sanitized SVG upload dedicated to auto-vectorized lineart (served with CSP sandbox header)
+app.post('/api/uploads/svg', requireAuth, requireNonReviewer, (req, res) => {
+  const { svgString = '', prefix = 'lineart' } = req.body || {};
+  if (typeof svgString !== 'string' || svgString.length < 20 || svgString.length > 6 * 1024 * 1024) {
+    return res.status(400).json({ error: 'SVG 内容无效或超出大小限制（上限 6MB）' });
+  }
+  const trimmed = svgString.trim();
+  if (!trimmed.includes('<svg') || !trimmed.includes('</svg>')) {
+    return res.status(400).json({ error: '仅允许上传合法 SVG 矢量文档' });
+  }
+  // Strip any active/scriptable/external content
+  const sanitized = trimmed
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/<(iframe|object|embed|applet|meta|link|image)[^>]*>([\s\S]*?<\/\1>)?/gi, '')
+    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(?:xlink:)?href\s*=\s*("[^"]*"|'[^']*')/gi, '')
+    .replace(/javascript:/gi, '');
+  const safePrefix = String(prefix || 'lineart').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'lineart';
+  const filename = `${safePrefix}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.svg`;
+  const uploadsRoot = path.resolve(UPLOADS_DIR);
+  const fullPath = path.resolve(uploadsRoot, filename);
+  if (!fullPath.startsWith(uploadsRoot + path.sep)) {
+    return res.status(400).json({ error: '非法存储路径' });
+  }
+  fs.writeFileSync(fullPath, sanitized, 'utf8');
+  return res.json({ url: `/uploads/${filename}`, filename });
+});
+
 app.delete('/api/uploads/:filename', requireAuth, requireLead, (req, res) => {
   const safeName = path.basename(req.params.filename || '');
   const full = path.join(UPLOADS_DIR, safeName);
@@ -805,6 +846,7 @@ app.put('/api/tasks/:id/canvas', requireAuth, (req, res) => {
   const cleanNodes = rawNodes.slice(0, 120).map((n) => ({
     ...n,
     imageUrl: safeUrl(n.imageUrl),
+    svgUrl: safeUrl(n.svgUrl),
     beforeUrl: safeUrl(n.beforeUrl),
     loading: false,
     loadingText: undefined,
@@ -2520,7 +2562,16 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
     referenceImageUrl = '',
     styleRefImageUrl = '',
     seed: reqSeed = null,
+    refWeight: reqRefWeight = null,
+    immutableElements: reqImmutable = [],
   } = req.body || {};
+  const normalizedRefWeight =
+    reqRefWeight !== null && reqRefWeight !== undefined && Number.isFinite(Number(reqRefWeight))
+      ? Math.max(0.1, Math.min(1, Number(reqRefWeight)))
+      : null;
+  const normalizedImmutable = Array.isArray(reqImmutable)
+    ? reqImmutable.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 12)
+    : [];
 
   const started = Date.now();
   const taskRow = taskId ? db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId) : null;
@@ -2568,7 +2619,7 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
         if (live.seedSupported !== undefined) seedSupported = Boolean(live.seedSupported);
       }
     } catch (err) {
-      errorMsg = err?.message || '云端生图接口调用失败';
+      errorMsg = friendlyAiError(err, '云端生图接口调用失败');
       executionMode = 'live_error';
     }
   }
@@ -2604,6 +2655,7 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
   }
 
   if (!resultUrl) {
+    executionMode = 'local_preview';
     resultUrl = fallbackImage || taskObj?.concepts?.[0]?.image || taskObj?.artifactImage || '/assets/concept_celadon_a.jpg';
   }
 
@@ -2636,6 +2688,13 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
   }
 
   const latencyMs = Date.now() - started;
+  const consistencyLogTag = [
+    normalizedRefWeight !== null ? `refWeight=${normalizedRefWeight}` : '',
+    usedSeed !== null ? `seed=${usedSeed}` : '',
+    normalizedImmutable.length > 0 ? `immutable=[${normalizedImmutable.join('、')}]` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
   recordAiCallLog({
     userId: req.user.id,
     userName: req.user.name,
@@ -2647,7 +2706,7 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
     executionMode,
     status: 'success',
     latencyMs,
-    promptSummary: prompt,
+    promptSummary: consistencyLogTag ? `[${consistencyLogTag}] ${prompt}` : prompt,
     resultUrl,
     errorMessage: errorMsg,
   });
@@ -2660,6 +2719,8 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
     modelUsed: actualModelUsed || undefined,
     seed,
     seedSupported,
+    refWeight: normalizedRefWeight,
+    immutableElements: normalizedImmutable,
     keySource: resolved?.keySource || 'local_fallback',
     latencyMs,
     notice:
@@ -2845,6 +2906,7 @@ app.post('/api/ai/lineart', requireAuth, async (req, res) => {
   let resultUrl = '';
   let executionMode = 'local_contour';
   let errorMsg = '';
+  let actualLineartModel = '';
 
   const stylePromptMap = {
     vector: '标准文创白描矢量线稿：外轮廓线条加粗闭合、内部纹样结构线条清晰均匀、主次分明',
@@ -2878,20 +2940,47 @@ app.post('/api/ai/lineart', requireAuth, async (req, res) => {
         if (live?.imageUrl) {
           resultUrl = live.imageUrl;
           executionMode = 'live';
+          actualLineartModel = live.modelUsed || execResolved?.modelVersion || execResolved?.model?.shortName || modelId;
         }
       }
     } catch (err) {
-      errorMsg = err?.message || '云端 AI 线稿模型调用失败';
+      errorMsg = friendlyAiError(err, '云端 AI 线稿模型调用失败');
     }
   }
 
-  // 2) Fallback to local chroma-vector + closed-silhouette contour engine when no cloud key is available
+  // 2) Fallback to local chroma-vector contour ONLY when provided; NEVER silently substitute an unrelated sample image!
   if (!resultUrl && localLineartDataUrl) {
     const saved = saveDataUrlToUploads(localLineartDataUrl, 'lineart');
     if (saved) resultUrl = saved;
   }
   if (!resultUrl) {
-    resultUrl = taskObj?.lineartImage || '/assets/lineart_celadon.jpg';
+    const latencyMs = Date.now() - started;
+    const finalMode = errorMsg ? 'live_error' : 'local_error';
+    const finalErr =
+      errorMsg || '当前未配置云端图像模型 Key，无法生成 AI 线稿；请前往「模型中心」填入 Key 后重试';
+    recordAiCallLog({
+      userId: req.user.id,
+      userName: req.user.name,
+      taskId: taskObj?.id || '',
+      taskTitle: taskObj?.title || '',
+      action: `语义白描线稿 (${style})`,
+      modelId: execResolved?.model?.id || modelId,
+      keySource: execResolved?.keySource || 'local_fallback',
+      executionMode: finalMode,
+      status: 'error',
+      latencyMs,
+      promptSummary: `风格=${style} 简化=${denoise}%`,
+      resultUrl: '',
+      errorMessage: finalErr,
+    });
+    return res.json({
+      resultUrl: '',
+      task: taskObj,
+      executionMode: finalMode,
+      latencyMs,
+      errorMessage: finalErr,
+      notice: finalErr,
+    });
   }
 
   if (taskObj) {
@@ -2924,6 +3013,7 @@ app.post('/api/ai/lineart', requireAuth, async (req, res) => {
     resultUrl,
     task: taskObj,
     executionMode,
+    modelUsed: actualLineartModel || undefined,
     latencyMs,
     notice:
       executionMode === 'live'

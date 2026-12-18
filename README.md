@@ -1,32 +1,62 @@
-# React + TypeScript + Vite
+# 博韵云创 · 文创 AI 辅助设计平台
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+面向博物馆文创设计团队建设的一体化 AI 辅助设计工作台，将项目建档、企业设计知识库、文物素材检索、线稿矢量化、概念生成、一致性特征约束、多视角深化、局部精修及打样资料打包整合至统一入口。
 
-Currently, two official plugins are available:
+## 技术栈与部署形态
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- **前端**：React 19 + TypeScript + Tailwind CSS v4 + Vite 8
+- **后端**：Express 5 + Node.js 24 原生 `node:sqlite`（WAL 模式，单进程零外部数据库依赖）
+- **部署说明**：本项目为 **Node.js 单进程全栈服务**（由 Express 直接托管构建后的 `dist/` 静态前端、`/api/*` 接口、`/uploads/*` 文件存储及 `server/data/boyun.db` SQLite 数据库）。**请勿**按纯静态站点方式部署到 Vercel/Netlify 等静态托管平台；推荐使用 Linux 服务器（如宝塔 Node 项目 / PM2 / systemd）+ Nginx 反向代理至 `127.0.0.1:3001`。详见 [DEPLOYMENT.md](./DEPLOYMENT.md)。
 
-## React Compiler
+## 快速启动（本地开发）
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+> 环境要求：**Node.js >= 22.13（推荐 24 LTS）**
 
-## Expanding the Oxlint configuration
+```bash
+# 1. 安装依赖
+npm install
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
+# 2. 复制环境变量模板（可选，默认端口 3001）
+cp .env.example .env
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+# 3. 启动后端（SQLite + AI 网关，默认监听 http://127.0.0.1:3001）
+node server/index.mjs
+
+# 4. 新开终端启动前端开发服务（http://127.0.0.1:5173，自动代理 /api 与 /uploads）
+npm run dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## 生产构建与单进程运行
+
+```bash
+npm run build
+NODE_ENV=production node server/index.mjs
+```
+
+启动后访问 `http://服务器IP:3001`（或经 Nginx 代理的 80/443 域名）。
+
+## 核心功能模块
+
+1. **项目与任务 / 跨项目成果总览**
+   - 上传文物原图（支持 AI 视觉自动识图填表）、记录材质与尺寸约束、上传会议纪要/设计要求附件（原文件存档与下载）、指派/转派与回收站恢复。
+   - 内置「跨项目成果总览」，支持按项目、设计部、设计师、阶段与主方案筛选，支持 2～4 图同屏对照与批量 ZIP 导出。
+2. **自由画布 AI 设计工作台**
+   - **跨设备云端同步**：画布节点坐标、5 阶段泳道、连线与工艺文字卡自动同步至 SQLite，支持手动保存完整画布快照与一键回滚。
+   - **线稿提取与自动 SVG 矢量**：直连 `/api/ai/lineart`（支持标准白描 / 极简压铸 / 精细工笔），出图后自动矢量化为真实闭合 SVG `<path>` 并直接渲染于画布；导出工坊支持原图滑块对照、局部擦除/补线、去背景透明 PNG、闭合矢量 SVG 与 300DPI 正片叠底分层 PSD。
+   - **产品特征档案（一致性约束）**：锁定主基准后自动维护 7 项特征（核心外形、纹样位置、结构关系、比例规范、材质工艺、色彩约束、不可变元素）及 `seedLock` / `refWeight`，生图时自动透传并写入调用日志。
+   - **概念与深化出图**：支持跨图混搭融图、6 种非遗/工业材质试穿、一键颜色替换、指哪改哪 AI 识物局部精修、2×2 同源三视图、单视角（正/侧/背/俯）、拆分爆炸图、独立组件单件图、细节放大修复、A3 工程尺寸标注打样图与 AI 打样工艺说明卡。
+   - **统一 AI 智能编排**：底部指令栏支持调用 `/api/ai/orchestrate` 进行意图编排调度；报错卡片支持按失败原因追加修正约束重试。
+3. **企业级设计知识库**
+   - 支持文字检索、以图搜图（视觉相似匹配）、馆别/品类/朝代风格/权限/标签多维筛选。
+   - 内置公开博物馆 CC0 检索（克利夫兰艺术博物馆 + 大都会艺术博物馆 v1.1 + 国内 6 家官方博物馆直达入口），支持一键入库并保留原始来源链接供人工核验。
+   - 支持个人草稿、部门共享、全员共享、馆方受限 4 级权限与去重提醒；非主管提交「全员共享」需经主管确认后发布。
+4. **角色权限与模型中心**
+   - 三类角色：**设计主管（`lead`）**、**设计师（`designer`）**、**公司审核人员（`reviewer`，只读浏览全部项目，仅允许保存图钉批注）**。
+   - 支持公司密钥池与个人 BYOK 密钥隔离（AES 加密存储），提供调用量、成功率、均耗时、本地存储占用、实时/峰值并发与近 7 日算力点估算监测。
+
+## 能力边界与说明
+
+- **首次启动预置数据**：首次运行时后端会初始化内置账号与参考项目/知识库条目（主管可在「项目与任务」右上角点击「清空预置参考」移除，并在「员工管理」重置/修改默认密码）。
+- **未配置 API Key 时**：未填入云端引擎 Key 时生成卡片会明确标注 `本地预演 · 未调用真实模型`；线稿接口无 Key 时会直接提示错误，不会静默替换无关图片。
+- **视频与 3D 专项工坊**：默认提供本地实时运镜 `.WebM` 导出与 Three.js `.GLB/.OBJ` 预演导出；在模型中心配置可灵/即梦或 Roco-ai API Key 后，可点击按钮提交云端 AI 渲染。
+- **工程精度提示**：AI 生成的三视图、拆分图、尺寸标注图及工艺说明均属设计辅助成果，开模与大货前须由工艺师与工厂实测确认。

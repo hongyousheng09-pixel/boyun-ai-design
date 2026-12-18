@@ -619,6 +619,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         const cleanNodes = nodes.map((n) => ({
           ...n,
           imageUrl: safeUrl(n.imageUrl),
+          svgUrl: safeUrl(n.svgUrl),
           beforeUrl: safeUrl(n.beforeUrl),
           loading: false,
           loadingText: undefined,
@@ -751,6 +752,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       const cleanNodes = nodesRef.current.map((n) => ({
         ...n,
         imageUrl: safeUrl(n.imageUrl),
+        svgUrl: safeUrl(n.svgUrl),
         beforeUrl: safeUrl(n.beforeUrl),
         loading: false,
         loadingText: undefined,
@@ -1524,11 +1526,21 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           effectiveModelVersion = undefined;
         }
       }
+      const effectiveSeed =
+        typeof opts.seed === 'number' && Number.isFinite(opts.seed)
+          ? opts.seed
+          : cp?.locked && cp.seedLock
+            ? cp.seedLock
+            : undefined;
+      const effectiveRefWeight = cp?.locked && typeof cp.refWeight === 'number' ? cp.refWeight : undefined;
+      const effectiveImmutable = cp?.locked && cp.immutableElements?.length ? cp.immutableElements : undefined;
       const res = await api.aiGenerate({
         taskId: taskRef.current.id,
         prompt: finalPrompt,
         negativePrompt: opts.negativePrompt?.trim() || undefined,
-        seed: typeof opts.seed === 'number' && Number.isFinite(opts.seed) ? opts.seed : undefined,
+        seed: effectiveSeed,
+        refWeight: effectiveRefWeight,
+        immutableElements: effectiveImmutable,
         modelId: effectiveModelId,
         modelVersion: effectiveModelVersion,
         aspectRatio: '1:1',
@@ -1553,11 +1565,16 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             loading: false,
             loadingText: undefined,
             errorText: undefined,
-            modelLabel: `${res.modelUsed || selectedSubModelName || selectedModelId}${
-              res.referenceConditioned ? ' · 已锁图' : ''
-            }`,
+            modelLabel:
+              res.executionMode && res.executionMode !== 'live'
+                ? '本地预演（未配 Key）'
+                : `${res.modelUsed || selectedSubModelName || selectedModelId}${
+                    res.referenceConditioned ? ' · 已锁图' : ''
+                  }`,
             seed: res.seed ?? n.seed,
             seedSupported: res.seedSupported,
+            refWeight: res.refWeight ?? effectiveRefWeight ?? n.refWeight,
+            executionMode: res.executionMode,
             referenceConditioned: res.referenceConditioned,
           };
           return completedNode;
@@ -1567,7 +1584,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       return completedNode || { ...placeholder, imageUrl, loading: false };
     } catch (err) {
       if (!isMountedRef.current || deletedNodeIdsRef.current.has(nodeId)) return null;
-      const msg = err instanceof Error ? err.message : '生成失败';
+      const rawMsg = err instanceof Error ? err.message : '生成失败';
+      const msg = /aborted|abort|timeout/i.test(rawMsg)
+        ? '上游生图请求超时（排队较久或同时生图过多），请稍后点击重试或减少并发数量'
+        : rawMsg;
       setNodes((prev) =>
         prev.map((n) =>
           n.id === nodeId ? { ...n, loading: false, loadingText: undefined, errorText: msg } : n
@@ -1747,24 +1767,157 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     });
   };
 
-  // ==================== SUPERPOWER 5: LINEART / SEAMLESS PATTERN EXTRACTION ====================
-  const handleExtractLineartOrPattern = async (sourceNode: CanvasNode, mode: 'lineart' | 'pattern') => {
+  // ==================== SUPERPOWER 5: LINEART (DEDICATED /api/ai/lineart + AUTO SVG) / SEAMLESS PATTERN ====================
+  const handleExtractLineartOrPattern = async (
+    sourceNode: CanvasNode,
+    mode: 'lineart' | 'pattern',
+    lineartStyle: 'vector' | 'minimal' | 'fine' = 'vector'
+  ) => {
     if (!sourceNode.imageUrl) return;
     setOpenMenu('none');
+
+    if (mode === 'lineart') {
+      if (reviewOnlyMode) {
+        onNotify('当前为只读审阅防误改模式，无法提取线稿');
+        return;
+      }
+      if (!ensureOutboundAllowed('AI 提取白描线稿（自动转 SVG）', () => void handleExtractLineartOrPattern(sourceNode, 'lineart', lineartStyle))) {
+        return;
+      }
+      const styleLabel = lineartStyle === 'minimal' ? '极简压铸' : lineartStyle === 'fine' ? '精细工笔' : '白描线稿';
+      const pos = computeChildPosition(sourceNode, 0, {
+        type: 'image',
+        role: 'lineart',
+        badge: '白描线稿',
+        title: `${sourceNode.title.slice(0, 10)} · ${styleLabel}`,
+      });
+      const nodeId = `node-lineart-${Date.now()}-${Math.floor(Math.random() * 9999)}`;
+      const placeholder: CanvasNode = {
+        id: nodeId,
+        type: 'image',
+        role: 'lineart',
+        title: `${sourceNode.title.slice(0, 10)} · ${styleLabel}`,
+        badge: styleLabel,
+        x: pos.x,
+        y: pos.y,
+        width: 300,
+        beforeUrl: sourceNode.imageUrl,
+        loading: true,
+        loadingText: `正在调用专用线稿接口提取「${styleLabel}」...`,
+        pins: [],
+      };
+      pushUndoSnapshot(`提取${styleLabel}`);
+      setNodes((prev) => {
+        const next = [...prev, placeholder];
+        nodesRef.current = next;
+        return next;
+      });
+      setEdges((prev) => [
+        ...prev,
+        { id: `edge-${sourceNode.id}-${nodeId}`, from: sourceNode.id, to: nodeId, label: styleLabel },
+      ]);
+      try {
+        const res = await api.aiLineart({
+          taskId: taskRef.current.id,
+          modelId: selectedModelId,
+          modelVersion: selectedSubModelName || undefined,
+          sourceImageUrl: sourceNode.imageUrl,
+          style: lineartStyle,
+          denoise: lineartStyle === 'minimal' ? 82 : lineartStyle === 'fine' ? 45 : 68,
+        });
+        if (!isMountedRef.current || deletedNodeIdsRef.current.has(nodeId)) return;
+        onAiCallCompleted?.();
+        if (!res.resultUrl) {
+          throw new Error(res.errorMessage || res.notice || '线稿提取失败');
+        }
+        // Immediately show raster while auto-vectorizing into crisp editable SVG!
+        setNodes((prev) =>
+          prev.map((n) =>
+            n.id === nodeId
+              ? {
+                  ...n,
+                  imageUrl: res.resultUrl,
+                  loading: false,
+                  loadingText: undefined,
+                  executionMode: res.executionMode,
+                  modelLabel:
+                    res.executionMode === 'live'
+                      ? `${res.modelUsed || '专用线稿引擎'} · 矢量化中...`
+                      : '本地轮廓预演',
+                }
+              : n
+          )
+        );
+        // Auto-vectorize PNG -> true closed SVG <path> and persist via sanitized /api/uploads/svg
+        try {
+          const { processLineartForExport } = await import('../utils/lineartVectorizer');
+          const vec = await processLineartForExport(res.resultUrl, {
+            threshold: 185,
+            speckleSize: lineartStyle === 'minimal' ? 10 : 6,
+            strokeWeight: 0,
+            simplify: lineartStyle === 'minimal' ? 1.8 : lineartStyle === 'fine' ? 0.9 : 1.2,
+            inkColor: '#141414',
+            maxSize: 1024,
+          });
+          if (!isMountedRef.current || deletedNodeIdsRef.current.has(nodeId)) return;
+          const uploadedSvg = await api.uploadLineartSvg(vec.svgString, 'lineart');
+          setNodes((prev) =>
+            prev.map((n) =>
+              n.id === nodeId
+                ? {
+                    ...n,
+                    svgUrl: uploadedSvg.url,
+                    svgPathCount: vec.pathCount,
+                    svgAnchorCount: vec.anchorCount,
+                    modelLabel:
+                      res.executionMode === 'live'
+                        ? `SVG 矢量 · ${vec.pathCount} 路径`
+                        : `本地轮廓预演 · ${vec.pathCount} 路径`,
+                  }
+                : n
+            )
+          );
+          onNotify(`「${styleLabel}」已自动转为闭合 SVG 矢量（${vec.pathCount} 条路径）并直接渲染于画布！`);
+        } catch {
+          // Keep clean raster if vectorization fails
+          setNodes((prev) =>
+            prev.map((n) =>
+              n.id === nodeId
+                ? {
+                    ...n,
+                    modelLabel: res.executionMode === 'live' ? `${res.modelUsed || '专用线稿引擎'} · 已锁图` : '本地轮廓预演',
+                  }
+                : n
+            )
+          );
+        }
+      } catch (err) {
+        if (!isMountedRef.current || deletedNodeIdsRef.current.has(nodeId)) return;
+        const raw = err instanceof Error ? err.message : '线稿提取失败';
+        const msg = /aborted|abort|timeout/i.test(raw)
+          ? '线稿提取请求超时，请稍后重试'
+          : raw;
+        setNodes((prev) =>
+          prev.map((n) =>
+            n.id === nodeId ? { ...n, loading: false, loadingText: undefined, errorText: msg } : n
+          )
+        );
+        onNotify(`线稿提取失败：${msg}`);
+      }
+      return;
+    }
+
     const created = await spawnGeneratedNode({
       parentIds: [sourceNode.id],
-      edgeLabel: mode === 'lineart' ? '提取线稿' : '扒取纹样',
-      role: mode,
-      title: mode === 'lineart' ? `${sourceNode.title.slice(0, 10)} · 白描线稿` : `${sourceNode.title.slice(0, 10)} · 高清平面纹样`,
-      badge: mode === 'lineart' ? '白描线稿' : '四方纹样母版',
-      prompt:
-        mode === 'lineart'
-          ? `严格依据参考图提取高精度纯黑白中国传统白描轮廓线稿与核心纹样线，纯白纸底、纯黑均匀闭合清晰线条、去背景、无阴影、无色块、无渐变`
-          : `从参考文物图中精准扒取最具代表性的核心花纹与吉祥纹样，拉平去透视重绘为一张正面平视、对称工整、可直接四方连续无缝平铺的高清国风装饰纹样母版，色彩纯粹饱满，边缘干净利落`,
+      edgeLabel: '扒取纹样',
+      role: 'pattern',
+      title: `${sourceNode.title.slice(0, 10)} · 高清平面纹样`,
+      badge: '四方纹样母版',
+      prompt: `从参考文物图中精准扒取最具代表性的核心花纹与吉祥纹样，拉平去透视重绘为一张正面平视、对称工整、可直接四方连续无缝平铺的高清国风装饰纹样母版，色彩纯粹饱满，边缘干净利落`,
       referenceImageUrl: sourceNode.imageUrl,
       stageHint: 'lineart',
     });
-    if (created && mode === 'pattern') {
+    if (created) {
       setPatternModalNode(created);
     }
   };
@@ -1842,7 +1995,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         badge: '背视图',
         edgeLabel: '背视图',
         role: 'multiview' as const,
-        prompt: `严格锚定参考图的同一件完整文创产品，将相机旋转至 180° 正背面水平平视，输出纯白 #FFFFFF 无影背景的正交背视单视图（单张居中完整展示），保持与正面一致的轮廓、纹样衔接与材质工艺，严禁文字`,
+        prompt: `将参考图中的文创产品在水平面上严格绕垂直轴旋转整整 180°，从正后方（完全背面）水平平视拍摄，输出纯白 #FFFFFF 无影背景的正交工程背视单视图（单张居中完整展示）。严禁直接复用或复制正面朝向！必须真实呈现背面结构特征：若为耳饰/吊坠，耳钩弯弧方向必须与正面左右相反（或背向观察者），露出背面焊接点/扣环/合页/背扣；若为器物/徽章，必须展示背面衔接纹样、底托后侧或背面平素收口与卡扣，整体轮廓、材质与配色与正面严格一致，严禁文字`,
       },
       view_top: {
         title: `${sourceNode.title.slice(0, 10)} · 俯视图 (顶拍)`,
@@ -1966,7 +2119,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       onNotify(mode === 'pitch' ? '已生成文化命名、典故背书与卖点提案卡' : '已生成工厂打样工艺说明卡（尺寸公差请人工复核）');
     } catch (err) {
       if (!isMountedRef.current || deletedNodeIdsRef.current.has(nodeId)) return;
-      const msg = err instanceof Error ? err.message : '生成失败';
+      const rawMsg = err instanceof Error ? err.message : '生成失败';
+      const msg = /aborted|abort|timeout/i.test(rawMsg)
+        ? '上游生图请求超时（排队较久或同时生图过多），请稍后点击重试或减少并发数量'
+        : rawMsg;
       setNodes((prev) =>
         prev.map((n) => (n.id === nodeId ? { ...n, loading: false, loadingText: undefined, errorText: msg } : n))
       );
@@ -2008,8 +2164,30 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         return;
       }
 
-      // Smart intent routing: typing "生成三视图 / 线稿 / 爆炸图 / 礼盒 / 展陈 / 打样图" runs the dedicated strict-reference workflow!
-      if (/三视图|多视角|正视图|侧视图|俯视图|orthographic/i.test(text)) {
+      // Unified AI Orchestrator (D-04): routes complex/multi-step requests through /api/ai/orchestrate
+      if (/多步编排|智能编排|一键出全套|全套策划|自动规划/.test(text)) {
+        await handleRunOrchestrate(text, anchor);
+        return;
+      }
+
+      // Single-view orthographic intent routing
+      if (/正视图|正面图/.test(text) && !/三视图|四视图/.test(text)) {
+        await handleSpawnDerivedView(anchor, 'view_front');
+        return;
+      }
+      if (/侧视图|侧面图/.test(text) && !/三视图|四视图/.test(text)) {
+        await handleSpawnDerivedView(anchor, 'view_side');
+        return;
+      }
+      if (/背视图|背面图/.test(text) && !/三视图|四视图/.test(text)) {
+        await handleSpawnDerivedView(anchor, 'view_back');
+        return;
+      }
+      if (/俯视图|顶视图/.test(text) && !/三视图|四视图/.test(text)) {
+        await handleSpawnDerivedView(anchor, 'view_top');
+        return;
+      }
+      if (/三视图|多视角|四视图|orthographic/i.test(text)) {
         await handleSpawnDerivedView(anchor, 'multiview');
         return;
       }
@@ -2049,6 +2227,85 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         referenceImageUrl: anchor.imageUrl,
         stageHint: 'concept',
       });
+    } finally {
+      setIsCommandRunning(false);
+    }
+  };
+
+  // Unified AI Multi-Step Orchestrator (/api/ai/orchestrate)
+  const handleRunOrchestrate = async (overrideText?: string, overrideAnchor?: CanvasNode) => {
+    const text = (overrideText ?? commandInput).trim();
+    if (!text) return;
+    if (reviewOnlyMode) {
+      onNotify('当前为只读审阅防误改模式，无法执行智能编排');
+      return;
+    }
+    const anchor = overrideAnchor || selectedNodes.find((n) => n.imageUrl) || masterNode || artifactNode;
+    if (!anchor?.imageUrl) {
+      onNotify('请先向画布拖入一张文物或参考图片');
+      return;
+    }
+    if (!overrideText) setCommandInput('');
+    setIsCommandRunning(true);
+    onNotify('正在由 AI 统一编排调度下一步工作流...');
+    try {
+      const res = await api.aiOrchestrate({
+        taskId: taskRef.current.id,
+        taskTitle: taskRef.current.title,
+        museum: taskRef.current.museum,
+        artifactName: taskRef.current.artifactName,
+        dynasty: taskRef.current.dynasty,
+        category: taskRef.current.category,
+        materials: taskRef.current.materials,
+        constraints: taskRef.current.constraints,
+        immutableElements: taskRef.current.consistency?.immutableElements || [],
+        messages: [{ role: 'user', content: text }],
+        modelId: selectedModelId,
+        modelVersion: selectedSubModelName || undefined,
+      });
+      onAiCallCompleted?.();
+      const dec = res.decision;
+      if (!dec) {
+        onNotify(res.errorMessage || '编排调度未返回执行决策');
+        return;
+      }
+      if (dec.reply) onNotify(`AI 编排：${dec.reply.slice(0, 80)}`);
+      const refNode =
+        dec.referenceRole === 'artifact' && artifactNode?.imageUrl
+          ? artifactNode
+          : dec.referenceRole === 'master' && masterNode?.imageUrl
+            ? masterNode
+            : anchor;
+      if (dec.action === 'lineart') {
+        await handleExtractLineartOrPattern(refNode, 'lineart');
+      } else if (dec.action === 'multiview') {
+        await handleSpawnDerivedView(refNode, 'multiview');
+      } else if (dec.action === 'exploded') {
+        await handleSpawnDerivedView(refNode, 'exploded');
+      } else if (dec.action === 'packaging') {
+        await handleSpawnDerivedView(refNode, 'packaging');
+      } else if (dec.action === 'proofing') {
+        await handleSpawnNarrativeOrProofing('proofing');
+      } else if (dec.action === 'batch_suite') {
+        void handleSpawnDerivedView(refNode, 'multiview');
+        void handleSpawnDerivedView(refNode, 'packaging');
+        void handleSpawnNarrativeOrProofing('proofing');
+      } else if (dec.action === 'inpaint') {
+        setPointEditModal({ node: refNode, initialPrompt: dec.imagePrompt || text });
+      } else if (dec.action === 'concept' || dec.action === 'ab_compare') {
+        await spawnGeneratedNode({
+          parentIds: [refNode.id],
+          edgeLabel: '智能编排',
+          role: 'concept',
+          title: `编排 · ${text.slice(0, 12)}`,
+          badge: '智能编排',
+          prompt: dec.imagePrompt || text,
+          referenceImageUrl: refNode.imageUrl!,
+          stageHint: 'concept',
+        });
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? `智能编排失败：${err.message}` : '智能编排失败');
     } finally {
       setIsCommandRunning(false);
     }
@@ -4002,7 +4259,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                               edgeLabel: prop.category.slice(0, 6),
                               role: 'concept',
                               title: prop.name,
-                              badge: prop.category.slice(0, 8),
+                              badge: prop.category.split('/').pop()?.trim().slice(0, 8) || prop.category.slice(0, 8),
                               prompt: prop.imagePrompt,
                               referenceImageUrl: srcUrl,
                               offsetIndex: idx,
@@ -4318,12 +4575,12 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                             </div>
                           )}
                         </div>
-                      ) : node.imageUrl ? (
+                      ) : node.svgUrl || node.imageUrl ? (
                         <img
-                          src={node.imageUrl}
+                          src={node.svgUrl || node.imageUrl}
                           alt={node.title}
                           draggable={false}
-                          className="w-full h-full object-cover"
+                          className={`w-full h-full ${node.svgUrl ? 'object-contain bg-white p-1.5' : 'object-cover'}`}
                         />
                       ) : null}
 
@@ -4344,6 +4601,24 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           {idx + 1}
                         </button>
                       ))}
+
+                      {node.executionMode && node.executionMode !== 'live' && (
+                        <span
+                          title="当前未调用云端真实模型，此图为本地预演/兜底预览；前往模型中心配置 API Key 后即可真实生成"
+                          className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FEF3C7]/95 text-[#92400E] border border-[#F59E0B]/50 text-[10px] font-semibold shadow-sm backdrop-blur-xs"
+                        >
+                          本地预演 · 未调用真实模型
+                        </span>
+                      )}
+
+                      {node.svgUrl && (
+                        <span
+                          title={`真实闭合 SVG 矢量图（${node.svgPathCount ?? 0} 条路径 / ${node.svgAnchorCount ?? 0} 锚点），可直接导入 Illustrator 编辑`}
+                          className="absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#135B56]/92 text-white text-[9.5px] font-semibold shadow-sm backdrop-blur-xs"
+                        >
+                          SVG 矢量
+                        </span>
+                      )}
 
                       {node.isFinalApproved && (
                         <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#135B56] text-white text-[10px] font-semibold shadow-sm">
@@ -4525,12 +4800,30 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     <div className="absolute bottom-11 left-0 w-[256px] rounded-2xl bg-white text-[#1A1D1C] shadow-2xl border border-black/10 p-1.5 space-y-1">
                       <button
                         type="button"
-                        onClick={() => void handleExtractLineartOrPattern(primarySelected, 'lineart')}
+                        onClick={() => void handleExtractLineartOrPattern(primarySelected, 'lineart', 'vector')}
                         className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#F4F3EF] cursor-pointer"
                       >
-                        <div className="text-xs font-semibold">AI 提取高精度白描线稿</div>
-                        <div className="text-[10px] text-[#7A7F7C]">从文物/方案图提取纯白底闭合黑线</div>
+                        <div className="text-xs font-semibold">AI 提取白描线稿（自动转 SVG）</div>
+                        <div className="text-[10px] text-[#7A7F7C]">直连专用描线接口，出图自动矢量渲染于画布</div>
                       </button>
+                      <div className="grid grid-cols-3 gap-1 px-2 pb-1">
+                        {(
+                          [
+                            { id: 'vector', label: '标准白描' },
+                            { id: 'minimal', label: '极简压铸' },
+                            { id: 'fine', label: '精细工笔' },
+                          ] as const
+                        ).map((st) => (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() => void handleExtractLineartOrPattern(primarySelected, 'lineart', st.id)}
+                            className="py-1 rounded-lg bg-[#FAF8F4] hover:bg-[#E9F3F1] hover:text-[#135B56] border border-black/[0.06] text-[10px] font-medium cursor-pointer"
+                          >
+                            {st.label}
+                          </button>
+                        ))}
+                      </div>
                       <button
                         type="button"
                         onClick={() => {
@@ -4887,7 +5180,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       const nextCp = {
                         locked: true,
                         masterConceptId: primarySelected.id,
-                        silhouette: prevCp?.silhouette || dnaNode?.dna?.silhouette || `${task.artifactName}核心器型轮廓`,
+                        silhouette:
+                          (prevCp?.silhouette && !prevCp.silhouette.includes('自动提取') ? prevCp.silhouette : '') ||
+                          dnaNode?.dna?.silhouette ||
+                          `${task.artifactName}核心器型轮廓`,
                         motifPlacement: prevCp?.motifPlacement || (dnaNode?.dna?.activeMotifs || []).join('、') || '主体对称主纹样',
                         structureRelation: prevCp?.structureRelation || '顶盖、器身主体与底座承盘完整衔接',
                         proportion: prevCp?.proportion || '严格保持主基准图高宽比例',
@@ -4961,6 +5257,17 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               }
               className="flex-1 bg-transparent text-xs sm:text-[13px] text-[#1A1D1C] placeholder:text-[#9CA3AF] outline-none"
             />
+
+            <button
+              type="button"
+              disabled={!commandInput.trim() || isCommandRunning || reviewOnlyMode}
+              onClick={() => void handleRunOrchestrate()}
+              title="调用统一 AI 编排引擎（/api/ai/orchestrate），自动判断并执行线稿/概念/三视图/全套/工艺单"
+              className="hidden sm:inline-flex items-center gap-1 px-2.5 h-8 rounded-xl bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] text-[11px] font-semibold shrink-0 cursor-pointer disabled:opacity-40 transition-colors"
+            >
+              <GitBranch className="w-3.5 h-3.5" />
+              智能编排
+            </button>
 
             <button
               type="button"
@@ -6438,6 +6745,101 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   placeholder="如：盘龙支柱、镂空博山尖顶、圆形承盘"
                   className="w-full px-3 py-1.5 rounded-xl border border-black/15 outline-none focus:border-[#135B56] disabled:bg-[#F4F3EF]"
                 />
+              </div>
+              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-black/[0.06]">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="font-medium text-[#1A1D1C]">锁定种子（seedLock）</label>
+                    {!reviewOnlyMode && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateTask({
+                            ...task,
+                            consistency: {
+                              locked: Boolean(task.consistency?.locked),
+                              masterConceptId: task.consistency?.masterConceptId || masterNode?.id || '',
+                              silhouette: task.consistency?.silhouette || '',
+                              motifPlacement: task.consistency?.motifPlacement || '',
+                              structureRelation: task.consistency?.structureRelation || '',
+                              proportion: task.consistency?.proportion || '',
+                              colorPalette: task.consistency?.colorPalette || dnaNode?.dna?.colorPalette || [],
+                              materialFinish: task.consistency?.materialFinish || '',
+                              immutableElements: task.consistency?.immutableElements || [],
+                              refWeight: task.consistency?.refWeight || 0.85,
+                              seedLock: Math.floor(10000000 + Math.random() * 89999999),
+                            },
+                          })
+                        }
+                        className="text-[10.5px] text-[#135B56] hover:underline cursor-pointer"
+                      >
+                        随机
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    disabled={reviewOnlyMode}
+                    value={task.consistency?.seedLock ? String(task.consistency.seedLock) : ''}
+                    onChange={(e) => {
+                      const val = Number(e.target.value.replace(/[^\d]/g, '').slice(0, 10)) || 0;
+                      onUpdateTask({
+                        ...task,
+                        consistency: {
+                          locked: Boolean(task.consistency?.locked),
+                          masterConceptId: task.consistency?.masterConceptId || masterNode?.id || '',
+                          silhouette: task.consistency?.silhouette || '',
+                          motifPlacement: task.consistency?.motifPlacement || '',
+                          structureRelation: task.consistency?.structureRelation || '',
+                          proportion: task.consistency?.proportion || '',
+                          colorPalette: task.consistency?.colorPalette || dnaNode?.dna?.colorPalette || [],
+                          materialFinish: task.consistency?.materialFinish || '',
+                          immutableElements: task.consistency?.immutableElements || [],
+                          refWeight: task.consistency?.refWeight || 0.85,
+                          seedLock: val,
+                        },
+                      });
+                    }}
+                    placeholder="锁定后连出图自动沿用"
+                    className="w-full px-3 py-1.5 rounded-xl border border-black/15 outline-none focus:border-[#135B56] disabled:bg-[#F4F3EF]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="font-medium text-[#1A1D1C]">参考权重（refWeight）</label>
+                    <span className="font-mono text-[#135B56] font-semibold">
+                      {(task.consistency?.refWeight ?? 0.85).toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    disabled={reviewOnlyMode}
+                    value={task.consistency?.refWeight ?? 0.85}
+                    onChange={(e) =>
+                      onUpdateTask({
+                        ...task,
+                        consistency: {
+                          locked: Boolean(task.consistency?.locked),
+                          masterConceptId: task.consistency?.masterConceptId || masterNode?.id || '',
+                          silhouette: task.consistency?.silhouette || '',
+                          motifPlacement: task.consistency?.motifPlacement || '',
+                          structureRelation: task.consistency?.structureRelation || '',
+                          proportion: task.consistency?.proportion || '',
+                          colorPalette: task.consistency?.colorPalette || dnaNode?.dna?.colorPalette || [],
+                          materialFinish: task.consistency?.materialFinish || '',
+                          immutableElements: task.consistency?.immutableElements || [],
+                          seedLock: task.consistency?.seedLock || 0,
+                          refWeight: Number(e.target.value),
+                        },
+                      })
+                    }
+                    className="w-full accent-[#135B56] mt-2"
+                  />
+                </div>
               </div>
             </div>
             <div className="px-5 py-3 border-t border-black/[0.06] flex justify-end">
