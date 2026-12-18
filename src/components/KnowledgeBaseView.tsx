@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Search,
   ImagePlus,
@@ -18,11 +18,13 @@ import {
   AlertCircle,
   Trash2,
   Eye,
+  Loader2,
 } from 'lucide-react';
 import type { AIModelConfig, KnowledgeAsset, KnowledgeType, PermissionScope, UserRole } from '../types';
 import { ImageLightbox } from './ImageLightbox';
 import { StudioSelect } from './StudioSelect';
 import { api } from '../api';
+import { rankItemsByVisualSimilarity, type VisualMatchDetail } from '../utils/visualSimilarity';
 
 interface KnowledgeBaseViewProps {
   assets: KnowledgeAsset[];
@@ -88,6 +90,8 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
   const [tagFilter, setTagFilter] = useState<string>('all');
   const [visualSearchActive, setVisualSearchActive] = useState(false);
   const [visualQueryImg, setVisualQueryImg] = useState<string | null>(null);
+  const [visualScores, setVisualScores] = useState<Record<string, VisualMatchDetail>>({});
+  const [visualSearching, setVisualSearching] = useState(false);
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
@@ -114,6 +118,26 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
   const allMuseums = Array.from(new Set(assets.map((a) => a.museum)));
   const allTags = Array.from(new Set(assets.flatMap((a) => a.tags))).slice(0, 12);
 
+  useEffect(() => {
+    if (!visualSearchActive || !visualQueryImg) {
+      setVisualScores({});
+      setVisualSearching(false);
+      return;
+    }
+    let cancelled = false;
+    setVisualSearching(true);
+    rankItemsByVisualSimilarity(visualQueryImg, assets)
+      .then((scores) => {
+        if (!cancelled) setVisualScores(scores);
+      })
+      .finally(() => {
+        if (!cancelled) setVisualSearching(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visualSearchActive, visualQueryImg, assets]);
+
   const filteredAssets = assets
     .filter((a) => {
       if (typeFilter !== 'all' && a.type !== typeFilter) return false;
@@ -129,9 +153,9 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
     })
     .sort((a, b) => {
       if (visualSearchActive) {
-        const scoreA = a.title.includes('莲') || a.tags.some((t) => t.includes('青瓷') || t.includes('莲')) ? 1 : 0;
-        const scoreB = b.title.includes('莲') || b.tags.some((t) => t.includes('青瓷') || t.includes('莲')) ? 1 : 0;
-        return scoreB - scoreA;
+        const scoreA = visualScores[a.id]?.score ?? 0;
+        const scoreB = visualScores[b.id]?.score ?? 0;
+        if (scoreB !== scoreA) return scoreB - scoreA;
       }
       return b.reuseCount - a.reuseCount;
     });
@@ -259,24 +283,36 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                 : 'bg-white text-[#1A1816] border-[#1C1917]/[0.08] hover:border-[#135B56]/40 hover:text-[#135B56]'
             }`}
           >
-            {visualQueryImg ? (
+            {visualSearching ? (
+              <Loader2 className="w-4 h-4 text-[#135B56] animate-spin" />
+            ) : visualQueryImg ? (
               <img src={visualQueryImg} alt="检索图" className="w-4 h-4 rounded object-cover" />
             ) : (
               <ImagePlus className="w-4 h-4 text-[#135B56]" />
             )}
-            <span>{visualSearchActive ? '以图搜图已匹配（点此换图）' : '上传图片以图搜图'}</span>
+            <span>
+              {visualSearching
+                ? '正在提取色系与纹样特征...'
+                : visualSearchActive
+                  ? '以图搜图已匹配（点此换图）'
+                  : '上传图片以图搜图'}
+            </span>
             <input
               type="file"
               accept="image/*"
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
-                if (f) {
-                  setVisualQueryImg(URL.createObjectURL(f));
-                  setVisualSearchActive(true);
-                  onNotify(`已上传「${f.name}」，按器型与纹样相似度重排结果`);
-                }
                 e.target.value = '';
+                if (f) {
+                  if (visualQueryImg && visualQueryImg.startsWith('blob:')) {
+                    URL.revokeObjectURL(visualQueryImg);
+                  }
+                  const blobUrl = URL.createObjectURL(f);
+                  setVisualQueryImg(blobUrl);
+                  setVisualSearchActive(true);
+                  onNotify(`已提取「${f.name}」色系与轮廓特征，按真实视觉相似度重排结果`);
+                }
               }}
             />
           </label>
@@ -398,10 +434,11 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
 
       {/* Museum Curatorial Wall Grid (Fluid up to 4 columns on 2K/Wide monitors) */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-6">
-        {filteredAssets.map((asset, idx) => {
+        {filteredAssets.map((asset) => {
           const scopeInfo = SCOPE_META[asset.scope];
           const modelInfo = asset.modelId ? models.find((m) => m.id === asset.modelId) : null;
-          const similarityScore = visualSearchActive ? Math.max(76, 97 - idx * 5) : null;
+          const matchDetail = visualSearchActive ? visualScores[asset.id] : undefined;
+          const similarityScore = matchDetail ? matchDetail.score : null;
 
           return (
             <div
@@ -427,9 +464,16 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                   )}
                 </div>
 
-                {similarityScore ? (
-                  <span className="absolute top-3 right-3 text-[10px] font-semibold px-2.5 py-0.5 rounded-lg bg-[#135B56] text-white shadow-sm">
-                    相似度 {similarityScore}%
+                {similarityScore !== null ? (
+                  <span
+                    title={
+                      matchDetail
+                        ? `色系匹配 ${matchDetail.colorScore}% · 轮廓纹样 ${matchDetail.structureScore}%`
+                        : undefined
+                    }
+                    className="absolute top-3 right-3 text-[10px] font-semibold px-2.5 py-0.5 rounded-lg bg-[#135B56] text-white shadow-sm"
+                  >
+                    视觉相似 {similarityScore}%
                   </span>
                 ) : asset.recommended ? (
                   <span className="absolute top-3 right-3 inline-flex items-center gap-1 text-[10px] font-medium px-2.5 py-0.5 rounded-lg bg-white/92 backdrop-blur-md text-[#A67B35] shadow-2xs">

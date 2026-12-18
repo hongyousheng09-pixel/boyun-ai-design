@@ -1,15 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   ArrowLeft,
   ArrowUp,
   BookOpen,
   BookmarkPlus,
+  Box,
   Check,
   CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
   Columns2,
   Expand,
   FileText,
+  Film,
   Grid,
   History,
   ImagePlus,
@@ -23,14 +27,17 @@ import {
   Minus,
   Package,
   Palette,
+  PenTool,
   Plus,
   Redo2,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Star,
   Target,
   Trash2,
+  Type,
   Undo2,
   Upload,
   Wand2,
@@ -44,6 +51,7 @@ import type {
   DesignTask,
   KnowledgeAsset,
   ModelId,
+  PermissionScope,
   PilotDesigner,
   RevisionNote,
   StageRoutingRule,
@@ -52,9 +60,13 @@ import type {
 import { WorkbenchModelSwitcher, type ThinkingEffort } from './WorkbenchModelSwitcher';
 import { KnowledgePickerDrawer, type KnowledgeImportMode } from './studio/KnowledgePickerDrawer';
 import { CanvaLayoutPanel } from './studio/CanvaLayoutPanel';
+import { ArtTypographyPanel } from './studio/ArtTypographyPanel';
+import { Jewelry3DPreviewPanel } from './studio/Jewelry3DPreviewPanel';
+import { ProductVideoPanel } from './studio/ProductVideoPanel';
 import { ImageLightbox } from './ImageLightbox';
 import { PatternMockupModal } from './canvas/PatternMockupModal';
 import { PointEditModal } from './canvas/PointEditModal';
+import { LineartExportModal } from './canvas/LineartExportModal';
 import {
   CRAFT_MATERIALS,
   SERIES_MATRIX_PRESETS,
@@ -67,7 +79,7 @@ import {
   type ProofingCardData,
 } from './canvas/types';
 import { buildSingleImagePsdBuffer } from '../utils/psdExporter';
-import { triggerBlobDownload } from '../utils/zipBuilder';
+import { buildZipBlob, triggerBlobDownload, type ZipEntryInput } from '../utils/zipBuilder';
 
 interface FreeformCanvasWorkspaceProps {
   task: DesignTask;
@@ -112,6 +124,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   tasks,
   isQuickMode,
   initialStage,
+  initialTool,
   externalOpenToolRequest,
   onClearExternalToolRequest,
   models,
@@ -357,10 +370,83 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const [compareSlider, setCompareSlider] = useState(50);
   const [patternModalNode, setPatternModalNode] = useState<CanvasNode | null>(null);
   const [pointEditModal, setPointEditModal] = useState<{ node: CanvasNode; initialPrompt?: string } | null>(null);
+  const [lineartModalNode, setLineartModalNode] = useState<CanvasNode | null>(null);
   const [layoutModalNode, setLayoutModalNode] = useState<CanvasNode | null>(null);
+  const [studioModal, setStudioModal] = useState<'none' | 'typography' | '3d' | 'video'>('none');
+  const [showExportMenu, setShowExportMenu] = useState(false);
+  const [packingZip, setPackingZip] = useState(false);
+  const [archiveDraft, setArchiveDraft] = useState<{
+    node: CanvasNode;
+    title: string;
+    scope: PermissionScope;
+    designPhilosophy: string;
+    tags: string;
+  } | null>(null);
+  const [restrictedGuardModal, setRestrictedGuardModal] = useState<{
+    actionLabel: string;
+    onConfirm: () => void;
+  } | null>(null);
+  const restrictedAckRef = useRef<boolean>(false);
+  const consumedInitialToolRef = useRef<string | undefined>(undefined);
   const [showQuickArchiveModal, setShowQuickArchiveModal] = useState(false);
   const [quickArchiveTargetId, setQuickArchiveTargetId] = useState<string>(tasks[0]?.id || '');
   const [isDragOverFile, setIsDragOverFile] = useState(false);
+
+  // Sync per-task restricted outbound confirmation from sessionStorage
+  useEffect(() => {
+    try {
+      restrictedAckRef.current = sessionStorage.getItem(`boyun_restricted_ack_${task.id}`) === '1';
+    } catch {
+      restrictedAckRef.current = false;
+    }
+  }, [task.id]);
+
+  // Honor quick-entry tool launch from Workbench Hub (艺术字 / 3D / 短视频 / 线稿 / 局部改图)
+  useEffect(() => {
+    if (!initialTool || consumedInitialToolRef.current === `${task.id}:${initialTool}`) return;
+    consumedInitialToolRef.current = `${task.id}:${initialTool}`;
+    if (initialTool === 'typography') {
+      setStudioModal('typography');
+    } else if (initialTool === '3d') {
+      setStudioModal('3d');
+    } else if (initialTool === 'video') {
+      setStudioModal('video');
+    } else if (initialTool === 'lineart') {
+      const target = nodesRef.current.find((n) => n.role === 'lineart' && n.imageUrl) || nodesRef.current.find((n) => n.imageUrl);
+      if (target) setLineartModalNode(target);
+      else onNotify('已进入线稿工坊：请先拖入或上传文物图/手绘线稿，再点「纹样 / 线稿」处理');
+    } else if (initialTool === 'lighting') {
+      onNotify('已进入多图融图画布：拖入或上传 2 张参考图后按住 Shift 多选，点击「跨图混搭融图」即可');
+    } else if (initialTool === 'inpaint') {
+      const target = nodesRef.current.find((n) => n.isMaster && n.imageUrl) || nodesRef.current.find((n) => n.imageUrl);
+      if (target) setPointEditModal({ node: target });
+      else onNotify('已进入局部改图：请先拖入或上传图片，双击图片即可「指哪改哪」');
+    }
+  }, [initialTool, task.id]);
+
+  // Outbound safety guard for museum-authorized restricted projects (馆方项目授权防泄密提醒)
+  const ensureOutboundAllowed = useCallback(
+    (actionLabel: string, proceed: () => void): boolean => {
+      if (taskRef.current.authScope !== 'project_only' || restrictedAckRef.current) {
+        return true;
+      }
+      setRestrictedGuardModal({
+        actionLabel,
+        onConfirm: () => {
+          restrictedAckRef.current = true;
+          try {
+            sessionStorage.setItem(`boyun_restricted_ack_${taskRef.current.id}`, '1');
+          } catch {
+            // ignore
+          }
+          setRestrictedGuardModal(null);
+          proceed();
+        },
+      });
+      return false;
+    },
+    []
+  );
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const sampleUploadInputRef = useRef<HTMLInputElement | null>(null);
@@ -704,6 +790,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       if (!targetImg) onNotify('请先向画布上传或拖入一张文物原图');
       return;
     }
+    if (!ensureOutboundAllowed('AI 深度识图与基因解构', () => void handleAnalyzeArtifactDna())) {
+      return;
+    }
     setAnalyzingDna(true);
     try {
       const res = await api.aiArtifactDna({
@@ -748,6 +837,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   }): Promise<CanvasNode | null> => {
     if (reviewOnlyMode) {
       onNotify('当前为只读审阅防误改模式，无法生图；可扎图钉批注，或点右上角「切换编辑」');
+      return null;
+    }
+    if (!ensureOutboundAllowed(`AI 生成「${opts.title}」`, () => void spawnGeneratedNode(opts))) {
       return null;
     }
     const primaryParent = nodes.find((n) => n.id === opts.parentIds[0]) || null;
@@ -1215,19 +1307,19 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     onNotify(`已在该位置扎下「${pinStage}」批注图钉（原图保持未动）`);
   };
 
-  // ==================== EXPORT PRINTABLE CURATOR PROPOSAL BOARD ====================
-  const handleExportProposalBoard = () => {
+  // ==================== EXPORT PRINTABLE CURATOR PROPOSAL BOARD & FULL REVIEW ZIP ====================
+  const buildProposalBoardHtml = (imgPathMapper?: (n: CanvasNode, idx: number) => string) => {
     const safe = (s: string) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const pickedImgs =
       selectedNodes.filter((n) => n.imageUrl).length > 0
         ? selectedNodes.filter((n) => n.imageUrl)
-        : nodes.filter((n) => n.imageUrl).slice(0, 6);
+        : nodes.filter((n) => n.imageUrl).slice(0, 8);
     const narrative = nodes.find((n) => n.type === 'narrative')?.narrative;
     const dna = dnaNode?.dna;
     const origin = window.location.origin;
     const absUrl = (u?: string) => (!u ? '' : u.startsWith('http') || u.startsWith('data:') ? u : `${origin}${u}`);
 
-    const html = `<!doctype html>
+    return `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
@@ -1244,7 +1336,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   .card .cap { font-family: sans-serif; font-size: 12px; font-weight: 600; margin-top: 8px; }
   .card .sub { font-family: sans-serif; font-size: 11px; color: #7A7F7C; }
   .story { background: #FAF7F0; border-left: 3px solid #135B56; padding: 16px 20px; margin: 20px 0; font-size: 14px; line-height: 1.8; }
-  .swatches { display: flex; gap: 10px; margin-top: 12px; font-family: sans-serif; font-size: 11px; }
+  .swatches { display: flex; gap: 10px; margin-top: 12px; font-family: sans-serif; font-size: 11px; flex-wrap: wrap; }
   .sw { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid #E5DFD3; border-radius: 99px; background: #fff; }
   .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
   @media print { body { background: #fff; padding: 0; } .board { border: none; box-shadow: none; } }
@@ -1262,13 +1354,183 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     ${dna?.colorPalette?.length ? `<div class="swatches">${dna.colorPalette.map((c) => `<span class="sw"><span class="dot" style="background:${safe(c.hex)}"></span>${safe(c.name)} ${safe(c.hex)}</span>`).join('')}</div>` : ''}
   </div>
   <div class="grid">
-    ${pickedImgs.map((n) => `<div class="card"><img src="${safe(absUrl(n.imageUrl))}" /><div class="cap">${safe(n.title)}</div><div class="sub">${safe(n.badge)}</div></div>`).join('')}
+    ${pickedImgs.map((n, idx) => `<div class="card"><img src="${safe(imgPathMapper ? imgPathMapper(n, idx) : absUrl(n.imageUrl))}" /><div class="cap">${safe(n.title)}</div><div class="sub">${safe(n.badge)}</div></div>`).join('')}
   </div>
 </div>
 </body>
 </html>`;
+  };
+
+  const handleExportProposalBoard = () => {
+    setShowExportMenu(false);
+    const html = buildProposalBoardHtml();
     triggerBlobDownload(new Blob([html], { type: 'text/html;charset=utf-8' }), `${task.title.slice(0, 18)}_馆长提案板.html`);
     onNotify('已导出 A4 打印级《博物馆文创提案板》，浏览器打开即可直接给馆长汇报或打印 PDF');
+  };
+
+  const handleExportReviewZip = async () => {
+    if (packingZip) return;
+    setShowExportMenu(false);
+    setPackingZip(true);
+    onNotify('正在打包整套送审资料包（图片 + 提案板 + 批注工艺清单 + PSD）...');
+    try {
+      const entries: ZipEntryInput[] = [];
+      const cleanName = (s: string) => String(s || '图稿').replace(/[\\/:*?"<>|\r\n]+/g, '_').trim().slice(0, 24);
+      const pickedImgs =
+        selectedNodes.filter((n) => n.imageUrl && !n.loading).length > 0
+          ? selectedNodes.filter((n) => n.imageUrl && !n.loading)
+          : nodes.filter((n) => n.imageUrl && !n.loading);
+
+      // Ensure artifact image is always included in the review package
+      const exportImgNodes = [...pickedImgs];
+      if (artifactNode?.imageUrl && !exportImgNodes.some((n) => n.id === artifactNode.id)) {
+        exportImgNodes.unshift(artifactNode);
+      }
+
+      const fetchImageBytes = async (url: string): Promise<{ bytes: Uint8Array; ext: string } | null> => {
+        try {
+          if (url.startsWith('data:')) {
+            const match = url.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/);
+            if (!match) return null;
+            const ext = match[1].includes('png') ? 'png' : match[1].includes('webp') ? 'webp' : 'jpg';
+            const bin = atob(match[2]);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            return { bytes, ext };
+          }
+          const resp = await fetch(url);
+          if (!resp.ok) return null;
+          const ct = resp.headers.get('content-type') || '';
+          const buf = await resp.arrayBuffer();
+          const ext = ct.includes('png') || /\.png($|\?)/i.test(url)
+            ? 'png'
+            : ct.includes('webp') || /\.webp($|\?)/i.test(url)
+              ? 'webp'
+              : 'jpg';
+          return { bytes: new Uint8Array(buf), ext };
+        } catch {
+          return null;
+        }
+      };
+
+      const zipPathByNodeId = new Map<string, string>();
+      const usedNames = new Set<string>();
+      for (let i = 0; i < exportImgNodes.length; i++) {
+        const n = exportImgNodes[i];
+        if (!n.imageUrl) continue;
+        const fetched = await fetchImageBytes(n.imageUrl);
+        if (!fetched) continue;
+        const folder =
+          n.type === 'artifact'
+            ? '02_文物原图'
+            : n.role === 'lineart' || n.role === 'pattern'
+              ? '03_线稿与纹样'
+              : '04_设计方案与深化图';
+        let fname = `${folder}/${String(i + 1).padStart(2, '0')}_${cleanName(n.title)}.${fetched.ext}`;
+        if (usedNames.has(fname)) {
+          fname = `${folder}/${String(i + 1).padStart(2, '0')}_${cleanName(n.title)}_${i}.${fetched.ext}`;
+        }
+        usedNames.add(fname);
+        zipPathByNodeId.set(n.id, fname);
+        entries.push({ name: fname, data: fetched.bytes });
+      }
+
+      // 00_Proposal Board HTML with relative local paths inside the ZIP
+      const boardHtml = buildProposalBoardHtml((n) => zipPathByNodeId.get(n.id) || n.imageUrl || '');
+      entries.push({ name: '00_馆长汇报提案板.html', data: boardHtml });
+
+      // 01_Project Brief, DNA, Review Pins & Proofing Spec Markdown
+      const allPins = nodes.flatMap((n) => (n.pins || []).map((p) => ({ card: n.title, ...p })));
+      const narrative = nodes.find((n) => n.type === 'narrative')?.narrative;
+      const proofing = nodes.find((n) => n.type === 'proofing')?.proofing;
+      const mdLines: string[] = [
+        `# ${task.title} · 送审与打样资料清单`,
+        ``,
+        `- **馆藏出处**：${task.museum} · ${task.dynasty}「${task.artifactName}」`,
+        `- **文创品类**：${task.category}`,
+        `- **核心材质**：${(task.materials || []).join('、') || '待定'}`,
+        `- **尺寸与工艺约束**：${task.constraints || '按馆方与工艺师最终复核为准'}`,
+        `- **授权范围**：${task.authScope === 'project_only' ? '馆方项目授权（仅限本项目使用）' : '常规内部项目'}`,
+        `- **导出人 / 日期**：${currentUserName} · ${new Date().toISOString().slice(0, 10)}`,
+        ``,
+        `## 一、设计方向与文物基因`,
+        dnaNode?.dna?.culturalStory || task.brief || '',
+        dnaNode?.dna?.motifs?.length ? `\n- **核心纹样基因**：${dnaNode.dna.motifs.join('、')}` : '',
+        dnaNode?.dna?.colorPalette?.length
+          ? `- **传统色标**：${dnaNode.dna.colorPalette.map((c) => `${c.name}(${c.hex})`).join('、')}`
+          : '',
+      ];
+
+      if (narrative) {
+        mdLines.push(
+          ``,
+          `## 二、文化叙事与命名提案`,
+          `- **推荐系列命名**：${(narrative.seriesNames || []).join(' / ')}`,
+          `- **文物典故**：${narrative.culturalOrigin}`,
+          `- **当代转译**：${narrative.designTranslation}`,
+          `- **核心卖点**：\n${(narrative.sellingPoints || []).map((s) => `  - ${s}`).join('\n')}`
+        );
+      }
+
+      if (proofing) {
+        mdLines.push(
+          ``,
+          `## 三、工厂打样工艺说明（需工程与工艺师实测确认）`,
+          `- **标题**：${proofing.title}`,
+          `- **参考尺寸**：${proofing.dimensions}`,
+          `- **材质标准**：${proofing.materialSpec}`,
+          `- **表面工艺**：${proofing.surfaceCraft}`,
+          `- **色号要求**：${proofing.colorStandard}`,
+          `- **包装刀模**：${proofing.packagingSpec}`,
+          `- **首样验收清单**：\n${(proofing.qcChecklist || []).map((q) => `  - [ ] ${q}`).join('\n')}`
+        );
+      }
+
+      if (allPins.length > 0) {
+        mdLines.push(
+          ``,
+          `## 四、审阅批注与修改记录（共 ${allPins.length} 条）`,
+          ...allPins.map(
+            (p, idx) =>
+              `${idx + 1}. [${p.resolved ? '已修改' : '待修改'}] **${p.stage}** · ${p.author}（关联图稿：${p.card}）：${p.content}`
+          )
+        );
+      }
+
+      entries.push({ name: '01_项目说明与批注工艺清单.md', data: mdLines.filter((l) => l !== undefined).join('\n') });
+
+      // 05_PSD for primary/master concept image
+      const psdTarget =
+        (primarySelected?.imageUrl ? primarySelected : null) ||
+        masterNode ||
+        exportImgNodes.find((n) => n.type === 'image' && n.imageUrl);
+      if (psdTarget?.imageUrl) {
+        try {
+          const psdRes = await buildSingleImagePsdBuffer({
+            imageSrc: psdTarget.imageUrl,
+            layerTitle: psdTarget.title,
+            projectTitle: task.title,
+            task,
+            isLineart: psdTarget.role === 'lineart',
+          });
+          entries.push({
+            name: `05_Photoshop精修文件/${cleanName(psdTarget.title)}.psd`,
+            data: new Uint8Array(psdRes.buffer),
+          });
+        } catch {
+          // keep ZIP export resilient even if single PSD fails
+        }
+      }
+
+      const zipBlob = buildZipBlob(entries);
+      const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      triggerBlobDownload(zipBlob, `${cleanName(task.title)}_送审资料包_${dateStr}.zip`);
+      onNotify(`已打包送审资料包（含 ${entries.length} 个文件：提案板、高清图稿、工艺批注清单与 PSD）`);
+    } catch (err) {
+      onNotify(err instanceof Error ? `打包失败：${err.message}` : '打包送审资料失败');
+    } finally {
+      setPackingZip(false);
+    }
   };
 
   // ==================== EXPORT SINGLE NODE PSD ====================
@@ -1349,15 +1611,20 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (lightboxImage) setLightboxImage(null);
+        else if (restrictedGuardModal) setRestrictedGuardModal(null);
+        else if (archiveDraft) setArchiveDraft(null);
         else if (pendingPinDraft) setPendingPinDraft(null);
         else if (activePinPopover) setActivePinPopover(null);
         else if (pointEditModal) setPointEditModal(null);
+        else if (lineartModalNode) setLineartModalNode(null);
         else if (patternModalNode) setPatternModalNode(null);
         else if (layoutModalNode) setLayoutModalNode(null);
+        else if (studioModal !== 'none') setStudioModal('none');
         else if (compareModalPair) setCompareModalPair(null);
         else if (showQuickArchiveModal) setShowQuickArchiveModal(false);
         else if (showKnowledgeDrawer) setShowKnowledgeDrawer(false);
         else if (showSnapshotsDrawer) setShowSnapshotsDrawer(false);
+        else if (showExportMenu) setShowExportMenu(false);
         else if (openMenu !== 'none') setOpenMenu('none');
         else if (pinMode) setPinMode(false);
         return;
@@ -1368,7 +1635,15 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       if (inEditable) return;
 
       // Skip canvas-level Undo/Redo when a modal canvas (like Fabric layout) is open
-      const modalOpen = Boolean(layoutModalNode || patternModalNode || pointEditModal);
+      const modalOpen = Boolean(
+        layoutModalNode ||
+          patternModalNode ||
+          pointEditModal ||
+          lineartModalNode ||
+          studioModal !== 'none' ||
+          archiveDraft ||
+          restrictedGuardModal
+      );
       if (!modalOpen && (e.ctrlKey || e.metaKey)) {
         const k = e.key.toLowerCase();
         if (k === 'z' && !e.shiftKey) {
@@ -1405,15 +1680,20 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     selectedIds,
     nodes,
     lightboxImage,
+    restrictedGuardModal,
+    archiveDraft,
     pendingPinDraft,
     activePinPopover,
     pointEditModal,
+    lineartModalNode,
     patternModalNode,
     layoutModalNode,
+    studioModal,
     compareModalPair,
     showQuickArchiveModal,
     showKnowledgeDrawer,
     showSnapshotsDrawer,
+    showExportMenu,
     openMenu,
     pinMode,
     handleUndo,
@@ -1464,6 +1744,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 
     e.preventDefault();
     setOpenMenu('none');
+    setShowExportMenu(false);
     setActivePinPopover(null);
     if (!isMiddle && !e.shiftKey) setSelectedIds([]);
     panDragRef.current = {
@@ -1660,14 +1941,48 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={handleExportProposalBoard}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-[11.5px] font-medium cursor-pointer"
-          >
-            <FileText className="w-3.5 h-3.5" />
-            导出提案板
-          </button>
+          <div className="relative" data-canvas-ui="true">
+            <button
+              type="button"
+              disabled={packingZip}
+              onClick={() => setShowExportMenu((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-[11.5px] font-medium cursor-pointer disabled:opacity-60"
+            >
+              {packingZip ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Archive className="w-3.5 h-3.5" />}
+              {packingZip ? '打包中...' : '导出 / 打包'}
+              <ChevronDown className="w-3 h-3 opacity-80" />
+            </button>
+            {showExportMenu && (
+              <div className="absolute right-0 top-10 w-[260px] rounded-2xl bg-white text-[#1A1D1C] shadow-2xl border border-black/10 p-1.5 space-y-1 z-50">
+                <button
+                  type="button"
+                  onClick={() => void handleExportReviewZip()}
+                  className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-[#E9F3F1] cursor-pointer group"
+                >
+                  <div className="text-xs font-semibold text-[#135B56] flex items-center gap-1.5">
+                    <Archive className="w-3.5 h-3.5" />
+                    一键打包送审资料包（.ZIP）
+                  </div>
+                  <div className="text-[10.5px] text-[#545956] mt-0.5 leading-snug">
+                    含提案板、高清方案图、线稿、工艺批注清单与 PSD，直接外发走线下审批/打样
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportProposalBoard}
+                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#F4F3EF] cursor-pointer"
+                >
+                  <div className="text-xs font-semibold text-[#1A1D1C] flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-[#545956]" />
+                    仅导出馆长提案板（HTML / 打印 PDF）
+                  </div>
+                  <div className="text-[10.5px] text-[#7A7F7C] mt-0.5">
+                    A4 排版汇总文化叙事、传统色标与核心方案
+                  </div>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -2008,28 +2323,16 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         </button>
                         <button
                           type="button"
-                          title="星标沉淀到企业知识库"
+                          title="确认权限并沉淀到企业知识库"
                           onClick={(e) => {
                             e.stopPropagation();
-                            onArchiveToKnowledge({
-                              id: `ka-${Date.now()}`,
-                              type: 'case',
+                            setArchiveDraft({
+                              node,
                               title: node.title,
-                              museum: task.museum,
-                              dynasty: task.dynasty,
-                              category: task.category,
-                              image: node.imageUrl!,
-                              prompt: node.prompt || `${task.title} · ${node.title}`,
-                              designPhilosophy: dnaNode?.dna?.culturalStory || task.brief,
-                              modelId: selectedModelId,
-                              author: currentUserName,
-                              department: '设计部',
-                              scope: 'department',
-                              tags: [task.dynasty, task.category, node.badge].filter(Boolean),
-                              reuseCount: 0,
-                              createdAt: new Date().toISOString().slice(0, 10),
+                              scope: task.authScope === 'project_only' ? 'restricted' : 'department',
+                              designPhilosophy: dnaNode?.dna?.culturalStory || task.brief || '',
+                              tags: [task.dynasty, task.category, node.badge].filter(Boolean).join('、'),
                             });
-                            onNotify(`已将「${node.title}」一键沉淀入企业知识库`);
                           }}
                           className="p-1 rounded hover:bg-black/5 text-[#B58E49] cursor-pointer"
                         >
@@ -2396,6 +2699,19 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                               对照
                             </button>
                           )}
+                          {node.role === 'lineart' && (
+                            <button
+                              type="button"
+                              title="去噪透明抠底 · 导出 PS 分层 PSD 与 Illustrator 闭合矢量 SVG"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setLineartModalNode(node);
+                              }}
+                              className="text-[#135B56] hover:underline font-semibold cursor-pointer"
+                            >
+                              精修/SVG
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={(e) => {
@@ -2496,14 +2812,28 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     纹样 / 线稿
                   </button>
                   {openMenu === 'pattern' && (
-                    <div className="absolute bottom-11 left-0 w-[230px] rounded-2xl bg-white text-[#1A1D1C] shadow-2xl border border-black/10 p-1.5 space-y-1">
+                    <div className="absolute bottom-11 left-0 w-[256px] rounded-2xl bg-white text-[#1A1D1C] shadow-2xl border border-black/10 p-1.5 space-y-1">
                       <button
                         type="button"
                         onClick={() => void handleExtractLineartOrPattern(primarySelected, 'lineart')}
                         className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#F4F3EF] cursor-pointer"
                       >
-                        <div className="text-xs font-semibold">提取高精度白描线稿</div>
-                        <div className="text-[10px] text-[#7A7F7C]">纯白底闭合黑线，可导 PSD/手绘</div>
+                        <div className="text-xs font-semibold">AI 提取高精度白描线稿</div>
+                        <div className="text-[10px] text-[#7A7F7C]">从文物/方案图提取纯白底闭合黑线</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenMenu('none');
+                          setLineartModalNode(primarySelected);
+                        }}
+                        className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#E9F3F1] text-[#135B56] cursor-pointer"
+                      >
+                        <div className="text-xs font-semibold flex items-center gap-1">
+                          <PenTool className="w-3 h-3" />
+                          线稿精修导出（透明 PNG / PSD / 矢量 SVG）
+                        </div>
+                        <div className="text-[10px] text-[#545956]">去灰底噪点 · 适配 Procreate/PS 铺色与 AI 工艺制版</div>
                       </button>
                       <button
                         type="button"
@@ -2519,10 +2849,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           setOpenMenu('none');
                           setPatternModalNode(primarySelected);
                         }}
-                        className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#E9F3F1] text-[#135B56] cursor-pointer"
+                        className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#F4F3EF] cursor-pointer"
                       >
                         <div className="text-xs font-semibold">直接用此图做四方连续样机</div>
-                        <div className="text-[10px] text-[#545956]">本地秒出丝巾/茶杯/帆布袋/手机壳</div>
+                        <div className="text-[10px] text-[#7A7F7C]">本地秒出丝巾/茶杯/帆布袋/手机壳</div>
                       </button>
                     </div>
                   )}
@@ -2674,6 +3004,43 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         <LayoutTemplate className="w-3.5 h-3.5" />
                         精修排版画布（去白底/真分层PSD）
                       </button>
+                      <div className="my-1 border-t border-black/[0.06]" />
+                      <div className="px-2.5 py-1 text-[10px] font-semibold text-[#9CA3AF]">专项创作工具</div>
+                      <div className="grid grid-cols-3 gap-1 px-1 pb-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenMenu('none');
+                            setStudioModal('typography');
+                          }}
+                          className="flex flex-col items-center gap-1 py-2 px-1 rounded-xl hover:bg-[#F4F3EF] text-[10.5px] font-medium text-[#1A1D1C] cursor-pointer"
+                        >
+                          <Type className="w-3.5 h-3.5 text-[#6E49B8]" />
+                          国风艺术字
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenMenu('none');
+                            setStudioModal('3d');
+                          }}
+                          className="flex flex-col items-center gap-1 py-2 px-1 rounded-xl hover:bg-[#F4F3EF] text-[10.5px] font-medium text-[#1A1D1C] cursor-pointer"
+                        >
+                          <Box className="w-3.5 h-3.5 text-[#8E6D3B]" />
+                          3D 预演
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenMenu('none');
+                            setStudioModal('video');
+                          }}
+                          className="flex flex-col items-center gap-1 py-2 px-1 rounded-xl hover:bg-[#F4F3EF] text-[10.5px] font-medium text-[#1A1D1C] cursor-pointer"
+                        >
+                          <Film className="w-3.5 h-3.5 text-[#5D45A0]" />
+                          图生短视频
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -3266,6 +3633,343 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 className="px-4 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold cursor-pointer disabled:opacity-45"
               >
                 确认归档
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: LINEART CLEANUP + TRANSPARENT PNG / MULTIPLY PSD / VECTOR SVG ==================== */}
+      {lineartModalNode?.imageUrl && (
+        <LineartExportModal
+          sourceImageUrl={lineartModalNode.imageUrl}
+          originalRefUrl={lineartModalNode.beforeUrl || artifactNode?.imageUrl || task.artifactImage}
+          sourceTitle={lineartModalNode.title}
+          reviewOnlyMode={reviewOnlyMode}
+          onAddCleanLineartToCanvas={(transparentDataUrl, title) => {
+            pushUndoSnapshot(`线稿精修「${title}」`);
+            const pos = computeChildPosition(lineartModalNode, 0);
+            const nid = `node-lineclean-${Date.now()}`;
+            setNodes((prev) => [
+              ...prev,
+              {
+                id: nid,
+                type: 'image',
+                role: 'lineart',
+                title,
+                badge: '精修透明线稿',
+                x: pos.x,
+                y: pos.y,
+                width: 300,
+                imageUrl: transparentDataUrl,
+                beforeUrl: lineartModalNode.imageUrl,
+                pins: [],
+              },
+            ]);
+            setEdges((prev) => [
+              ...prev,
+              { id: `e-lc-${lineartModalNode.id}-${nid}`, from: lineartModalNode.id, to: nid, label: '透明精修' },
+            ]);
+            persistImageIntoTask(transparentDataUrl, title, 'lineart', title, false);
+            setSelectedIds([nid]);
+            onNotify(`已将去噪透明线稿「${title}」贴入自由画布！`);
+          }}
+          onClose={() => setLineartModalNode(null)}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* ==================== MODAL: SPECIALIZED STUDIO TOOLS (国风艺术字 / 3D 预演 / 图生短视频) ==================== */}
+      {studioModal !== 'none' && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3"
+          onClick={() => setStudioModal('none')}
+        >
+          <div
+            className="w-full h-full max-w-[1260px] max-h-[90vh] bg-[#FAF9F6] rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-black/15"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="h-11 px-4 bg-[#1A1D1C] text-white flex items-center justify-between text-xs shrink-0">
+              <span className="flex items-center gap-2 font-semibold">
+                {studioModal === 'typography' && <Type className="w-3.5 h-3.5 text-[#C4B5FD]" />}
+                {studioModal === '3d' && <Box className="w-3.5 h-3.5 text-[#FCD34D]" />}
+                {studioModal === 'video' && <Film className="w-3.5 h-3.5 text-[#A5B4FC]" />}
+                {studioModal === 'typography'
+                  ? '国风艺术字工坊 · 书法题字与烫金印章'
+                  : studioModal === '3d'
+                    ? '3D 建模与材质预演 · 360° 审视与 GLB/OBJ 导出'
+                    : '图生短视频预演 · 博物馆展陈运镜与打光'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setStudioModal('none')}
+                className="px-2.5 py-1 rounded bg-white/15 hover:bg-white/25 cursor-pointer"
+              >
+                返回自由画布
+              </button>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto p-4">
+              {studioModal === 'typography' && (
+                <ArtTypographyPanel
+                  task={task}
+                  onSaveAsConcept={(dataUrl, title, prompt) => {
+                    pushUndoSnapshot(`艺术字「${title}」`);
+                    const anchor = primarySelected || masterNode || artifactNode || null;
+                    const pos = computeChildPosition(anchor, 0);
+                    const nid = `node-typo-${Date.now()}`;
+                    setNodes((prev) => [
+                      ...prev,
+                      {
+                        id: nid,
+                        type: 'image',
+                        role: 'concept',
+                        title,
+                        badge: '国风艺术字',
+                        x: pos.x,
+                        y: pos.y,
+                        width: 300,
+                        imageUrl: dataUrl,
+                        prompt,
+                        pins: [],
+                      },
+                    ]);
+                    if (anchor) {
+                      setEdges((prev) => [
+                        ...prev,
+                        { id: `e-typo-${anchor.id}-${nid}`, from: anchor.id, to: nid, label: '题字设计' },
+                      ]);
+                    }
+                    persistImageIntoTask(dataUrl, title, 'concept', prompt, false);
+                    setSelectedIds([nid]);
+                    setStudioModal('none');
+                    onNotify(`已将艺术字「${title}」贴入自由画布！`);
+                  }}
+                  onNotify={onNotify}
+                />
+              )}
+              {studioModal === '3d' && (
+                <Jewelry3DPreviewPanel
+                  task={{
+                    ...task,
+                    concepts:
+                      primarySelected?.imageUrl
+                        ? [
+                            {
+                              id: primarySelected.id,
+                              title: primarySelected.title,
+                              image: primarySelected.imageUrl,
+                              modelId: selectedModelId,
+                              prompt: primarySelected.prompt || task.brief,
+                              seed: 10000001,
+                              aspectRatio: '1:1',
+                              isMaster: true,
+                              createdAt: '当前选中',
+                              styleTag: primarySelected.badge,
+                            },
+                            ...task.concepts.filter((c) => c.image !== primarySelected.imageUrl),
+                          ]
+                        : task.concepts,
+                  }}
+                  onNotify={onNotify}
+                />
+              )}
+              {studioModal === 'video' && (
+                <ProductVideoPanel
+                  task={task}
+                  masterImage={primarySelected?.imageUrl || masterNode?.imageUrl || task.artifactImage}
+                  onNotify={onNotify}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: KNOWLEDGE ARCHIVE CONFIRMATION (权限确认与理念补录) ==================== */}
+      {archiveDraft && (
+        <div
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setArchiveDraft(null)}
+        >
+          <div
+            className="w-full max-w-[480px] bg-white rounded-2xl shadow-2xl border border-black/10 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="h-12 px-5 border-b border-black/[0.07] flex items-center justify-between bg-[#FAF9F6]">
+              <span className="text-sm font-bold text-[#1A1D1C] flex items-center gap-1.5">
+                <BookmarkPlus className="w-4 h-4 text-[#B58E49]" />
+                确认沉淀至企业设计知识库
+              </span>
+              <button
+                type="button"
+                onClick={() => setArchiveDraft(null)}
+                className="p-1 rounded-lg hover:bg-black/5 text-[#545956] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[#FAF8F4] border border-black/[0.06]">
+                {archiveDraft.node.imageUrl && (
+                  <img
+                    src={archiveDraft.node.imageUrl}
+                    alt={archiveDraft.title}
+                    className="w-16 h-16 rounded-lg object-cover border border-black/10 shrink-0"
+                  />
+                )}
+                <div className="min-w-0 flex-1 space-y-1 text-[11px] text-[#545956]">
+                  <div className="font-semibold text-[#1A1D1C] truncate">{task.museum} · {task.dynasty}</div>
+                  <div className="truncate">自动关联：参考原图 · 模型 {archiveDraft.node.modelLabel || selectedModelId} · 提示词</div>
+                  {task.authScope === 'project_only' && (
+                    <div className="text-[#B91C1C] font-medium">馆方项目授权素材：已默认设为「馆方受限」</div>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[#1A1D1C]">案例标题</label>
+                <input
+                  type="text"
+                  value={archiveDraft.title}
+                  onChange={(e) => setArchiveDraft({ ...archiveDraft, title: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-black/15 text-xs outline-none focus:border-[#135B56]"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[#1A1D1C]">共享权限范围（确认后入库，避免未定稿误发全员）</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { id: 'personal', label: '个人草稿', sub: '仅自己可见与复用' },
+                      { id: 'department', label: '部门共享', sub: '本设计组内复用' },
+                      { id: 'enterprise', label: '全员共享', sub: '全体设计师可检索' },
+                      { id: 'restricted', label: '馆方受限', sub: '受授权约束，仅限授权人' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setArchiveDraft({ ...archiveDraft, scope: opt.id })}
+                      className={`p-2 rounded-xl border text-left cursor-pointer transition-all ${
+                        archiveDraft.scope === opt.id
+                          ? 'border-[#135B56] bg-[#E9F3F1]/70'
+                          : 'border-black/10 hover:border-black/25'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold text-[#1A1D1C]">{opt.label}</div>
+                      <div className="text-[10px] text-[#6E7370]">{opt.sub}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[#1A1D1C]">设计理念与适用场景</label>
+                <textarea
+                  rows={3}
+                  value={archiveDraft.designPhilosophy}
+                  onChange={(e) => setArchiveDraft({ ...archiveDraft, designPhilosophy: e.target.value })}
+                  placeholder="简要记录纹样提取思路、材质工艺经验或适用文创品类..."
+                  className="w-full px-3 py-2 rounded-xl border border-black/15 text-xs outline-none focus:border-[#135B56]"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[#1A1D1C]">检索标签（顿号或逗号分隔）</label>
+                <input
+                  type="text"
+                  value={archiveDraft.tags}
+                  onChange={(e) => setArchiveDraft({ ...archiveDraft, tags: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-black/15 text-xs outline-none focus:border-[#135B56]"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-black/[0.06]">
+                <button
+                  type="button"
+                  onClick={() => setArchiveDraft(null)}
+                  className="px-3.5 py-1.5 rounded-lg text-xs text-[#6B7280] hover:bg-black/5 cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const tagsArr = archiveDraft.tags
+                      .split(/[、,，\s]+/)
+                      .map((t) => t.trim())
+                      .filter(Boolean);
+                    onArchiveToKnowledge({
+                      id: `ka-${Date.now()}`,
+                      type: archiveDraft.node.role === 'artifact' ? 'artifact' : 'case',
+                      title: archiveDraft.title.trim() || archiveDraft.node.title,
+                      museum: task.museum,
+                      dynasty: task.dynasty,
+                      category: task.category,
+                      image: archiveDraft.node.imageUrl!,
+                      prompt:
+                        archiveDraft.node.prompt ||
+                        `${task.title} · ${archiveDraft.title.trim() || archiveDraft.node.title}`,
+                      designPhilosophy: archiveDraft.designPhilosophy.trim() || task.brief,
+                      modelId: selectedModelId,
+                      author: currentUserName,
+                      department: '设计部',
+                      scope: archiveDraft.scope,
+                      tags: tagsArr.length > 0 ? tagsArr : [task.dynasty, task.category].filter(Boolean),
+                      reuseCount: 0,
+                      createdAt: new Date().toISOString().slice(0, 10),
+                    });
+                    setArchiveDraft(null);
+                  }}
+                  className="px-4 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold cursor-pointer"
+                >
+                  确认沉淀入库
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: RESTRICTED MUSEUM ASSET OUTBOUND COMPLIANCE GUARD ==================== */}
+      {restrictedGuardModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setRestrictedGuardModal(null)}
+        >
+          <div
+            className="w-full max-w-[430px] bg-white rounded-2xl shadow-2xl border border-[#F59E0B]/40 p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#FEF3C7] text-[#B45309] flex items-center justify-center shrink-0">
+                <ShieldAlert className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <div className="text-sm font-bold text-[#1A1D1C]">馆方受限素材外发提醒</div>
+                <p className="text-xs text-[#545956] leading-relaxed">
+                  本项目已标记为<strong>「馆方项目授权（仅限本项目使用）」</strong>。即将执行「{restrictedGuardModal.actionLabel}」，会将参考图发送至当前选中的外部 AI 模型（{selectedSubModelName || selectedModelId}）。
+                </p>
+                <p className="text-[11px] text-[#7A7F7C] leading-relaxed">
+                  请确认馆方授权允许使用已配置的企业中转/关闭训练模式的外部接口；确认后本次会话内不再重复提示。
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setRestrictedGuardModal(null)}
+                className="px-3.5 py-1.5 rounded-lg text-xs text-[#6B7280] hover:bg-black/5 cursor-pointer"
+              >
+                暂不外发
+              </button>
+              <button
+                type="button"
+                onClick={restrictedGuardModal.onConfirm}
+                className="px-4 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold cursor-pointer"
+              >
+                已核实授权，继续执行
               </button>
             </div>
           </div>

@@ -1,8 +1,9 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Image as ImageIcon,
   Layers,
+  Loader2,
   Search,
   Sparkles,
   Tag,
@@ -10,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import type { KnowledgeAsset, KnowledgeType } from '../../types';
+import { rankItemsByVisualSimilarity, type VisualMatchDetail } from '../../utils/visualSimilarity';
 
 export type KnowledgeImportMode = 'all' | 'image_only' | 'prompt_only';
 
@@ -45,7 +47,29 @@ export const KnowledgePickerDrawer: React.FC<KnowledgePickerDrawerProps> = ({
   const [museumFilter, setMuseumFilter] = useState<string>('all');
   const [tagFilter, setTagFilter] = useState<string>('all');
   const [similarQueryImg, setSimilarQueryImg] = useState<{ url: string; label: string } | null>(null);
+  const [visualScores, setVisualScores] = useState<Record<string, VisualMatchDetail>>({});
+  const [visualScoring, setVisualScoring] = useState(false);
   const imgSearchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open || !similarQueryImg?.url) {
+      setVisualScores({});
+      setVisualScoring(false);
+      return;
+    }
+    let cancelled = false;
+    setVisualScoring(true);
+    rankItemsByVisualSimilarity(similarQueryImg.url, assets)
+      .then((scores) => {
+        if (!cancelled) setVisualScores(scores);
+      })
+      .finally(() => {
+        if (!cancelled) setVisualScoring(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, similarQueryImg?.url, assets]);
 
   const museums = useMemo(
     () => Array.from(new Set(assets.map((a) => a.museum).filter(Boolean))),
@@ -88,26 +112,16 @@ export const KnowledgePickerDrawer: React.FC<KnowledgePickerDrawerProps> = ({
     });
 
     if (similarQueryImg) {
-      // Score visual/semantic similarity against current project title or uploaded query name
-      const hint = `${similarQueryImg.label} ${currentTaskTitle}`.toLowerCase();
-      const keywords = ['青瓷', '莲瓣', '茶具', '山水', '礼盒', '包装', '耳饰', '花丝', '鎏金', '良渚', '玉琮', '镇纸', '书签', '青花'];
-      const activeKws = keywords.filter((k) => hint.includes(k));
       return [...list].sort((a, b) => {
-        const scoreOf = (item: KnowledgeAsset) => {
-          const text = `${item.title} ${item.dynasty || ''} ${item.category} ${(item.tags || []).join(' ')}`.toLowerCase();
-          let s = 0;
-          activeKws.forEach((k) => {
-            if (text.includes(k)) s += 10;
-          });
-          if (item.recommended) s += 2;
-          return s + (item.reuseCount || 0) * 0.05;
-        };
-        return scoreOf(b) - scoreOf(a);
+        const sA = visualScores[a.id]?.score ?? 0;
+        const sB = visualScores[b.id]?.score ?? 0;
+        if (sB !== sA) return sB - sA;
+        return (b.reuseCount || 0) - (a.reuseCount || 0);
       });
     }
 
     return list;
-  }, [assets, query, typeFilter, museumFilter, tagFilter, similarQueryImg, currentTaskTitle]);
+  }, [assets, query, typeFilter, museumFilter, tagFilter, similarQueryImg, visualScores]);
 
   if (!open) return null;
 
@@ -325,6 +339,21 @@ export const KnowledgePickerDrawer: React.FC<KnowledgePickerDrawerProps> = ({
                       <span className="px-1.5 py-0.5 rounded bg-[#F4F4F5] text-[10px] font-medium text-[#525252]">
                         {TYPE_LABELS[asset.type]}
                       </span>
+                      {similarQueryImg && (
+                        visualScoring ? (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#E9F3F1] text-[#135B56] text-[10px]">
+                            <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                            计算中
+                          </span>
+                        ) : visualScores[asset.id] ? (
+                          <span
+                            title={`色系 ${visualScores[asset.id].colorScore}% · 轮廓纹样 ${visualScores[asset.id].structureScore}%`}
+                            className="px-1.5 py-0.5 rounded bg-[#135B56] text-white text-[10px] font-semibold"
+                          >
+                            相似 {visualScores[asset.id].score}%
+                          </span>
+                        ) : null
+                      )}
                       <span className="text-[10.5px] text-[#6B7280] truncate">
                         {asset.museum} · {asset.category}
                       </span>
