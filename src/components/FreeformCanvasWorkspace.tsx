@@ -374,18 +374,24 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const [isDraggingCanvas, setIsDraggingCanvas] = useState<boolean>(false);
   const panRef = useRef(pan);
   const zoomRef = useRef(zoom);
-  panRef.current = pan;
-  zoomRef.current = zoom;
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  const panDragRef = useRef<{ startX: number; startY: number; origPanX: number; origPanY: number } | null>(null);
+  const worldLayerRef = useRef<HTMLDivElement | null>(null);
+  const edgeSvgRef = useRef<SVGSVGElement | null>(null);
+  const dragRafRef = useRef<number | null>(null);
+  const pendingDragActionRef = useRef<(() => void) | null>(null);
+  const panDragRef = useRef<{ startX: number; startY: number; origPanX: number; origPanY: number; moved?: boolean } | null>(null);
   const nodeDragRef = useRef<{
-    items: { id: string; origX: number; origY: number }[];
+    items: { id: string; origX: number; origY: number; el: HTMLElement | null }[];
     startClientX: number;
     startClientY: number;
+    lastDx: number;
+    lastDy: number;
     moved: boolean;
     beforeNodes: CanvasNode[];
     beforeEdges: CanvasEdge[];
   } | null>(null);
+  if (!panDragRef.current) panRef.current = pan;
+  zoomRef.current = zoom;
   const suppressNextCardClickRef = useRef<boolean>(false);
 
   // Model selector state (persisted manual lock)
@@ -467,16 +473,20 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const stageSectionsRef = useRef(stageSections);
   stageSectionsRef.current = stageSections;
 
+  // Debounced persist of stage swimlane sections (avoids blocking drag/resize frames with sync localStorage I/O)
   useEffect(() => {
-    try {
-      if (stageSections.length > 0) {
-        localStorage.setItem(`${storageKey}__sections`, JSON.stringify(stageSections));
-      } else {
-        localStorage.removeItem(`${storageKey}__sections`);
+    const t = window.setTimeout(() => {
+      try {
+        if (stageSections.length > 0) {
+          localStorage.setItem(`${storageKey}__sections`, JSON.stringify(stageSections));
+        } else {
+          localStorage.removeItem(`${storageKey}__sections`);
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
-    }
+    }, 350);
+    return () => window.clearTimeout(t);
   }, [stageSections, storageKey]);
   const [inspectNodeDraft, setInspectNodeDraft] = useState<{
     node: CanvasNode;
@@ -580,21 +590,24 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const sampleUploadInputRef = useRef<HTMLInputElement | null>(null);
   const sampleTargetNodeRef = useRef<CanvasNode | null>(null);
 
-  // Auto-persist canvas state per project (protects against localStorage 5MB quota overflow from inline data URLs!)
+  // Debounced auto-persist canvas state per project (350ms debounce prevents sync disk-write stutter during drag!)
   useEffect(() => {
-    try {
-      const safeUrl = (u?: string) => (u && u.startsWith('data:') && u.length > 150000 ? '' : u);
-      const cleanNodes = nodes.map((n) => ({
-        ...n,
-        imageUrl: safeUrl(n.imageUrl),
-        beforeUrl: safeUrl(n.beforeUrl),
-        loading: false,
-        loadingText: undefined,
-      }));
-      localStorage.setItem(storageKey, JSON.stringify({ nodes: cleanNodes, edges, savedAt: Date.now() }));
-    } catch {
-      // ignore storage quota
-    }
+    const timer = window.setTimeout(() => {
+      try {
+        const safeUrl = (u?: string) => (u && u.startsWith('data:') && u.length > 150000 ? '' : u);
+        const cleanNodes = nodes.map((n) => ({
+          ...n,
+          imageUrl: safeUrl(n.imageUrl),
+          beforeUrl: safeUrl(n.beforeUrl),
+          loading: false,
+          loadingText: undefined,
+        }));
+        localStorage.setItem(storageKey, JSON.stringify({ nodes: cleanNodes, edges, savedAt: Date.now() }));
+      } catch {
+        // ignore storage quota
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
   }, [nodes, edges, storageKey]);
 
   // Handle reused knowledge banner -> immediately drop onto canvas!
@@ -889,9 +902,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [task.id]);
 
-  // Keep active stage section frame heights & card counts synced with live cards (NEVER moves any card!)
+  // Keep active stage section frame heights & card counts synced with live cards (NEVER moves any card or runs mid-drag!)
   useEffect(() => {
-    if (stageSectionsRef.current.length === 0) return;
+    if (stageSectionsRef.current.length === 0 || nodeDragRef.current || panDragRef.current) return;
     setStageSections((prev) => {
       if (prev.length === 0) return prev;
       let changed = false;
@@ -2123,6 +2136,18 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 
   // ==================== SILKY WINDOW-LEVEL PAN, CARD DRAG, SHIFT MARQUEE & CURSOR-CENTERED WHEEL ZOOM ====================
   useEffect(() => {
+    const scheduleFrame = (fn: () => void) => {
+      pendingDragActionRef.current = fn;
+      if (dragRafRef.current === null) {
+        dragRafRef.current = requestAnimationFrame(() => {
+          dragRafRef.current = null;
+          const run = pendingDragActionRef.current;
+          pendingDragActionRef.current = null;
+          if (run) run();
+        });
+      }
+    };
+
     const onPointerMove = (e: PointerEvent) => {
       if (marqueeRef.current && viewportRef.current) {
         const rect = viewportRef.current.getBoundingClientRect();
@@ -2134,37 +2159,62 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         const y = Math.min(marqueeRef.current.startY, curY);
         const w = Math.abs(curX - marqueeRef.current.startX);
         const h = Math.abs(curY - marqueeRef.current.startY);
-        if (w > 4 || h > 4) setMarqueeBox({ x, y, w, h });
+        if (w > 4 || h > 4) {
+          scheduleFrame(() => setMarqueeBox({ x, y, w, h }));
+        }
         return;
       }
       if (nodeDragRef.current) {
         const d = nodeDragRef.current;
         const dist = Math.hypot(e.clientX - d.startClientX, e.clientY - d.startClientY);
         if (!d.moved && dist < 4) return;
+        const firstMove = !d.moved;
         d.moved = true;
         suppressNextCardClickRef.current = true;
         const curZoom = zoomRef.current || 1;
-        const dx = (e.clientX - d.startClientX) / curZoom;
-        const dy = (e.clientY - d.startClientY) / curZoom;
-        const itemMap = new Map(d.items.map((it) => [it.id, it]));
-        setNodes((prev) =>
-          prev.map((n) => {
-            const it = itemMap.get(n.id);
-            return it ? { ...n, x: Math.round(it.origX + dx), y: Math.round(it.origY + dy) } : n;
-          })
-        );
+        const dx = Math.round((e.clientX - d.startClientX) / curZoom);
+        const dy = Math.round((e.clientY - d.startClientY) / curZoom);
+        d.lastDx = dx;
+        d.lastDy = dy;
+        // Pure GPU-composited transform (0 React re-renders, 0 layout reflows, 0 SVG redraws during drag!)
+        scheduleFrame(() => {
+          if (firstMove && edgeSvgRef.current) {
+            edgeSvgRef.current.style.opacity = '0.15';
+          }
+          for (const it of d.items) {
+            if (it.el) {
+              it.el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+              it.el.style.willChange = 'transform';
+              it.el.style.zIndex = '40';
+            }
+          }
+        });
         return;
       }
       if (panDragRef.current) {
         const p = panDragRef.current;
-        setPan({
-          x: Math.round(p.origPanX + (e.clientX - p.startX)),
-          y: Math.round(p.origPanY + (e.clientY - p.startY)),
+        const nextX = Math.round(p.origPanX + (e.clientX - p.startX));
+        const nextY = Math.round(p.origPanY + (e.clientY - p.startY));
+        p.moved = true;
+        panRef.current = { x: nextX, y: nextY };
+        // Pure GPU-composited canvas pan (0 React re-renders while dragging!)
+        scheduleFrame(() => {
+          if (worldLayerRef.current) {
+            worldLayerRef.current.style.transform = `translate3d(${nextX}px, ${nextY}px, 0) scale(${zoomRef.current})`;
+          }
+          if (viewportRef.current) {
+            viewportRef.current.style.backgroundPosition = `${nextX}px ${nextY}px`;
+          }
         });
       }
     };
 
     const onPointerUp = () => {
+      if (dragRafRef.current !== null) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
+        pendingDragActionRef.current = null;
+      }
       if (marqueeRef.current) {
         const m = marqueeRef.current;
         marqueeRef.current = null;
@@ -2190,41 +2240,63 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         }
       }
       if (panDragRef.current) {
+        const finishedPan = panDragRef.current;
         panDragRef.current = null;
         setIsDraggingCanvas(false);
+        if (finishedPan.moved) {
+          // Commit final GPU pan coordinate to React state ONCE on release
+          setPan({ ...panRef.current });
+        }
       }
       if (nodeDragRef.current) {
         const finished = nodeDragRef.current;
         nodeDragRef.current = null;
+        if (edgeSvgRef.current) {
+          edgeSvgRef.current.style.opacity = '';
+        }
+        for (const it of finished.items) {
+          if (it.el) {
+            it.el.style.transform = '';
+            it.el.style.willChange = '';
+            it.el.style.zIndex = '';
+          }
+        }
         if (finished.moved) {
-          pushUndoSnapshot('移动卡片', finished.beforeNodes, finished.beforeEdges);
-          // Remember user's manual swimlane drop so future "整理" keeps the card in the column they dragged it to!
+          const { lastDx, lastDy } = finished;
+          const itemMap = new Map(finished.items.map((it) => [it.id, it]));
+          // Check if dropped into a different stage swimlane so future manual "整理" preserves it
           const liveSections = stageSectionsRef.current;
-          if (liveSections.length > 0) {
-            const movedIds = new Set(finished.items.map((it) => it.id));
-            const updates = new Map<string, CanvasStageKey>();
-            let lastLabel = '';
-            let lastTitle = '';
-            for (const n of nodesRef.current) {
-              if (!movedIds.has(n.id)) continue;
-              const cx = n.x + n.width / 2;
-              const hit = liveSections.find((s) => cx >= s.x - 10 && cx <= s.x + s.w + 10 && n.y >= s.y - 40);
+          const stageUpdates = new Map<string, CanvasStageKey>();
+          let lastLabel = '';
+          let lastTitle = '';
+          const nextNodes = nodesRef.current.map((n) => {
+            const it = itemMap.get(n.id);
+            if (!it) return n;
+            const nx = Math.round(it.origX + lastDx);
+            const ny = Math.round(it.origY + lastDy);
+            const movedNode = { ...n, x: nx, y: ny };
+            if (liveSections.length > 0) {
+              const cx = nx + n.width / 2;
+              const hit = liveSections.find((s) => cx >= s.x - 10 && cx <= s.x + s.w + 10 && ny >= s.y - 40);
               if (hit && resolveNodeStageKey(n) !== hit.id) {
-                updates.set(n.id, hit.id);
+                stageUpdates.set(n.id, hit.id);
                 lastLabel = hit.label;
                 lastTitle = n.title;
+                movedNode.customStage = hit.id;
               }
             }
-            if (updates.size > 0) {
-              setNodes((prev) =>
-                prev.map((n) => (updates.has(n.id) ? { ...n, customStage: updates.get(n.id) } : n))
-              );
-              onNotify(
-                updates.size === 1
-                  ? `已记住「${lastTitle.slice(0, 12)}」归入「${lastLabel}」，后续整理将保持此分类`
-                  : `已记住 ${updates.size} 张卡片的手动分组位置`
-              );
-            }
+            return movedNode;
+          });
+          pushUndoSnapshot('移动卡片', finished.beforeNodes, finished.beforeEdges);
+          nodesRef.current = nextNodes;
+          // Commit final card coordinates to React state ONCE on release!
+          setNodes(nextNodes);
+          if (stageUpdates.size > 0) {
+            onNotify(
+              stageUpdates.size === 1
+                ? `已记住「${lastTitle.slice(0, 12)}」归入「${lastLabel}」，点「整理」时将保持此分类`
+                : `已记住 ${stageUpdates.size} 张卡片的手动分组位置`
+            );
           }
         }
         setTimeout(() => {
@@ -2238,6 +2310,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      if (dragRafRef.current !== null) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
+      }
     };
   }, [pushUndoSnapshot]);
 
@@ -3088,11 +3164,13 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           </div>
         )}
 
-        {/* World Space Transform Layer */}
+        {/* World Space Transform Layer (GPU-composited via ref for zero-render 120fps panning) */}
         <div
+          ref={worldLayerRef}
           style={{
             transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
             transformOrigin: '0 0',
+            willChange: 'transform',
           }}
           className="absolute inset-0 pointer-events-none"
         >
@@ -3130,6 +3208,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           {/* Clean Orthogonal Elbow / Gutter-Routed SVG Lineage Connectors (hover/select focus hides clutter!) */}
           {edgeMode !== 'hidden' && (
           <svg
+            ref={edgeSvgRef}
             width="8000"
             height="8000"
             className="absolute top-0 left-0 overflow-visible pointer-events-none"
@@ -3264,11 +3343,18 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               }
               const items = nodesRef.current
                 .filter((n) => dragIds.includes(n.id))
-                .map((n) => ({ id: n.id, origX: n.x, origY: n.y }));
+                .map((n) => ({
+                  id: n.id,
+                  origX: n.x,
+                  origY: n.y,
+                  el: viewportRef.current?.querySelector(`[data-node-id="${n.id}"]`) as HTMLElement | null,
+                }));
               nodeDragRef.current = {
                 items,
                 startClientX: e.clientX,
                 startClientY: e.clientY,
+                lastDx: 0,
+                lastDy: 0,
                 moved: false,
                 beforeNodes: nodesRef.current,
                 beforeEdges: edgesRef.current,
@@ -3282,12 +3368,19 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 data-node-id={node.id}
                 onClick={toggleSelect}
                 onPointerDown={startDragNode}
-                onMouseEnter={() => setHoveredNodeId(node.id)}
-                onMouseLeave={() => setHoveredNodeId((cur) => (cur === node.id ? null : cur))}
+                onMouseEnter={() => {
+                  if (!nodeDragRef.current && !panDragRef.current) setHoveredNodeId(node.id);
+                }}
+                onMouseLeave={() => {
+                  if (!nodeDragRef.current && !panDragRef.current) {
+                    setHoveredNodeId((cur) => (cur === node.id ? null : cur));
+                  }
+                }}
                 style={{
                   left: node.x,
                   top: node.y,
                   width: node.width,
+                  contain: 'layout style',
                 }}
                 className={`absolute pointer-events-auto rounded-2xl bg-white transition-shadow cursor-grab active:cursor-grabbing ${
                   node.isMaster
