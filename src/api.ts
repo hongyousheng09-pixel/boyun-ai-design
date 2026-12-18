@@ -516,7 +516,6 @@ export const api = {
           id: string;
           name: string;
           category: string;
-          priceTier: string;
           material: string;
           hook: string;
           imagePrompt: string;

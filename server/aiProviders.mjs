@@ -799,15 +799,14 @@ export async function executeLiveArtifactDna({
     `    {\n` +
     `      "id": "p1",\n` +
     `      "name": "雅致国风系列名（4-8字，如：龙跃青云）",\n` +
-    `      "category": "主打高客单品类（如：新中式功夫茶具 / 陶瓷摆件）",\n` +
-    `      "priceTier": "价格带定位（如：¥498-898 礼盒级）",\n` +
+    `      "category": "主打旗舰品类（如：新中式功夫茶具 / 陶瓷摆件）",\n` +
     `      "material": "核心材质工艺（如：高温青白瓷+古法泥金描边+黑胡桃木）",\n` +
-    `      "hook": "一句话爆款卖点（15-28字）",\n` +
+    `      "hook": "一句话设计亮点（15-28字，禁止出现价格或金额）",\n` +
     `      "imagePrompt": "大师级中文文创棚拍出图提示词（严格保留原图核心纹样与器型基因、高级展台柔光摄影、真实材质微距质感、禁止任何文字/水印/UI框，80-130字）"\n` +
     `    },\n` +
-    `    { "id": "p2", "name": "...", "category": "走量引流款（如：立体鎏金冰箱贴/书签）", "priceTier": "¥49-99 伴手礼", "material": "...", "hook": "...", "imagePrompt": "..." },\n` +
-    `    { "id": "p3", "name": "...", "category": "轻奢穿戴/配饰（如：掐丝珐琅胸针/耳饰/丝巾）", "priceTier": "¥168-328 礼赠", "material": "...", "hook": "...", "imagePrompt": "..." },\n` +
-    `    { "id": "p4", "name": "...", "category": "雅致桌面/香器（如：琉璃香插/镇纸/氛围灯）", "priceTier": "¥228-468 雅玩", "material": "...", "hook": "...", "imagePrompt": "..." }\n` +
+    `    { "id": "p2", "name": "...", "category": "伴手礼人气款（如：立体鎏金冰箱贴/书签）", "material": "...", "hook": "...", "imagePrompt": "..." },\n` +
+    `    { "id": "p3", "name": "...", "category": "轻奢穿戴/配饰（如：掐丝珐琅胸针/耳饰/丝巾）", "material": "...", "hook": "...", "imagePrompt": "..." },\n` +
+    `    { "id": "p4", "name": "...", "category": "雅致桌面/香器（如：琉璃香插/镇纸/氛围灯）", "material": "...", "hook": "...", "imagePrompt": "..." }\n` +
     `  ]\n` +
     `}`;
 

@@ -22,7 +22,7 @@ const buildSmartReply = (query: string, task: DesignTask): { content: string; su
   const q = query.toLowerCase();
   if (q.includes('品类') || q.includes('年轻') || q.includes('拓展') || q.includes('衍生')) {
     return {
-      content: `围绕「${task.artifactName}（${task.dynasty}）」可延展 3 个适合年轻消费群体的高频文创方向：\n\n1. **案头解压磁吸摆件 / 香插**：提取核心纹样做多层浮雕冷珐琅，兼具冰箱贴与线香底座双功能（客单价 49–79 元）；\n2. **日常轻量化穿戴配饰**：微缩纹样做哑光古金胸针 / 手机背夹吊坠，克制去繁复，通勤百搭；\n3. **节气伴手礼盒联名**：特种压纹纸 + 哑光烫金题字，适合博物馆文创店及企业伴手礼。`,
+      content: `围绕「${task.artifactName}（${task.dynasty}）」可延展 3 个适合年轻消费群体的高频文创方向：\n\n1. **案头解压磁吸摆件 / 香插**：提取核心纹样做多层浮雕冷珐琅，兼具冰箱贴与线香底座双功能；\n2. **日常轻量化穿戴配饰**：微缩纹样做哑光古金胸针 / 手机背夹吊坠，克制去繁复，通勤百搭；\n3. **节气伴手礼盒联名**：特种压纹纸 + 哑光烫金题字，适合博物馆文创店及企业伴手礼。`,
       suggestedPrompt: `${task.dynasty}${task.artifactName}灵感轻量化案头文创，提取核心纹样做多层金属浮雕与半透冷珐琅，搭配哑光古金描边，极简现代东方美学，高级暖米白棚拍，柔和漫反射光影`,
     };
   }

@@ -329,7 +329,7 @@ export const AbComparePanel: React.FC<AbComparePanelProps> = ({
                   void generateAllThree(themeInput);
                 }
               }}
-              placeholder="可选：补充整体比稿方向（如「做矮胖器型」「偏年轻国潮」「适合百元伴手礼」），按 Enter 并行出 3 稿..."
+              placeholder="可选：补充整体比稿方向（如「做矮胖器型」「偏年轻国潮」「适合轻巧伴手礼」），按 Enter 并行出 3 稿..."
               className="flex-1 text-[12px] px-3 py-1.5 rounded-xl bg-[#F7F7F8] border border-black/[0.08] outline-none focus:bg-white focus:border-[#135B56]/45"
             />
           </div>

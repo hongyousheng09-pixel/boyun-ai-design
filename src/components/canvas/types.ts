@@ -26,7 +26,6 @@ export interface ArtifactProposal {
   id: string;
   name: string;
   category: string;
-  priceTier: string;
   material: string;
   hook: string;
   imagePrompt: string;
@@ -86,7 +85,6 @@ export interface CanvasNode {
   beforeUrl?: string;
   prompt?: string;
   modelLabel?: string;
-  priceTier?: string;
   isMaster?: boolean;
   isFinalApproved?: boolean;
   loading?: boolean;
@@ -117,7 +115,7 @@ export const CRAFT_MATERIALS: CraftMaterialPreset[] = [
   {
     id: 'celadon',
     name: '汝窑天青青瓷',
-    tier: '¥398-698 典藏级',
+    tier: '典藏釉瓷 · 冰裂开片',
     swatch: '#7EA5A2',
     promptSuffix:
       '将主体材质重塑为宋代汝窑天青釉高温瓷器，细腻开片冰裂纹质感，温润如玉，局部口沿与纹样保留古法泥金描边',
@@ -125,7 +123,7 @@ export const CRAFT_MATERIALS: CraftMaterialPreset[] = [
   {
     id: 'gilded_bronze',
     name: '古法鎏金黄铜',
-    tier: '¥498-998 礼盒级',
+    tier: '古法重工 · 礼盒级',
     swatch: '#C8A35F',
     promptSuffix:
       '将主体材质重塑为精工失蜡法铸造黄铜古法鎏金，拉丝哑光与浮雕镜面高光对比，呈现博物馆级厚重金属肌理',
@@ -133,7 +131,7 @@ export const CRAFT_MATERIALS: CraftMaterialPreset[] = [
   {
     id: 'cloisonne',
     name: '景泰蓝掐丝珐琅',
-    tier: '¥268-528 非遗级',
+    tier: '非遗工艺 · 金丝釉彩',
     swatch: '#1F5673',
     promptSuffix:
       '将主体材质重塑为传统铜胎掐丝珐琅景泰蓝工艺，细腻金丝勾勒纹样边界，填入宝石蓝、松石绿与朱砂釉料，温润晶莹',
@@ -141,7 +139,7 @@ export const CRAFT_MATERIALS: CraftMaterialPreset[] = [
   {
     id: 'liuli',
     name: '脱蜡透明琉璃',
-    tier: '¥228-468 雅玩级',
+    tier: '通透雅玩 · 光影层次',
     swatch: '#B9935A',
     promptSuffix:
       '将主体材质重塑为古法脱蜡半透明渐变琥珀青琉璃，内部通透折射柔光，光影层次极度高级',
@@ -149,7 +147,7 @@ export const CRAFT_MATERIALS: CraftMaterialPreset[] = [
   {
     id: 'walnut_brass',
     name: '黑胡桃木 + 黄铜',
-    tier: '¥168-328 新中式',
+    tier: '当代新中式 · 温润木金',
     swatch: '#5B4033',
     promptSuffix:
       '将主体材质重塑为天然北美黑胡桃木精雕木纹，镶嵌精细黄铜纹样件，温润哑光木蜡油质感，当代东方极简美学',
@@ -157,10 +155,10 @@ export const CRAFT_MATERIALS: CraftMaterialPreset[] = [
   {
     id: 'enamel_metal',
     name: '锌合金烤漆伴手礼',
-    tier: '¥49-99 走量爆款',
+    tier: '立体浮雕 · 伴手礼',
     swatch: '#9E3A2F',
     promptSuffix:
-      '将主体材质重塑为博物馆热销锌合金立体浮雕金属烤漆工艺，精致仿古金镀层配饱满矿物彩釉，适合百元内爆款文创伴手礼',
+      '将主体材质重塑为博物馆热销锌合金立体浮雕金属烤漆工艺，精致仿古金镀层配饱满矿物彩釉，适合人气文创伴手礼',
   },
 ];
 
@@ -168,7 +166,6 @@ export interface SeriesMatrixPreset {
   id: string;
   label: string;
   category: string;
-  priceTier: string;
   promptHint: string;
 }
 
@@ -177,28 +174,24 @@ export const SERIES_MATRIX_PRESETS: SeriesMatrixPreset[] = [
     id: 'hero_vessel',
     label: '主打茶器 / 桌面摆件',
     category: '茶具 / 桌面雅器',
-    priceTier: '¥498-898 旗舰礼盒',
-    promptHint: '主打高客单旗舰文创产品（新中式功夫茶具或桌面雕塑摆件），暖米白石材展台自然柔光商业棚拍，8K高清真实质感',
+    promptHint: '主打旗舰文创产品（新中式功夫茶具或桌面雕塑摆件），暖米白石材展台自然柔光商业棚拍，8K高清真实质感',
   },
   {
     id: 'fridge_magnet',
     label: '立体金属冰箱贴',
     category: '金属冰箱贴 / 徽章',
-    priceTier: '¥49-79 走量爆款',
     promptHint: '博物馆文创店最热销的立体锌合金烤漆鎏金冰箱贴（附精巧可动/流沙细节），干净暖灰石材微距棚拍，清晰金属浮雕质感',
   },
   {
     id: 'silk_scarf_or_bag',
     label: '国风真丝方巾 / 礼袋',
     category: '软文创 · 丝巾/手提袋',
-    priceTier: '¥168-298 礼赠爆款',
     promptHint: '将文物核心纹样优雅转译到高级桑蚕丝真丝方巾与配套文创帆布手提袋上，自然垂坠褶皱与高级布光静物棚拍',
   },
   {
     id: 'gift_box',
     label: '联名精装礼盒套装',
     category: '配套礼盒包装',
-    priceTier: '整套陈列礼盒',
     promptHint: '博物馆联名高端特种纸烫金礼盒包装，半开启状态露出内部定型绒布内托与同源文创主品，顶级商业包装棚拍，严禁乱码文字',
   },
 ];
@@ -238,25 +231,22 @@ export function buildDefaultDnaFromTask(task: DesignTask): ArtifactDnaData {
         id: 'p1',
         name: `${baseName.slice(0, 4)} · 雅器主品`,
         category: task.category || '茶具 / 陶瓷摆件',
-        priceTier: '¥498-898 礼盒级',
         material: baseMat,
-        hook: '忠实延续馆藏器型神韵与主纹样，打造高客单礼赠主打款',
+        hook: '忠实延续馆藏器型神韵与主纹样，适合旗舰礼赠主打款',
         imagePrompt: `严格锚定文物原图「${baseName}」的核心纹样与经典比例，设计高端博物馆联名「${task.category || '文创器物'}」，采用${baseMat}，暖米白天然石材展台自然柔光产品摄影，8K高清微距材质细节，严禁出现任何文字、标签或UI边框`,
       },
       {
         id: 'p2',
         name: `${baseName.slice(0, 4)} · 爆款冰箱贴`,
         category: '金属立体冰箱贴',
-        priceTier: '¥49-79 伴手礼',
         material: '锌合金立体浮雕 + 仿古鎏金 + 矿物烤漆',
-        hook: '博物馆文创店必买走量单品，还原文物精髓且单价亲民',
+        hook: '博物馆文创店人气伴手礼单品，轻巧精致且还原文物精髓',
         imagePrompt: `严格提取文物原图「${baseName}」最具辨识度的主体造型与核心纹样，设计精致的博物馆热销立体金属烤漆鎏金冰箱贴，厚重微浮雕细节与饱满釉彩，浅暖灰石材微距静物商业摄影，严禁任何文字或水印`,
       },
       {
         id: 'p3',
         name: `${baseName.slice(0, 4)} · 掐丝胸针`,
         category: '轻奢配饰 / 胸针耳饰',
-        priceTier: '¥168-328 礼赠',
         material: '925银镀古法金 + 掐丝珐琅 + 天然珍珠点缀',
         hook: '提炼局部核心纹样做减法穿戴设计，兼具东方高级感与日常百搭',
         imagePrompt: `从文物原图「${baseName}」提炼核心几何与瑞兽纹样，设计极具东方高级感的古法金掐丝珐琅胸针配饰，极简几何重构，置放于米白丝绸与洞石展示台上，柔和珠宝微距棚拍，严禁任何文字或水印`,
@@ -265,7 +255,6 @@ export function buildDefaultDnaFromTask(task: DesignTask): ArtifactDnaData {
         id: 'p4',
         name: `${baseName.slice(0, 4)} · 琉璃香器`,
         category: '桌面香插 / 雅玩镇纸',
-        priceTier: '¥228-468 雅玩',
         material: '古法脱蜡半透明琉璃 + 黑胡桃木底座',
         hook: '光影通透的新中式书房雅玩，切中年轻白领情绪疗愈与送礼场景',
         imagePrompt: `以文物原图「${baseName}」的经典轮廓为灵感，设计新中式书房桌面半透明渐变琉璃香插摆件，搭配哑光黑胡桃木底座与一缕淡雅轻烟，东方禅意窗影自然柔光商业棚拍，严禁任何文字或水印`,

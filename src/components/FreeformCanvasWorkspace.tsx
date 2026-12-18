@@ -141,7 +141,26 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed?.nodes) && parsed.nodes.length > 0) {
-          const cachedNodes = parsed.nodes.map((n: CanvasNode) => ({ ...n, loading: false })) as CanvasNode[];
+          const cachedNodes = parsed.nodes.map((n: CanvasNode & { priceTier?: string }) => {
+            const cleaned: CanvasNode = { ...n, loading: false };
+            delete (cleaned as { priceTier?: string }).priceTier;
+            if (cleaned.dna?.proposals) {
+              cleaned.dna = {
+                ...cleaned.dna,
+                proposals: cleaned.dna.proposals.map((p) => {
+                  const cp = { ...p };
+                  delete (cp as { priceTier?: string }).priceTier;
+                  if (cp.hook) {
+                    cp.hook = cp.hook
+                      .replace(/打造高客单礼赠主打款/g, '适合旗舰礼赠主打款')
+                      .replace(/且单价亲民/g, '且轻巧精致');
+                  }
+                  return cp;
+                }),
+              };
+            }
+            return cleaned;
+          }) as CanvasNode[];
           const cachedEdges = (Array.isArray(parsed.edges) ? parsed.edges : []) as CanvasEdge[];
           const seenUrls = new Set(cachedNodes.map((n) => n.imageUrl).filter(Boolean));
           const extraNodes: CanvasNode[] = [];
@@ -724,7 +743,6 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     prompt: string;
     referenceImageUrl: string;
     styleRefImageUrl?: string;
-    priceTier?: string;
     offsetIndex?: number;
     stageHint?: DesignStage;
   }): Promise<CanvasNode | null> => {
@@ -757,7 +775,6 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       width: 300,
       beforeUrl: opts.referenceImageUrl,
       prompt: finalPrompt,
-      priceTier: opts.priceTier,
       loading: true,
       loadingText: `正在生成「${opts.title}」...`,
       pins: [],
@@ -835,7 +852,6 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         role: 'series',
         title: `${(task.artifactName || task.title).slice(0, 8)} · ${item.label}`,
         badge: '系列矩阵',
-        priceTier: item.priceTier,
         prompt: `基于参考文物图「${task.artifactName}」的统一视觉基因、核心纹样与传统配色，设计整套博物馆联名系列中的「${item.label}」：${item.promptHint}`,
         referenceImageUrl: sourceNode.imageUrl,
         offsetIndex: i,
@@ -861,7 +877,6 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         role: 'material',
         title: `${sourceNode.title.slice(0, 10)} · ${mat.name}`,
         badge: mat.name,
-        priceTier: mat.tier,
         prompt: `严格锁死参考图的器型轮廓、视角构图与核心纹样布局保持 100% 不变，仅替换产品本体材质工艺：${mat.promptSuffix}，顶级博物馆文创商业棚拍柔光，8K真实微距肌理`,
         referenceImageUrl: sourceNode.imageUrl,
         offsetIndex: i,
@@ -1247,7 +1262,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     ${dna?.colorPalette?.length ? `<div class="swatches">${dna.colorPalette.map((c) => `<span class="sw"><span class="dot" style="background:${safe(c.hex)}"></span>${safe(c.name)} ${safe(c.hex)}</span>`).join('')}</div>` : ''}
   </div>
   <div class="grid">
-    ${pickedImgs.map((n) => `<div class="card"><img src="${safe(absUrl(n.imageUrl))}" /><div class="cap">${safe(n.title)}</div><div class="sub">${safe(n.badge)}${n.priceTier ? ` · ${safe(n.priceTier)}` : ''}</div></div>`).join('')}
+    ${pickedImgs.map((n) => `<div class="card"><img src="${safe(absUrl(n.imageUrl))}" /><div class="cap">${safe(n.title)}</div><div class="sub">${safe(n.badge)}</div></div>`).join('')}
   </div>
 </div>
 </body>
@@ -2146,7 +2161,6 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                               role: 'concept',
                               title: prop.name,
                               badge: prop.category.slice(0, 8),
-                              priceTier: prop.priceTier,
                               prompt: prop.imagePrompt,
                               referenceImageUrl: srcUrl,
                               offsetIndex: idx,
@@ -2159,9 +2173,11 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                             <span className="font-semibold text-[#1A1D1C] group-hover:text-[#135B56] text-[11.5px]">
                               {prop.name}
                             </span>
-                            <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-[#FAF3E3] text-[#9A712C] font-medium shrink-0">
-                              {prop.priceTier}
-                            </span>
+                            {prop.category && (
+                              <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-[#F4F3EF] text-[#545956] font-medium shrink-0">
+                                {prop.category.split('/')[0].trim().slice(0, 8)}
+                              </span>
+                            )}
                           </div>
                           <div className="text-[10.5px] text-[#6E7370] mt-0.5 line-clamp-2">{prop.hook}</div>
                         </button>
@@ -2299,7 +2315,6 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                                       role: node.role,
                                       title: node.title,
                                       badge: node.badge,
-                                      priceTier: node.priceTier,
                                       prompt: node.prompt!,
                                       referenceImageUrl: node.beforeUrl!,
                                     });
@@ -2357,11 +2372,6 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#135B56] text-white text-[10px] font-semibold shadow-sm">
                           <CheckCircle2 className="w-3 h-3" />
                           终审定稿
-                        </span>
-                      )}
-                      {node.priceTier && (
-                        <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-black/65 backdrop-blur-xs text-[#F6EBD4] text-[10px] font-medium">
-                          {node.priceTier}
                         </span>
                       )}
                     </div>
@@ -2740,7 +2750,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               placeholder={
                 selectedNodes.length >= 2
                   ? '输入混搭想法（如：取图1的龙纹配色，融合图2的极简杯型结构）...'
-                  : '说大白话即可创作（如：把这件文物做成百元伴手礼冰箱贴 / 写一份馆长汇报命名文案）...'
+                  : '说大白话即可创作（如：把这件文物做成馆藏立体冰箱贴 / 写一份馆长汇报命名文案）...'
               }
               className="flex-1 bg-transparent text-xs sm:text-[13px] text-[#1A1D1C] placeholder:text-[#9CA3AF] outline-none"
             />
