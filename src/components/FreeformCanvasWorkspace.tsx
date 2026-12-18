@@ -1248,35 +1248,49 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   };
 
   // ==================== SUPERPOWER 7: CULTURAL NARRATIVE PITCH & FACTORY PROOFING CARD ====================
-  const handleSpawnNarrativeOrProofing = async (mode: 'pitch' | 'proofing') => {
+  const handleSpawnNarrativeOrProofing = async (mode: 'pitch' | 'proofing', retryNodeId?: string) => {
     if (reviewOnlyMode) {
       onNotify('只读审阅模式下不可新建卡片');
       return;
     }
     setOpenMenu('none');
-    const anchor = primarySelected || masterNode || artifactNode;
-    const pos = computeChildPosition(anchor, 0);
-    const nodeId = `node-${mode}-${Date.now()}`;
-    const placeholder: CanvasNode = {
-      id: nodeId,
-      type: mode === 'pitch' ? 'narrative' : 'proofing',
-      role: 'edited',
-      title: mode === 'pitch' ? '文化叙事与馆长提案卡' : '工厂打样工艺说明卡',
-      badge: mode === 'pitch' ? '文化叙事' : '打样工艺单',
-      x: pos.x,
-      y: pos.y,
-      width: 350,
-      loading: true,
-      loadingText: mode === 'pitch' ? 'AI 正在提炼国风命名与文化典故...' : 'AI 正在起草工厂打样工艺标准...',
-    };
-    pushUndoSnapshot(mode === 'pitch' ? '新建文化叙事卡' : '新建打样工艺单');
-    setNodes((prev) => [...prev, placeholder]);
-    if (anchor) {
-      setEdges((prev) => [
-        ...prev,
-        { id: `e-${anchor.id}-${nodeId}`, from: anchor.id, to: nodeId, label: mode === 'pitch' ? '文化叙事' : '打样单' },
-      ]);
+    const anchor = primarySelected?.imageUrl ? primarySelected : masterNode || artifactNode;
+    const nodeId = retryNodeId || `node-${mode}-${Date.now()}`;
+    const loadingText =
+      mode === 'pitch' ? 'AI 正在提炼国风命名与文化典故...' : 'AI 正在起草工厂打样工艺标准...';
+
+    if (retryNodeId) {
+      setNodes((prev) =>
+        prev.map((n) =>
+          n.id === retryNodeId
+            ? { ...n, loading: true, loadingText, errorText: undefined }
+            : n
+        )
+      );
+    } else {
+      const pos = computeChildPosition(anchor, 0);
+      const placeholder: CanvasNode = {
+        id: nodeId,
+        type: mode === 'pitch' ? 'narrative' : 'proofing',
+        role: 'edited',
+        title: mode === 'pitch' ? '文化叙事与馆长提案卡' : '工厂打样工艺说明卡',
+        badge: mode === 'pitch' ? '文化叙事' : '打样工艺单',
+        x: pos.x,
+        y: pos.y,
+        width: 350,
+        loading: true,
+        loadingText,
+      };
+      pushUndoSnapshot(mode === 'pitch' ? '新建文化叙事卡' : '新建打样工艺单');
+      setNodes((prev) => [...prev, placeholder]);
+      if (anchor) {
+        setEdges((prev) => [
+          ...prev,
+          { id: `e-${anchor.id}-${nodeId}`, from: anchor.id, to: nodeId, label: mode === 'pitch' ? '文化叙事' : '打样单' },
+        ]);
+      }
     }
+
     try {
       const res = await api.aiCulturalNarrative({
         taskId: task.id,
@@ -1291,6 +1305,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         modelId: selectedModelId,
         modelVersion: selectedSubModelName || undefined,
       });
+      if (!isMountedRef.current || deletedNodeIdsRef.current.has(nodeId)) return;
       onAiCallCompleted?.();
       setNodes((prev) =>
         prev.map((n) =>
@@ -1299,6 +1314,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 ...n,
                 loading: false,
                 loadingText: undefined,
+                errorText: undefined,
                 narrative: mode === 'pitch' ? (res.payload as unknown as NarrativeCardData) : undefined,
                 proofing: mode === 'proofing' ? (res.payload as unknown as ProofingCardData) : undefined,
               }
@@ -1308,9 +1324,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       setSelectedIds([nodeId]);
       onNotify(mode === 'pitch' ? '已生成文化命名、典故背书与卖点提案卡' : '已生成工厂打样工艺说明卡（尺寸公差请人工复核）');
     } catch (err) {
+      if (!isMountedRef.current || deletedNodeIdsRef.current.has(nodeId)) return;
       const msg = err instanceof Error ? err.message : '生成失败';
       setNodes((prev) =>
-        prev.map((n) => (n.id === nodeId ? { ...n, loading: false, errorText: msg } : n))
+        prev.map((n) => (n.id === nodeId ? { ...n, loading: false, loadingText: undefined, errorText: msg } : n))
       );
       onNotify(`生成失败：${msg}`);
     }
@@ -3027,8 +3044,6 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         <Loader2 className="w-5 h-5 animate-spin" />
                         <span>{node.loadingText}</span>
                       </div>
-                    ) : node.errorText ? (
-                      <div className="py-6 text-center text-[#B91C1C]">{node.errorText}</div>
                     ) : node.narrative ? (
                       <>
                         <div>
@@ -3061,7 +3076,43 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           </div>
                         )}
                       </>
-                    ) : null}
+                    ) : (
+                      <div className="py-5 text-center space-y-2.5">
+                        <div className="text-xs font-semibold text-[#B91C1C]">
+                          {node.errorText ? '文化叙事生成未成功' : '上次生成未完成（已中断）'}
+                        </div>
+                        {node.errorText && (
+                          <div className="text-[10.5px] text-[#6B7280] leading-relaxed">{node.errorText}</div>
+                        )}
+                        {!reviewOnlyMode && (
+                          <div className="flex items-center justify-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleSpawnNarrativeOrProofing('pitch', node.id);
+                              }}
+                              className="px-3 py-1 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-[11px] font-medium cursor-pointer"
+                            >
+                              重新生成
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                pushUndoSnapshot(`删除「${node.title}」`);
+                                deletedNodeIdsRef.current.add(node.id);
+                                setNodes((prev) => prev.filter((x) => x.id !== node.id));
+                                setEdges((prev) => prev.filter((ed) => ed.from !== node.id && ed.to !== node.id));
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-white border border-black/15 hover:border-[#B91C1C] hover:text-[#B91C1C] text-[#545956] text-[11px] cursor-pointer"
+                            >
+                              删除卡片
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -3073,8 +3124,6 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         <Loader2 className="w-5 h-5 animate-spin" />
                         <span>{node.loadingText}</span>
                       </div>
-                    ) : node.errorText ? (
-                      <div className="py-6 text-center text-[#B91C1C]">{node.errorText}</div>
                     ) : node.proofing ? (
                       <>
                         <div className="font-bold text-[#1A1D1C] text-[12.5px]">{node.proofing.title}</div>
@@ -3095,7 +3144,43 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           注：AI 辅助工艺说明不代替工程图纸，尺寸公差须由工艺师与工厂实测确认。
                         </div>
                       </>
-                    ) : null}
+                    ) : (
+                      <div className="py-5 text-center space-y-2.5">
+                        <div className="text-xs font-semibold text-[#B91C1C]">
+                          {node.errorText ? '打样工艺单生成未成功' : '上次生成未完成（已中断）'}
+                        </div>
+                        {node.errorText && (
+                          <div className="text-[10.5px] text-[#6B7280] leading-relaxed">{node.errorText}</div>
+                        )}
+                        {!reviewOnlyMode && (
+                          <div className="flex items-center justify-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleSpawnNarrativeOrProofing('proofing', node.id);
+                              }}
+                              className="px-3 py-1 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-[11px] font-medium cursor-pointer"
+                            >
+                              重新生成
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                pushUndoSnapshot(`删除「${node.title}」`);
+                                deletedNodeIdsRef.current.add(node.id);
+                                setNodes((prev) => prev.filter((x) => x.id !== node.id));
+                                setEdges((prev) => prev.filter((ed) => ed.from !== node.id && ed.to !== node.id));
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-white border border-black/15 hover:border-[#B91C1C] hover:text-[#B91C1C] text-[#545956] text-[11px] cursor-pointer"
+                            >
+                              删除卡片
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 

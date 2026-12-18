@@ -725,7 +725,7 @@ export async function executeLiveArtifactVision({ resolved, imageBuffer, mimeTyp
     `}`;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 45, 45) * 1000);
+  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 105, 105) * 1000);
   try {
     const resp = await fetch(chatUrl, {
       method: 'POST',
@@ -811,7 +811,7 @@ export async function executeLiveArtifactDna({
     `}`;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 45, 45) * 1000);
+  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 105, 105) * 1000);
   try {
     const resp = await fetch(chatUrl, {
       method: 'POST',
@@ -867,42 +867,107 @@ export async function executeLiveCulturalNarrative({
   const promptText =
     mode === 'proofing'
       ? `你是资深博物馆文创打样工艺师。请针对当前定稿方案（项目：${taskTitle}，文物：${dynasty} ${artifactName}，材质：${materials}，关联图稿：${selectedCardTitles.join('、')}）` +
-        `输出可直接交付工厂核对的打样工艺说明（严格 JSON，不要 Markdown）：\n` +
-        `{"title":"打样工艺单标题","dimensions":"建议成品参考尺寸（标注需工程实测复核）","materialSpec":"主材质与配件工艺标准","surfaceCraft":"表面釉色/电镀/描金/印刷工艺与公差控制要点","colorStandard":"Pantone/传统色号核色要求","packagingSpec":"内托/礼盒/刀模与防摔打样要求","qcChecklist":["首样验收核查点1","核查点2","核查点3","核查点4"]}`
+        `输出可直接交付工厂核对的打样工艺说明（严格扁平 JSON，除 qcChecklist 为字符串数组外，其余每个字段值都必须是简明单段中文字符串，严禁嵌套对象或 Markdown）：\n` +
+        `{"title":"打样工艺单标题","dimensions":"建议成品参考尺寸（一句纯中文，标注需工程实测复核）","materialSpec":"主材质与配件工艺标准（一句纯中文）","surfaceCraft":"表面釉色/电镀/描金/印刷工艺与公差控制要点（一句纯中文）","colorStandard":"Pantone/传统色号核色要求（一句纯中文）","packagingSpec":"内托/礼盒/刀模与防摔打样要求（一句纯中文）","qcChecklist":["首样验收核查点1","核查点2","核查点3","核查点4"]}`
       : `你是中国顶级博物馆文创策划总监。请结合图片与文物背景（项目：${taskTitle}，馆藏：${museum} · ${dynasty} ${artifactName}，材质：${materials}，入选展示图：${selectedCardTitles.join('、')}）` +
-        `写一份能让博物馆馆长与消费市场双双心动的文化叙事提案（严格 JSON，不要 Markdown）：\n` +
+        `写一份能让博物馆馆长与消费市场双双心动的文化叙事提案（严格扁平 JSON，严禁嵌套对象或 Markdown）：\n` +
         `{"seriesNames":["雅致国风命名1（附4字副标）","命名2","命名3"],"culturalOrigin":"文物历史出处与文化典故背书（80-130字，严谨雅致）","designTranslation":"造型与纹样的当代转译逻辑（60-100字）","sellingPoints":["核心卖点1","卖点2","卖点3"],"socialCopy":"一段可直接发小红书/公众号的高审美种草文案（80-120字，带3个话题标签）"}`;
 
-  const content = imageBuffer
-    ? [
-        { type: 'text', text: promptText },
-        { type: 'image_url', image_url: { url: `data:${mimeType};base64,${imageBuffer.toString('base64')}` } },
-      ]
-    : promptText;
+  const asPlainText = (val) => {
+    if (val === null || val === undefined) return '';
+    if (typeof val === 'string') return val.trim();
+    if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+    if (Array.isArray(val)) return val.map(asPlainText).filter(Boolean).join('；');
+    if (typeof val === 'object') {
+      return Object.entries(val)
+        .map(([k, v]) => `${k}: ${asPlainText(v)}`)
+        .filter(Boolean)
+        .join('，');
+    }
+    return '';
+  };
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 45, 45) * 1000);
+  const normalizePayload = (rawObj) => {
+    if (mode === 'proofing') {
+      const checklistRaw = Array.isArray(rawObj?.qcChecklist) ? rawObj.qcChecklist : [];
+      return {
+        title: asPlainText(rawObj?.title) || `${artifactName || taskTitle || '文创产品'} · 打样工艺说明单`,
+        dimensions: asPlainText(rawObj?.dimensions) || '按立项尺寸规范执行（需工艺师实测复核）',
+        materialSpec: asPlainText(rawObj?.materialSpec) || materials || '按馆藏主材质工艺要求',
+        surfaceCraft: asPlainText(rawObj?.surfaceCraft) || '表面釉色/金属电镀均匀细腻，纹样清晰无毛刺',
+        colorStandard: asPlainText(rawObj?.colorStandard) || '参照文物标准色卡打色核样',
+        packagingSpec: asPlainText(rawObj?.packagingSpec) || '特种纸天地盖礼盒配定型防震内托，预留 3mm 出血',
+        qcChecklist: checklistRaw.map(asPlainText).filter(Boolean).slice(0, 6),
+      };
+    }
+    return {
+      seriesNames: (Array.isArray(rawObj?.seriesNames) ? rawObj.seriesNames : [])
+        .map(asPlainText)
+        .filter(Boolean)
+        .slice(0, 5),
+      culturalOrigin: asPlainText(rawObj?.culturalOrigin),
+      designTranslation: asPlainText(rawObj?.designTranslation),
+      sellingPoints: (Array.isArray(rawObj?.sellingPoints) ? rawObj.sellingPoints : [])
+        .map(asPlainText)
+        .filter(Boolean)
+        .slice(0, 5),
+      socialCopy: asPlainText(rawObj?.socialCopy),
+    };
+  };
+
+  const runCall = async (useImage, useLowEffort, timeoutMs) => {
+    const content =
+      useImage && imageBuffer
+        ? [
+            { type: 'text', text: promptText },
+            { type: 'image_url', image_url: { url: `data:${mimeType};base64,${imageBuffer.toString('base64')}` } },
+          ]
+        : promptText;
+    const bodyObj = {
+      model: visionModel,
+      messages: [{ role: 'user', content }],
+      temperature: 0.55,
+      max_tokens: 1800,
+    };
+    if (useLowEffort) bodyObj.reasoning_effort = 'low';
+
+    const ctrl = new AbortController();
+    const tm = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const resp = await fetch(chatUrl, {
+        method: 'POST',
+        redirect: 'error',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeKey}` },
+        body: JSON.stringify(bodyObj),
+        signal: ctrl.signal,
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        const err = new Error(data?.error?.message || `文化叙事生成返回 HTTP ${resp.status}`);
+        err.status = resp.status;
+        throw err;
+      }
+      const raw = String(data?.choices?.[0]?.message?.content || '').trim();
+      const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+      const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) throw new Error('模型未返回有效 JSON 内容');
+      return { payload: normalizePayload(JSON.parse(jsonMatch[0])), modelUsed: visionModel };
+    } finally {
+      clearTimeout(tm);
+    }
+  };
+
+  const baseTimeoutMs = Math.max(timeoutSec || 115, 115) * 1000;
   try {
-    const resp = await fetch(chatUrl, {
-      method: 'POST',
-      redirect: 'error',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeKey}` },
-      body: JSON.stringify({
-        model: visionModel,
-        messages: [{ role: 'user', content }],
-        temperature: 0.55,
-      }),
-      signal: controller.signal,
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(data?.error?.message || `文化叙事生成返回 HTTP ${resp.status}`);
-    const raw = String(data?.choices?.[0]?.message?.content || '').trim();
-    const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-    const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) throw new Error('模型未返回有效 JSON 内容');
-    return { payload: JSON.parse(jsonMatch[0]), modelUsed: visionModel };
-  } finally {
-    clearTimeout(timer);
+    return await runCall(Boolean(imageBuffer), true, baseTimeoutMs);
+  } catch (firstErr) {
+    if (firstErr?.status === 400) {
+      return await runCall(Boolean(imageBuffer), false, baseTimeoutMs);
+    }
+    if (imageBuffer) {
+      return await runCall(false, true, 90000);
+    }
+    throw firstErr;
   }
 }
 
