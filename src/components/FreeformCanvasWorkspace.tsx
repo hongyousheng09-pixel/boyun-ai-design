@@ -9,6 +9,8 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCheck,
   Columns2,
   Copy,
@@ -18,6 +20,7 @@ import {
   Film,
   GitBranch,
   Grid,
+  HelpCircle,
   History,
   ImagePlus,
   Layers,
@@ -419,6 +422,17 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const [showQuickArchiveModal, setShowQuickArchiveModal] = useState(false);
   const [quickArchiveTargetId, setQuickArchiveTargetId] = useState<string>(tasks[0]?.id || '');
   const [isDragOverFile, setIsDragOverFile] = useState(false);
+
+  // Interactive Beginner Workflow Guide (auto-advances as designer completes steps; dismissible with × or 不再提示)
+  const [guideVisible, setGuideVisible] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('boyun_canvas_guide_dismissed') !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const [guideManualStep, setGuideManualStep] = useState<number | null>(null);
+  const commandInputRef = useRef<HTMLInputElement | null>(null);
 
   // Sync per-task restricted outbound confirmation from sessionStorage
   useEffect(() => {
@@ -1914,6 +1928,129 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     [nodes]
   );
 
+  // Auto-detecting 6-step beginner workflow coach based on real canvas progress
+  const guideProgress = useMemo(() => {
+    const hasArtifact = Boolean(artifactNode?.imageUrl || task.artifactImage);
+    const hasAnalyzedDna = Boolean(dnaNode?.dna?.analyzedByAi);
+    const hasLineart = nodes.some((n) => n.role === 'lineart' && Boolean(n.imageUrl) && !n.loading);
+    const hasConcept = nodes.some(
+      (n) => (n.role === 'concept' || n.role === 'series') && Boolean(n.imageUrl) && !n.loading
+    );
+    const hasMaster = nodes.some((n) => Boolean(n.isMaster) && Boolean(n.imageUrl));
+    const hasRefined = nodes.some(
+      (n) =>
+        (n.role === 'edited' || n.role === 'material' || n.role === 'pattern') &&
+        Boolean(n.imageUrl) &&
+        !n.loading
+    );
+    const hasDeepened = nodes.some(
+      (n) =>
+        (n.role === 'multiview' || n.role === 'exploded' || n.role === 'packaging' || n.role === 'scene') &&
+        Boolean(n.imageUrl) &&
+        !n.loading
+    ) || nodes.some((n) => n.type === 'proofing' && !n.loading);
+
+    const stepDone = [
+      hasArtifact && (hasAnalyzedDna || hasLineart || hasConcept),
+      hasLineart,
+      hasConcept && hasMaster,
+      hasRefined || totalPinCount > 0,
+      hasDeepened,
+      false,
+    ];
+    const autoStepIdx = stepDone.findIndex((d) => !d);
+    return {
+      hasArtifact,
+      stepDone,
+      autoStepIdx: autoStepIdx === -1 ? 5 : autoStepIdx,
+    };
+  }, [artifactNode, task.artifactImage, dnaNode, nodes, totalPinCount]);
+
+  // Reset manual step override when canvas progress moves forward naturally
+  const prevAutoStepRef = useRef<number>(guideProgress.autoStepIdx);
+  useEffect(() => {
+    if (guideProgress.autoStepIdx > prevAutoStepRef.current) {
+      setGuideManualStep(null);
+    }
+    prevAutoStepRef.current = guideProgress.autoStepIdx;
+  }, [guideProgress.autoStepIdx]);
+
+  const activeGuideIdx = guideManualStep !== null ? guideManualStep : guideProgress.autoStepIdx;
+
+  const guideStepItems = [
+    {
+      title: guideProgress.hasArtifact ? '识图解构文物基因' : '上传文物原型图',
+      desc: guideProgress.hasArtifact
+        ? '文物原图已就位！点「AI 深度识图」拆解核心纹样基因与传统色卡，后续生图会自动锚定。'
+        : '先点击右上角「拖入参考图」或直接把电脑里的文物图片拖进画布开始创作。',
+      ctaLabel: guideProgress.hasArtifact ? (analyzingDna ? '正在识图...' : '立即 AI 深度识图') : '上传文物原图',
+      disabled: analyzingDna || reviewOnlyMode,
+      onAction: () => {
+        if (!guideProgress.hasArtifact) {
+          fileInputRef.current?.click();
+        } else {
+          void handleAnalyzeArtifactDna();
+        }
+      },
+    },
+    {
+      title: '提取白描线稿（可导 SVG / PSD）',
+      desc: '先从文物原图提纯黑白线稿；线稿出图后点卡片右下角「精修/SVG」可直接导给 PS/Procreate 或 Illustrator。',
+      ctaLabel: '一键从原图提线稿',
+      disabled: !artifactNode?.imageUrl || reviewOnlyMode,
+      onAction: () => {
+        if (artifactNode?.imageUrl) {
+          setSelectedIds([artifactNode.id]);
+          void handleExtractLineartOrPattern(artifactNode, 'lineart');
+        }
+      },
+    },
+    {
+      title: '生成概念方案并锁定主基准',
+      desc: '点基因卡下方推荐方向，或在底部输入框直接说大白话出方案；挑出最满意的图点底部「基准 ★」锁定。',
+      ctaLabel: '去底部输入创意想法',
+      disabled: reviewOnlyMode,
+      onAction: () => {
+        if (artifactNode) setSelectedIds([artifactNode.id]);
+        commandInputRef.current?.focus();
+      },
+    },
+    {
+      title: '局部精修 / 材质试穿 / 批注',
+      desc: '双击主方案可「指哪改哪」局部改稿；点底部「材质试衣间」锁器型换材质，或点「批注」扎钉记录修改意见。',
+      ctaLabel: '对主方案指哪改哪',
+      disabled: !(masterNode?.imageUrl || primarySelected?.imageUrl) || reviewOnlyMode,
+      onAction: () => {
+        const target = primarySelected?.imageUrl ? primarySelected : masterNode;
+        if (target?.imageUrl) {
+          setSelectedIds([target.id]);
+          setPointEditModal({ node: target });
+        }
+      },
+    },
+    {
+      title: '展陈深化、三视图与打样工艺单',
+      desc: '选中主方案点底部「展陈与落地」，可一键出同源三视图、爆炸拆分图、配套礼盒、工艺单或进精修排版画布。',
+      ctaLabel: '打开「展陈与落地」菜单',
+      disabled: !(masterNode?.imageUrl || primarySelected?.imageUrl),
+      onAction: () => {
+        const target = primarySelected?.imageUrl ? primarySelected : masterNode;
+        if (target) {
+          setSelectedIds([target.id]);
+          setOpenMenu('scene_land');
+        }
+      },
+    },
+    {
+      title: '沉淀知识库 & 打包送审交付',
+      desc: '点定稿图右上角书签确认沉淀知识库，再点顶部「导出 / 打包」一键下载送审资料包（.ZIP）走线下审批或发厂。',
+      ctaLabel: packingZip ? '正在打包...' : '一键打包送审资料 (.ZIP)',
+      disabled: packingZip,
+      onAction: () => void handleExportReviewZip(),
+    },
+  ];
+  const currentGuideStep = guideStepItems[activeGuideIdx] || guideStepItems[0];
+
   return (
     <div
       className="h-full w-full flex flex-col bg-[#F4F3EF] relative overflow-hidden select-none"
@@ -2157,6 +2294,110 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           </div>
         </div>
 
+        {/* Non-Intrusive Auto-Advancing Beginner Workflow Coach Card (dismissible via × or 不再提示) */}
+        {guideVisible && !reviewOnlyMode && (
+          <div
+            data-canvas-ui="true"
+            className="absolute top-[52px] left-3.5 z-20 w-[288px] rounded-2xl bg-white/95 backdrop-blur-md border border-[#135B56]/20 shadow-[0_10px_30px_rgba(26,29,28,0.1)] p-3.5 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="px-1.5 py-0.5 rounded-md bg-[#E9F3F1] text-[#135B56] text-[10px] font-bold shrink-0">
+                  新手引导 {activeGuideIdx + 1}/6
+                </span>
+                {guideProgress.stepDone[activeGuideIdx] && (
+                  <span className="text-[10px] text-[#10B981] font-semibold">✓ 已完成</span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGuideVisible(false);
+                    try {
+                      localStorage.setItem('boyun_canvas_guide_dismissed', '1');
+                    } catch {
+                      // ignore
+                    }
+                    onNotify('已关闭新手引导，随时可点右上角「?」重新打开');
+                  }}
+                  className="text-[10.5px] text-[#868B87] hover:text-[#1A1D1C] cursor-pointer"
+                >
+                  不再提示
+                </button>
+                <button
+                  type="button"
+                  title="暂时关闭引导"
+                  onClick={() => setGuideVisible(false)}
+                  className="p-0.5 rounded hover:bg-black/5 text-[#868B87] hover:text-[#1A1D1C] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Clickable 6-step progress segments */}
+            <div className="grid grid-cols-6 gap-1">
+              {guideStepItems.map((st, i) => {
+                const isDone = guideProgress.stepDone[i];
+                const isCur = i === activeGuideIdx;
+                return (
+                  <button
+                    key={st.title}
+                    type="button"
+                    title={`第 ${i + 1} 步：${st.title}`}
+                    onClick={() => setGuideManualStep(i)}
+                    className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                      isCur
+                        ? 'bg-[#135B56]'
+                        : isDone
+                          ? 'bg-[#135B56]/45 hover:bg-[#135B56]/70'
+                          : 'bg-black/10 hover:bg-black/20'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+
+            <div>
+              <div className="text-xs font-bold text-[#1A1D1C]">{currentGuideStep.title}</div>
+              <p className="text-[11px] text-[#545956] leading-relaxed mt-1">{currentGuideStep.desc}</p>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <button
+                type="button"
+                disabled={currentGuideStep.disabled}
+                onClick={currentGuideStep.onAction}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-45 transition-colors"
+              >
+                <Sparkles className="w-3 h-3" />
+                {currentGuideStep.ctaLabel}
+              </button>
+              <div className="inline-flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={activeGuideIdx === 0}
+                  title="上一步提示"
+                  onClick={() => setGuideManualStep(Math.max(0, activeGuideIdx - 1))}
+                  className="p-1 rounded-lg hover:bg-black/5 text-[#545956] disabled:opacity-30 cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={activeGuideIdx === guideStepItems.length - 1}
+                  title="下一步提示"
+                  onClick={() => setGuideManualStep(Math.min(guideStepItems.length - 1, activeGuideIdx + 1))}
+                  className="p-1 rounded-lg hover:bg-black/5 text-[#545956] disabled:opacity-30 cursor-pointer"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Always-Visible Top-Right Undo/Redo, Zoom & Fit Controls */}
         <div
           data-canvas-ui="true"
@@ -2237,6 +2478,29 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               {edgeMode === 'focus' ? '聚焦线' : edgeMode === 'all' ? '全连线' : '无连线'}
             </span>
           </button>
+          {!reviewOnlyMode && (
+            <button
+              type="button"
+              title={guideVisible ? '收起新手流程引导' : '打开新手流程引导'}
+              onClick={() => {
+                const next = !guideVisible;
+                setGuideVisible(next);
+                if (next) {
+                  setGuideManualStep(null);
+                  try {
+                    localStorage.removeItem('boyun_canvas_guide_dismissed');
+                  } catch {
+                    // ignore
+                  }
+                }
+              }}
+              className={`w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
+                guideVisible ? 'bg-[#E9F3F1] text-[#135B56]' : 'hover:bg-black/5 text-[#545956]'
+              }`}
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         {/* Pin mode active banner */}
@@ -3295,6 +3559,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             </div>
 
             <input
+              ref={commandInputRef}
               type="text"
               value={commandInput}
               onChange={(e) => setCommandInput(e.target.value)}
