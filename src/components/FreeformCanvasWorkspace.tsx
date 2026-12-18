@@ -139,7 +139,8 @@ interface FreeformCanvasWorkspaceProps {
   onNotify: (msg: string) => void;
 }
 
-type OpenMenu = 'none' | 'pattern' | 'material' | 'scene_land';
+type OpenMenu = 'none' | 'pattern' | 'material' | 'scene_land' | 'tidy';
+type TidyLayoutMode = 'stage' | 'tree' | 'grid';
 
 export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = ({
   task,
@@ -396,7 +397,19 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const [dimensionModalNode, setDimensionModalNode] = useState<CanvasNode | null>(null);
   const [layoutModalNode, setLayoutModalNode] = useState<CanvasNode | null>(null);
   const [studioModal, setStudioModal] = useState<'none' | 'typography' | '3d' | 'video'>('none');
-  const [edgeMode, setEdgeMode] = useState<'focus' | 'all' | 'hidden'>('focus');
+  const [edgeMode, setEdgeMode] = useState<'focus' | 'all' | 'hidden'>(() => {
+    try {
+      const saved = localStorage.getItem('boyun_canvas_edge_mode');
+      if (saved === 'focus' || saved === 'all' || saved === 'hidden') return saved;
+    } catch {
+      // ignore
+    }
+    return 'focus';
+  });
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const [stageSections, setStageSections] = useState<
+    { id: string; label: string; count: number; x: number; y: number; w: number; h: number; bg: string; border: string; accent: string }[]
+  >([]);
   const [inspectNodeDraft, setInspectNodeDraft] = useState<{
     node: CanvasNode;
     title: string;
@@ -753,20 +766,52 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 
   // Auto-fit canvas neatly right when opening a project
   useEffect(() => {
+    setStageSections([]);
     const raf = requestAnimationFrame(() => handleFitAll());
     return () => cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [task.id]);
 
-  const handleTidySelectedOrAll = (selectedOnly = false) => {
-    const targets = selectedOnly && selectedIds.length >= 2 ? selectedIds : nodes.map((n) => n.id);
-    if (targets.length === 0) return;
-    pushUndoSnapshot(selectedOnly && selectedIds.length >= 2 ? '对齐所选卡片' : '整理全部卡片');
-    const targetNodes = nodes.filter((n) => targets.includes(n.id));
-    const startX = selectedOnly && selectedIds.length >= 2 ? Math.min(...targetNodes.map((n) => n.x)) : 60;
-    const startY = selectedOnly && selectedIds.length >= 2 ? Math.min(...targetNodes.map((n) => n.y)) : 80;
+  const getNodeStageKey = (n: CanvasNode): '01_source' | '02_lineart' | '03_concept' | '04_views' | '05_proofing' => {
+    if (n.type === 'artifact' || n.type === 'dna' || n.badge === '上传参考' || n.title.startsWith('上传参考')) {
+      return '01_source';
+    }
+    if (n.role === 'lineart' || n.role === 'pattern' || /线稿|纹样|样机/.test(n.badge)) {
+      return '02_lineart';
+    }
+    if (n.type === 'proofing' || n.type === 'narrative' || /打样图|工艺单|文化叙事/.test(n.badge) || /工程打样图/.test(n.title)) {
+      return '05_proofing';
+    }
+    if (
+      n.role === 'multiview' ||
+      n.role === 'exploded' ||
+      n.role === 'packaging' ||
+      n.role === 'scene' ||
+      /multiview|三视图|拆分|爆炸|礼盒|展陈|实拍/i.test(n.badge)
+    ) {
+      return '04_views';
+    }
+    return '03_concept';
+  };
 
-    // Measure exact rendered dimensions divided by current zoom so tall DNA cards NEVER overlap lower rows!
+  const handleTidySelectedOrAll = (selectedOnly = false, mode: TidyLayoutMode = 'stage') => {
+    setOpenMenu('none');
+    const isSubset = selectedOnly && selectedIds.length >= 2;
+    const targets = isSubset ? selectedIds : nodes.map((n) => n.id);
+    if (targets.length === 0) return;
+    pushUndoSnapshot(
+      isSubset
+        ? '对齐所选卡片'
+        : mode === 'stage'
+          ? '按阶段分列整理画布'
+          : mode === 'tree'
+            ? '按父子脉络整理画布'
+            : '按紧凑网格整理画布'
+    );
+    const targetNodes = nodes.filter((n) => targets.includes(n.id));
+    const startX = isSubset ? Math.min(...targetNodes.map((n) => n.x)) : 64;
+    const startY = isSubset ? Math.min(...targetNodes.map((n) => n.y)) : 88;
+
     const curZoom = zoomRef.current || 1;
     const getRealSize = (n: CanvasNode) => {
       const el = viewportRef.current?.querySelector(`[data-node-id="${n.id}"]`) as HTMLElement | null;
@@ -774,46 +819,192 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         const rect = el.getBoundingClientRect();
         return {
           w: Math.max(n.width, Math.ceil(rect.width / curZoom)),
-          h: Math.max(260, Math.ceil(rect.height / curZoom)),
+          h: Math.max(240, Math.ceil(rect.height / curZoom)),
         };
       }
       return {
         w: n.width,
-        h: n.type === 'dna' ? 840 : n.type === 'narrative' || n.type === 'proofing' ? 500 : 400,
+        h: n.type === 'dna' ? 840 : n.type === 'narrative' || n.type === 'proofing' ? 560 : 400,
       };
     };
 
-    const cols = Math.min(4, Math.max(2, targetNodes.length));
-    const colGap = 56;
-    const rowGap = 56;
-    const colWidths = new Array<number>(cols).fill(300);
-    targetNodes.forEach((n, i) => {
-      const c = i % cols;
-      colWidths[c] = Math.max(colWidths[c], getRealSize(n).w);
-    });
-    const colX: number[] = [];
-    let curX = startX;
-    for (let c = 0; c < cols; c++) {
-      colX.push(curX);
-      curX += colWidths[c] + colGap;
-    }
-
-    // Track independent bottom Y per column (true masonry packing — zero overlap!)
-    const colY = new Array<number>(cols).fill(startY);
     const posMap = new Map<string, { x: number; y: number }>();
-
+    const nextSections: typeof stageSections = [];
     let maxX = startX;
     let maxY = startY;
-    targetNodes.forEach((n, i) => {
-      const c = i % cols;
-      const sz = getRealSize(n);
-      const nx = colX[c];
-      const ny = colY[c];
-      posMap.set(n.id, { x: nx, y: ny });
-      colY[c] += sz.h + rowGap;
-      maxX = Math.max(maxX, nx + sz.w);
-      maxY = Math.max(maxY, ny + sz.h);
-    });
+
+    if (!isSubset && mode === 'stage') {
+      // 5 clean Figma-style left-to-right design workflow swimlane columns!
+      const STAGE_DEFS: {
+        key: ReturnType<typeof getNodeStageKey>;
+        label: string;
+        bg: string;
+        border: string;
+        accent: string;
+      }[] = [
+        { key: '01_source', label: '01 文物与基因', bg: 'rgba(244, 240, 232, 0.72)', border: 'rgba(138, 121, 93, 0.22)', accent: '#6B5B45' },
+        { key: '02_lineart', label: '02 线稿与纹样', bg: 'rgba(238, 242, 246, 0.72)', border: 'rgba(71, 85, 105, 0.2)', accent: '#334155' },
+        { key: '03_concept', label: '03 创意与方案', bg: 'rgba(233, 243, 241, 0.68)', border: 'rgba(19, 91, 86, 0.22)', accent: '#135B56' },
+        { key: '04_views', label: '04 三视图与展陈', bg: 'rgba(251, 245, 232, 0.72)', border: 'rgba(181, 142, 73, 0.25)', accent: '#9A6E26' },
+        { key: '05_proofing', label: '05 打样与提案', bg: 'rgba(239, 239, 248, 0.72)', border: 'rgba(91, 82, 163, 0.2)', accent: '#4C4391' },
+      ];
+      const padX = 22;
+      const padTop = 52;
+      const padBot = 24;
+      const rowGap = 28;
+      const colGap = 68;
+      let curX = startX;
+
+      for (const st of STAGE_DEFS) {
+        const list = targetNodes
+          .filter((n) => getNodeStageKey(n) === st.key)
+          .sort((a, b) => {
+            if (a.type === 'artifact') return -1;
+            if (b.type === 'artifact') return 1;
+            if (a.isMaster) return -1;
+            if (b.isMaster) return 1;
+            return (a.y - b.y) || (a.x - b.x);
+          });
+        if (list.length === 0) continue;
+        // If a stage has >= 5 cards, wrap neatly into 2 balanced sub-columns inside the same section frame!
+        const subCols = list.length >= 5 ? 2 : 1;
+        const subGap = 24;
+        const subW = new Array<number>(subCols).fill(300);
+        list.forEach((n, idx) => {
+          const sc = idx % subCols;
+          subW[sc] = Math.max(subW[sc], getRealSize(n).w);
+        });
+        const subY = new Array<number>(subCols).fill(startY + padTop);
+        const subX: number[] = [];
+        let sx = curX + padX;
+        for (let sc = 0; sc < subCols; sc++) {
+          subX.push(sx);
+          sx += subW[sc] + subGap;
+        }
+        list.forEach((n, idx) => {
+          const sz = getRealSize(n);
+          // Pick shortest sub-column for balanced vertical balance
+          let bestSc = idx % subCols;
+          if (subCols > 1) {
+            bestSc = subY[0] <= subY[1] ? 0 : 1;
+          }
+          posMap.set(n.id, { x: subX[bestSc], y: subY[bestSc] });
+          subY[bestSc] += sz.h + rowGap;
+        });
+        const secW = subW.reduce((a, b) => a + b, 0) + (subCols - 1) * subGap + padX * 2;
+        const secH = Math.max(...subY) - rowGap - startY + padBot;
+        nextSections.push({
+          id: st.key,
+          label: st.label,
+          count: list.length,
+          x: curX,
+          y: startY,
+          w: secW,
+          h: secH,
+          bg: st.bg,
+          border: st.border,
+          accent: st.accent,
+        });
+        maxX = Math.max(maxX, curX + secW);
+        maxY = Math.max(maxY, startY + secH);
+        curX += secW + colGap;
+      }
+      setStageSections(nextSections);
+    } else if (!isSubset && mode === 'tree') {
+      // Hierarchical left-to-right mindmap tree layout (zero backward edges, barycenter-sorted to minimize crossings!)
+      const idSet = new Set(targetNodes.map((n) => n.id));
+      const inDeg = new Map<string, number>();
+      const childrenOf = new Map<string, string[]>();
+      const parentOf = new Map<string, string>();
+      targetNodes.forEach((n) => {
+        inDeg.set(n.id, 0);
+        childrenOf.set(n.id, []);
+      });
+      edges.forEach((e) => {
+        if (!idSet.has(e.from) || !idSet.has(e.to) || e.from === e.to) return;
+        inDeg.set(e.to, (inDeg.get(e.to) || 0) + 1);
+        childrenOf.get(e.from)!.push(e.to);
+        if (!parentOf.has(e.to)) parentOf.set(e.to, e.from);
+      });
+      const depth = new Map<string, number>();
+      const queue: string[] = [];
+      targetNodes
+        .filter((n) => (inDeg.get(n.id) || 0) === 0)
+        .sort((a, b) => (a.type === 'artifact' ? -1 : b.type === 'artifact' ? 1 : a.y - b.y))
+        .forEach((n) => {
+          depth.set(n.id, 0);
+          queue.push(n.id);
+        });
+      while (queue.length > 0) {
+        const u = queue.shift()!;
+        const du = depth.get(u) || 0;
+        for (const v of childrenOf.get(u) || []) {
+          if (!depth.has(v)) {
+            depth.set(v, du + 1);
+            queue.push(v);
+          }
+        }
+      }
+      targetNodes.forEach((n) => {
+        if (!depth.has(n.id)) depth.set(n.id, 0);
+      });
+      const maxD = Math.max(0, ...Array.from(depth.values()));
+      const colGap = 110;
+      const rowGap = 28;
+      let curX = startX;
+      for (let d = 0; d <= maxD; d++) {
+        const colNodes = targetNodes
+          .filter((n) => depth.get(n.id) === d)
+          .sort((a, b) => {
+            const pa = parentOf.get(a.id);
+            const pb = parentOf.get(b.id);
+            const ya = pa && posMap.has(pa) ? posMap.get(pa)!.y : a.y;
+            const yb = pb && posMap.has(pb) ? posMap.get(pb)!.y : b.y;
+            return ya - yb || (a.isMaster ? -1 : b.isMaster ? 1 : a.y - b.y);
+          });
+        if (colNodes.length === 0) continue;
+        const colW = Math.max(300, ...colNodes.map((n) => getRealSize(n).w));
+        let curY = startY;
+        for (const n of colNodes) {
+          const sz = getRealSize(n);
+          posMap.set(n.id, { x: curX, y: curY });
+          curY += sz.h + rowGap;
+          maxY = Math.max(maxY, curY - rowGap);
+        }
+        maxX = Math.max(maxX, curX + colW);
+        curX += colW + colGap;
+      }
+      setStageSections([]);
+    } else {
+      // Compact masonry grid
+      const cols = Math.min(4, Math.max(2, targetNodes.length));
+      const colGap = 40;
+      const rowGap = 32;
+      const colWidths = new Array<number>(cols).fill(300);
+      targetNodes.forEach((n, i) => {
+        const c = i % cols;
+        colWidths[c] = Math.max(colWidths[c], getRealSize(n).w);
+      });
+      const colX: number[] = [];
+      let curX = startX;
+      for (let c = 0; c < cols; c++) {
+        colX.push(curX);
+        curX += colWidths[c] + colGap;
+      }
+      const colY = new Array<number>(cols).fill(startY);
+      targetNodes.forEach((n) => {
+        let bestC = 0;
+        for (let c = 1; c < cols; c++) {
+          if (colY[c] < colY[bestC]) bestC = c;
+        }
+        const sz = getRealSize(n);
+        posMap.set(n.id, { x: colX[bestC], y: colY[bestC] });
+        colY[bestC] += sz.h + rowGap;
+        maxX = Math.max(maxX, colX[bestC] + sz.w);
+        maxY = Math.max(maxY, colY[bestC] - rowGap);
+      });
+      if (!isSubset) setStageSections([]);
+    }
 
     setNodes((prev) =>
       prev.map((n) => {
@@ -822,32 +1013,36 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       })
     );
 
-    // Keep camera smoothly centered right on the tidied cards (or focused card) so viewport NEVER jumps away!
+    // For full-canvas tidy, smoothly fit the entire clean layout into view; for subset align, stay on subset!
     const vp = viewportRef.current;
     if (vp) {
-      const focusNode = primarySelected && posMap.has(primarySelected.id) ? primarySelected : null;
-      if (focusNode && selectedIds.length === 1) {
-        const fp = posMap.get(focusNode.id)!;
-        const fsz = getRealSize(focusNode);
-        const nextPanX = Math.round(vp.clientWidth / 2 - (fp.x + fsz.w / 2) * curZoom);
-        const nextPanY = Math.round((vp.clientHeight - 90) / 2 - (fp.y + fsz.h / 2) * curZoom);
-        panRef.current = { x: nextPanX, y: nextPanY };
-        setPan({ x: nextPanX, y: nextPanY });
-      } else {
-        const contentW = Math.max(400, maxX - startX + 64);
-        const contentH = Math.max(320, maxY - startY + 64);
-        const vpW = vp.clientWidth;
-        const vpH = Math.max(260, vp.clientHeight - 130);
-        const nextZoom = Number(Math.max(0.32, Math.min(1.0, Math.min(vpW / contentW, vpH / contentH))).toFixed(2));
-        const nextPanX = Math.round((vpW - contentW * nextZoom) / 2 - (startX - 32) * nextZoom);
-        const nextPanY = Math.round(48 + (vpH - contentH * nextZoom) / 2 - (startY - 32) * nextZoom);
-        zoomRef.current = nextZoom;
-        panRef.current = { x: nextPanX, y: nextPanY };
-        setZoom(nextZoom);
-        setPan({ x: nextPanX, y: nextPanY });
-      }
+      const contentW = Math.max(480, maxX - startX + 80);
+      const contentH = Math.max(360, maxY - startY + 80);
+      const vpW = vp.clientWidth;
+      const vpH = Math.max(280, vp.clientHeight - 135);
+      const nextZoom = Number(Math.max(0.26, Math.min(0.95, Math.min(vpW / contentW, vpH / contentH))).toFixed(2));
+      const nextPanX = Math.round((vpW - contentW * nextZoom) / 2 - (startX - 40) * nextZoom);
+      const nextPanY = Math.round(50 + (vpH - contentH * nextZoom) / 2 - (startY - 40) * nextZoom);
+      zoomRef.current = nextZoom;
+      panRef.current = { x: nextPanX, y: nextPanY };
+      setZoom(nextZoom);
+      setPan({ x: nextPanX, y: nextPanY });
     }
-    onNotify('已按实际高度防重叠排布，并锁定当前视角');
+    if (!isSubset) {
+      if (mode === 'stage' && edgeMode === 'all') {
+        setEdgeMode('focus');
+        try { localStorage.setItem('boyun_canvas_edge_mode', 'focus'); } catch { /* ignore */ }
+      }
+      onNotify(
+        mode === 'stage'
+          ? '已按「文物→线稿→方案→三视图展陈→打样」5 阶段分列排布，悬停或选中卡片即可查看连线'
+          : mode === 'tree'
+            ? '已按父子创作脉络从左到右展开，减少连线交叉'
+            : '已按实际高度紧凑网格排布'
+      );
+    } else {
+      onNotify('已对齐所选卡片');
+    }
   };
 
   // ==================== SUPERPOWER 1: AI ARTIFACT DNA DECONSTRUCTION ====================
@@ -2600,20 +2795,72 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             <Expand className="w-3.5 h-3.5" />
             <span>全景</span>
           </button>
+          <div className="relative">
+            <button
+              type="button"
+              title="选择画布整理排布方式"
+              onClick={() => setOpenMenu((m) => (m === 'tidy' ? 'none' : 'tidy'))}
+              className={`px-2 h-7 rounded-lg flex items-center gap-1 cursor-pointer transition-colors ${
+                openMenu === 'tidy' ? 'bg-[#E9F3F1] text-[#135B56] font-medium' : 'hover:bg-black/5'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">整理</span>
+              <ChevronDown className="w-3 h-3 opacity-60" />
+            </button>
+            {openMenu === 'tidy' && (
+              <div className="absolute right-0 top-9 w-[225px] rounded-2xl bg-white shadow-2xl border border-black/10 p-1.5 space-y-0.5 z-50">
+                <button
+                  type="button"
+                  onClick={() => handleTidySelectedOrAll(false, 'stage')}
+                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#E9F3F1] cursor-pointer"
+                >
+                  <div className="text-xs font-semibold text-[#135B56]">按阶段分列（推荐）</div>
+                  <div className="text-[10px] text-[#6E7370]">文物→线稿→方案→三视图→打样</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleTidySelectedOrAll(false, 'tree')}
+                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#F4F3EF] cursor-pointer"
+                >
+                  <div className="text-xs font-semibold text-[#1A1D1C]">按父子脉络展开</div>
+                  <div className="text-[10px] text-[#6E7370]">思维导图式左→右树状防交叉</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleTidySelectedOrAll(false, 'grid')}
+                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#F4F3EF] cursor-pointer"
+                >
+                  <div className="text-xs font-semibold text-[#1A1D1C]">紧凑网格平铺</div>
+                  <div className="text-[10px] text-[#6E7370]">按实际高度瀑布流并排对比</div>
+                </button>
+                {stageSections.length > 0 && (
+                  <>
+                    <div className="my-1 border-t border-black/[0.06]" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStageSections([]);
+                        setOpenMenu('none');
+                      }}
+                      className="w-full text-left px-3 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-[11px] text-[#6E7370] cursor-pointer"
+                    >
+                      隐藏阶段分组背景框
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
           <button
             type="button"
-            title="一键整齐排布所有卡片"
-            onClick={() => handleTidySelectedOrAll(false)}
-            className="px-2 h-7 rounded-lg hover:bg-black/5 flex items-center gap-1 cursor-pointer"
-          >
-            <LayoutGrid className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">整理</span>
-          </button>
-          <button
-            type="button"
-            title="切换连线显示：聚焦选中 / 显示全部 / 隐藏连线"
+            title="切换连线显示：悬停/选中时显示 / 全部显示 / 隐藏连线"
             onClick={() =>
-              setEdgeMode((m) => (m === 'focus' ? 'all' : m === 'all' ? 'hidden' : 'focus'))
+              setEdgeMode((m) => {
+                const next = m === 'focus' ? 'hidden' : m === 'hidden' ? 'all' : 'focus';
+                try { localStorage.setItem('boyun_canvas_edge_mode', next); } catch { /* ignore */ }
+                return next;
+              })
             }
             className={`px-2 h-7 rounded-lg flex items-center gap-1 cursor-pointer transition-colors ${
               edgeMode === 'hidden'
@@ -2686,76 +2933,119 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           }}
           className="absolute inset-0 pointer-events-none"
         >
-          {/* Smart 4-Port SVG Bezier Connection Lineage Curves (focus/all/hidden declutter modes) */}
+          {/* Figma-Style Stage Swimlane Section Backdrops (rendered when organized by stage) */}
+          {stageSections.map((sec) => (
+            <div
+              key={sec.id}
+              style={{
+                left: sec.x,
+                top: sec.y,
+                width: sec.w,
+                height: sec.h,
+                backgroundColor: sec.bg,
+                borderColor: sec.border,
+              }}
+              className="absolute rounded-[24px] border pointer-events-none"
+            >
+              <div className="px-5 pt-3.5 flex items-center gap-2">
+                <span
+                  style={{ color: sec.accent }}
+                  className="text-xs font-bold tracking-wide"
+                >
+                  {sec.label}
+                </span>
+                <span
+                  style={{ color: sec.accent, borderColor: sec.border }}
+                  className="px-1.5 py-0.5 rounded-full bg-white/80 border text-[10px] font-mono font-semibold leading-none"
+                >
+                  {sec.count}
+                </span>
+              </div>
+            </div>
+          ))}
+
+          {/* Clean Orthogonal Elbow / Gutter-Routed SVG Lineage Connectors (hover/select focus hides clutter!) */}
           {edgeMode !== 'hidden' && (
           <svg
-            width="6000"
-            height="6000"
+            width="8000"
+            height="8000"
             className="absolute top-0 left-0 overflow-visible pointer-events-none"
           >
-            {edges.map((edge) => {
+            {edges.map((edge, edgeIdx) => {
               const fromNode = nodes.find((n) => n.id === edge.from);
               const toNode = nodes.find((n) => n.id === edge.to);
               if (!fromNode || !toNode) return null;
-              const fH = fromNode.type === 'dna' ? 740 : fromNode.type === 'narrative' || fromNode.type === 'proofing' ? 440 : 375;
-              const tH = toNode.type === 'dna' ? 740 : toNode.type === 'narrative' || toNode.type === 'proofing' ? 440 : 375;
+
+              const activeSet = hoveredNodeId
+                ? new Set([hoveredNodeId])
+                : new Set(selectedIds);
+              const isHighlighted = activeSet.has(edge.from) || activeSet.has(edge.to);
+              // In focus mode, completely hide unrelated edges so 15+ cards NEVER look like spaghetti!
+              if (edgeMode === 'focus' && !isHighlighted) return null;
+
+              const fH = fromNode.type === 'dna' ? 740 : fromNode.type === 'narrative' || fromNode.type === 'proofing' ? 520 : 375;
+              const tH = toNode.type === 'dna' ? 740 : toNode.type === 'narrative' || toNode.type === 'proofing' ? 520 : 375;
               const fCx = fromNode.x + fromNode.width / 2;
               const fCy = fromNode.y + fH / 2;
               const tCx = toNode.x + toNode.width / 2;
               const tCy = toNode.y + tH / 2;
               const dx = tCx - fCx;
               const dy = tCy - fCy;
+              const laneOffset = ((edgeIdx % 5) - 2) * 8;
 
               let x1: number, y1: number, x2: number, y2: number, path: string;
-              if (Math.abs(dx) >= Math.abs(dy) * 0.85) {
-                if (dx >= 0) {
-                  x1 = fromNode.x + fromNode.width;
-                  y1 = fromNode.y + Math.min(180, fH * 0.45);
-                  x2 = toNode.x;
-                  y2 = toNode.y + Math.min(180, tH * 0.45);
+              let labelX: number, labelY: number;
+
+              if (Math.abs(dx) >= 120) {
+                const goRight = dx >= 0;
+                x1 = goRight ? fromNode.x + fromNode.width : fromNode.x;
+                y1 = fromNode.y + Math.min(120, fH * 0.35);
+                x2 = goRight ? toNode.x : toNode.x + toNode.width;
+                y2 = toNode.y + Math.min(120, tH * 0.35);
+                // Smooth rounded orthogonal elbow routed neatly through the column gutter
+                const midX = (x1 + x2) / 2 + laneOffset;
+                const r = Math.min(14, Math.abs(midX - x1) / 2, Math.abs(x2 - midX) / 2, Math.abs(y2 - y1) / 2);
+                const sy = y2 >= y1 ? 1 : -1;
+                const sx = goRight ? 1 : -1;
+                if (r >= 3) {
+                  path =
+                    `M ${x1} ${y1} ` +
+                    `L ${midX - sx * r} ${y1} ` +
+                    `Q ${midX} ${y1} ${midX} ${y1 + sy * r} ` +
+                    `L ${midX} ${y2 - sy * r} ` +
+                    `Q ${midX} ${y2} ${midX + sx * r} ${y2} ` +
+                    `L ${x2} ${y2}`;
                 } else {
-                  x1 = fromNode.x;
-                  y1 = fromNode.y + Math.min(180, fH * 0.45);
-                  x2 = toNode.x + toNode.width;
-                  y2 = toNode.y + Math.min(180, tH * 0.45);
+                  path = `M ${x1} ${y1} L ${x2} ${y2}`;
                 }
-                const bend = Math.max(48, Math.min(160, Math.abs(x2 - x1) * 0.42));
-                const dir = dx >= 0 ? 1 : -1;
-                path = `M ${x1} ${y1} C ${x1 + bend * dir} ${y1}, ${x2 - bend * dir} ${y2}, ${x2} ${y2}`;
+                labelX = midX;
+                labelY = (y1 + y2) / 2;
               } else {
-                if (dy >= 0) {
-                  x1 = fCx;
-                  y1 = fromNode.y + fH;
-                  x2 = tCx;
-                  y2 = toNode.y;
-                } else {
-                  x1 = fCx;
-                  y1 = fromNode.y;
-                  x2 = tCx;
-                  y2 = toNode.y + tH;
-                }
-                const bend = Math.max(40, Math.min(140, Math.abs(y2 - y1) * 0.45));
-                const dir = dy >= 0 ? 1 : -1;
-                path = `M ${x1} ${y1} C ${x1} ${y1 + bend * dir}, ${x2} ${y2 - bend * dir}, ${x2} ${y2}`;
+                const goDown = dy >= 0;
+                x1 = fCx + laneOffset;
+                y1 = goDown ? fromNode.y + fH : fromNode.y;
+                x2 = tCx + laneOffset;
+                y2 = goDown ? toNode.y : toNode.y + tH;
+                const midY = (y1 + y2) / 2;
+                path = `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`;
+                labelX = (x1 + x2) / 2;
+                labelY = midY;
               }
 
-              const isHighlighted = selectedIds.includes(edge.from) || selectedIds.includes(edge.to);
-              const isFocusMuted = edgeMode === 'focus' && !isHighlighted;
-              const showLabel = Boolean(edge.label) && (edgeMode === 'all' || isHighlighted);
-              const midX = (x1 + x2) / 2;
-              const midY = (y1 + y2) / 2;
+              const showLabel = Boolean(edge.label) && isHighlighted;
               return (
-                <g key={edge.id} style={{ opacity: isFocusMuted ? 0.28 : 1 }}>
+                <g key={edge.id} style={{ opacity: isHighlighted ? 0.92 : 0.32 }}>
                   <path
                     d={path}
                     fill="none"
-                    stroke={isHighlighted ? '#135B56' : '#B8B1A4'}
-                    strokeWidth={isHighlighted ? 2.5 : isFocusMuted ? 1.25 : 1.7}
+                    stroke={isHighlighted ? '#135B56' : '#A8A29E'}
+                    strokeWidth={isHighlighted ? 2.2 : 1.35}
                     strokeDasharray={edge.label === '混搭参考' ? '6 4' : undefined}
                   />
-                  <circle cx={x2} cy={y2} r={isHighlighted ? 4.2 : 3} fill={isHighlighted ? '#135B56' : '#B5AFA3'} />
+                  <circle cx={x1} cy={y1} r={isHighlighted ? 3.2 : 2.2} fill={isHighlighted ? '#135B56' : '#A8A29E'} />
+                  <circle cx={x2} cy={y2} r={isHighlighted ? 4 : 2.8} fill={isHighlighted ? '#135B56' : '#A8A29E'} />
                   {showLabel && edge.label && (
-                    <g transform={`translate(${midX}, ${midY})`}>
+                    <g transform={`translate(${labelX}, ${labelY})`}>
                       <rect
                         x={-36}
                         y={-11}
@@ -2829,6 +3119,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 data-node-id={node.id}
                 onClick={toggleSelect}
                 onPointerDown={startDragNode}
+                onMouseEnter={() => setHoveredNodeId(node.id)}
+                onMouseLeave={() => setHoveredNodeId((cur) => (cur === node.id ? null : cur))}
                 style={{
                   left: node.x,
                   top: node.y,
@@ -3380,7 +3672,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                               }}
                               className="text-[#135B56] hover:underline font-semibold cursor-pointer"
                             >
-                              精修/SVG
+                              导出线稿
                             </button>
                           )}
                           {(node.role === 'artifact' ||
