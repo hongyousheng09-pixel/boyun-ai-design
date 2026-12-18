@@ -511,6 +511,11 @@ export const TeamView: React.FC<TeamViewProps> = ({
                           <Shield className="w-3 h-3" />
                           设计主管
                         </span>
+                      ) : d.role === 'reviewer' ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#FEF3C7] text-[#B45309] text-[11px] font-medium">
+                          <Eye className="w-3 h-3" />
+                          公司审核人员
+                        </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#F2EFE8] text-[#5C5954] text-[11px] font-medium">
                           <User className="w-3 h-3" />
@@ -766,6 +771,24 @@ export const TeamView: React.FC<TeamViewProps> = ({
                     </div>
                     <div className="text-[11px] text-[#666D7A] mt-0.5">
                       仅查看本人项目与配置个人 Key
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={editingId === currentUserId}
+                    onClick={() => setRole('reviewer')}
+                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer disabled:opacity-55 ${
+                      role === 'reviewer'
+                        ? 'border-[#D97706] bg-[#FEF3C7]/60'
+                        : 'border-black/[0.08] hover:border-black/20'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111318]">
+                      <Eye className="w-3.5 h-3.5 text-[#B45309]" />
+                      公司审核人员
+                    </div>
+                    <div className="text-[11px] text-[#666D7A] mt-0.5">
+                      只读查看全部项目并可扎图钉批注
                     </div>
                   </button>
                   <button

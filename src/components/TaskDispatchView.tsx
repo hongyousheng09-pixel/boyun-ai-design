@@ -19,9 +19,10 @@ import {
   RotateCcw,
   MessageSquare,
 } from 'lucide-react';
-import type { DesignStage, DesignTask, PilotDesigner, TaskStatus, UserRole } from '../types';
+import type { DesignStage, DesignTask, KnowledgeAsset, PilotDesigner, TaskStatus, UserRole } from '../types';
 import { ImageLightbox } from './ImageLightbox';
 import { StudioSelect } from './StudioSelect';
+import { OutcomesGalleryView } from './OutcomesGalleryView';
 import { getCategoryWorkflowPreset } from '../utils/workflowPresets';
 import { api } from '../api';
 
@@ -42,6 +43,7 @@ interface TaskDispatchViewProps {
   onDeleteTask: (taskId: string) => void;
   onRestoreTask?: (restored: DesignTask) => void;
   onClearSampleData?: () => void;
+  onArchiveToKnowledge?: (asset: KnowledgeAsset) => void;
   onNotify?: (msg: string) => void;
 }
 
@@ -102,8 +104,10 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
   onDeleteTask,
   onRestoreTask,
   onClearSampleData,
+  onArchiveToKnowledge,
   onNotify,
 }) => {
+  const [viewMode, setViewMode] = useState<'projects' | 'outcomes'>('projects');
   const [statusFilter, setStatusFilter] = useState<'all' | TaskStatus>('all');
   const [showTrashDrawer, setShowTrashDrawer] = useState(false);
   const [trashedItems, setTrashedItems] = useState<
@@ -342,14 +346,16 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
   const [startStageMode, setStartStageMode] = useState<'auto' | 'lineart' | 'concept' | 'deepen'>('auto');
 
   const isLead = currentRole === 'lead';
+  const isReviewer = currentRole === 'reviewer';
+  const canSeeAll = isLead || isReviewer;
   const getDesigner = (id: string) => designers.find((d) => d.id === id) ?? designers[0];
   const allGroups = Array.from(new Set([...groups, ...designers.map((d) => d.group)]));
 
   const filteredTasks = tasks.filter((t) => {
     if (statusFilter !== 'all' && t.status !== statusFilter) return false;
     if (onlyMine && t.assigneeId !== currentDesignerId) return false;
-    if (isLead && !onlyMine && designerFilter !== 'all' && t.assigneeId !== designerFilter) return false;
-    if (isLead && groupFilter !== 'all' && getDesigner(t.assigneeId).group !== groupFilter) return false;
+    if (canSeeAll && !onlyMine && designerFilter !== 'all' && t.assigneeId !== designerFilter) return false;
+    if (canSeeAll && groupFilter !== 'all' && getDesigner(t.assigneeId).group !== groupFilter) return false;
     if (searchText.trim()) {
       const q = searchText.trim().toLowerCase();
       if (!`${t.title} ${t.museum} ${t.artifactName} ${t.code} ${t.category}`.toLowerCase().includes(q)) {
@@ -532,12 +538,14 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
             PROJECT ARCHIVE
           </div>
           <h1 className="text-[30px] font-serif-cn font-semibold tracking-tight text-[#1A1816] leading-tight">
-            {isLead ? '项目与任务' : '我的设计项目'}
+            {isLead ? '项目与任务' : isReviewer ? '待审阅项目' : '我的设计项目'}
           </h1>
           <p className="text-[13px] text-[#7A756D] mt-1.5">
             {isLead
               ? `共 ${tasks.length} 个在档文创项目 · 支持立项建档、任务转派与进度追踪`
-              : `当前展示派发给你的 ${tasks.length} 个文创项目`}
+              : isReviewer
+                ? `共 ${tasks.length} 个在档项目 · 只读审阅模式，可进入画布扎图钉批注`
+                : `当前展示派发给你的 ${tasks.length} 个文创项目`}
           </p>
         </div>
 
@@ -597,15 +605,52 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
               </button>
             )}
 
-          <button
-            onClick={openCreateModal}
-            className="studio-btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4 shrink-0" />
-            {isLead ? '新建项目并派发' : '自建项目直接开画'}
-          </button>
+          <div className="inline-flex p-1 rounded-xl bg-[#EFECE5] border border-[#1C1917]/[0.06] text-xs shrink-0">
+            <button
+              type="button"
+              onClick={() => setViewMode('projects')}
+              className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer transition-all ${
+                viewMode === 'projects' ? 'bg-white text-[#1A1816] shadow-2xs' : 'text-[#656A67] hover:text-[#1A1816]'
+              }`}
+            >
+              项目列表
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('outcomes')}
+              className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer transition-all ${
+                viewMode === 'outcomes' ? 'bg-white text-[#135B56] shadow-2xs' : 'text-[#656A67] hover:text-[#1A1816]'
+              }`}
+            >
+              跨项目成果总览
+            </button>
+          </div>
+
+          {!isReviewer && (
+            <button
+              onClick={openCreateModal}
+              className="studio-btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              {isLead ? '新建项目并派发' : '自建项目直接开画'}
+            </button>
+          )}
         </div>
       </div>
+
+      {viewMode === 'outcomes' ? (
+        <OutcomesGalleryView
+          tasks={tasks}
+          designers={designers}
+          groups={groups}
+          currentRole={currentRole}
+          currentUserName={currentUserName}
+          onOpenInWorkbench={(tid) => onOpenInWorkbench(tid)}
+          onArchiveToKnowledge={onArchiveToKnowledge}
+          onNotify={onNotify}
+        />
+      ) : (
+        <>
 
       {/* Frosted Editorial Filter Command Bar */}
       <div className="studio-toolbar rounded-2xl p-2.5 flex flex-wrap items-center justify-between gap-3">
@@ -642,7 +687,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
 
         {/* Group + Designer + Search */}
         <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-          {isLead && (
+          {canSeeAll && (
             <>
               <StudioSelect
                 value={groupFilter}
@@ -740,6 +785,20 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                         {task.museum} · {task.category}
                       </span>
                       <div className="flex items-center gap-1.5 shrink-0">
+                        {task.meetingNotesFile && task.meetingNotesUrl && (
+                          <a
+                            href={task.meetingNotesUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            download={task.meetingNotesFile}
+                            onClick={(e) => e.stopPropagation()}
+                            title={`下载会议纪要：${task.meetingNotesFile}`}
+                            className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-[#E9F3F1] text-[#135B56] border border-[#135B56]/20 hover:bg-[#D4EAE6] transition-colors"
+                          >
+                            <Paperclip className="w-2.5 h-2.5" />
+                            会议纪要
+                          </a>
+                        )}
                         {(task.revisionNotes || []).filter((r) => !r.resolved).length > 0 && (
                           <button
                             type="button"
@@ -752,7 +811,9 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                           </button>
                         )}
                         <button
+                          disabled={isReviewer}
                           onClick={() =>
+                            !isReviewer &&
                             onUpdateTaskStatus(
                               task.id,
                               task.status === 'pending'
@@ -851,7 +912,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                     <Clock className="w-3 h-3" /> {task.dueDate}
                   </span>
 
-                  {isLead &&
+                  {!isReviewer && isLead &&
                     (reassigningTaskId === task.id ? (
                       <StudioSelect
                         size="sm"
@@ -921,7 +982,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                   onClick={() => onOpenInWorkbench(task.id)}
                   className="inline-flex items-center gap-1 text-xs font-medium text-[#135B56] hover:bg-[#E9F3F1] px-3.5 py-1.5 rounded-xl transition-colors cursor-pointer"
                 >
-                  {task.status === 'pending' ? '开始设计' : '进入工作台'}
+                  {isReviewer ? '进入只读审阅' : task.status === 'pending' ? '开始设计' : '进入工作台'}
                   <ArrowUpRight className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -957,6 +1018,8 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
             </button>
           )}
         </div>
+      )}
+        </>
       )}
 
       {/* Sleek Slide-Over Create & Dispatch Drawer */}

@@ -12,6 +12,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import type { DesignTask } from '../../types';
+import { api } from '../../api';
 
 interface ProductVideoPanelProps {
   task: DesignTask;
@@ -383,6 +384,31 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
     }, 850);
   };
 
+  const [cloudSubmitting, setCloudSubmitting] = useState(false);
+
+  const handleSubmitCloudVideo = async () => {
+    setCloudSubmitting(true);
+    try {
+      const prompt = `${task.title} 博物馆文创成品宣传短视频，${activeCamera.label}运镜，${activeLighting.label}光影，8K 电影级微距材质质感`;
+      const res = await api.aiVideo({
+        modelId: 'keling',
+        prompt,
+        imageUrl: masterImage,
+        durationSec,
+        ratio,
+      });
+      onNotify(
+        res.videoUrl
+          ? `云端 AI 视频已生成：${res.videoUrl}`
+          : `已提交云端 AI 视频渲染任务（ID: ${res.taskId || '处理中'}）`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '云端视频渲染提交失败');
+    } finally {
+      setCloudSubmitting(false);
+    }
+  };
+
   const handleExportWebM = () => {
     const canvas = canvasRef.current;
     if (!canvas || typeof MediaRecorder === 'undefined' || !canvas.captureStream) {
@@ -670,7 +696,16 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
             className="py-2.5 rounded-xl bg-white border border-[#1C1917]/[0.12] hover:border-[#135B56] hover:text-[#135B56] text-[#1A1816] text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60"
           >
             {recording ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-            {recording ? '正在录制导出...' : '导出视频 (.WebM)'}
+            {recording ? '正在录制导出...' : '导出本地实时预演 (.WebM)'}
+          </button>
+          <button
+            type="button"
+            disabled={cloudSubmitting}
+            onClick={() => void handleSubmitCloudVideo()}
+            className="col-span-2 py-2 rounded-xl bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] border border-[#135B56]/20 text-[11.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55"
+          >
+            {cloudSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+            {cloudSubmitting ? '正在提交云端视频引擎...' : '提交云端 AI 视频渲染（需配置可灵/即梦 Key）'}
           </button>
         </div>
       </div>

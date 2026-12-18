@@ -17,6 +17,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import type { DesignTask } from '../../types';
+import { api } from '../../api';
 
 interface Jewelry3DPreviewPanelProps {
   task: DesignTask;
@@ -987,6 +988,29 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
 
   const safeSlug = task.title.slice(0, 12).replace(/[\\/:*?"<>|]/g, '_');
 
+  const [cloud3dSubmitting, setCloud3dSubmitting] = useState(false);
+
+  const handleSubmitCloud3d = async () => {
+    setCloud3dSubmitting(true);
+    try {
+      const refImg = task.concepts?.[0]?.image || task.artifactImage;
+      const res = await api.ai3d({
+        modelId: 'rocoai',
+        prompt: `${task.title} 精细博物馆文创饰品/器物 3D 网格模型，高精度雕刻纹样`,
+        imageUrl: refImg,
+      });
+      onNotify(
+        res.modelUrl
+          ? `云端 AI 3D 模型已生成：${res.modelUrl}`
+          : `已提交云端 AI 3D 建模任务（ID: ${res.taskId || '处理中'}）`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '云端 3D 建模提交失败');
+    } finally {
+      setCloud3dSubmitting(false);
+    }
+  };
+
   const handleExportGLB = () => {
     if (!modelRootRef.current) return;
     const exporter = new GLTFExporter();
@@ -1288,7 +1312,16 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
             className="studio-btn-primary w-full px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
           >
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>导出 3D 模型 (.GLB)</span>
+            <span>导出本地预演 3D (.GLB)</span>
+          </button>
+          <button
+            type="button"
+            disabled={cloud3dSubmitting}
+            onClick={() => void handleSubmitCloud3d()}
+            className="w-full px-3.5 py-2 rounded-xl bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] border border-[#135B56]/20 text-[11.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55"
+          >
+            {cloud3dSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> : <Box className="w-3.5 h-3.5 shrink-0" />}
+            <span>{cloud3dSubmitting ? '正在提交云端 3D 引擎...' : '提交云端 AI 3D 建模（需配置 Roco-ai Key）'}</span>
           </button>
 
           <div className="grid grid-cols-2 gap-2">

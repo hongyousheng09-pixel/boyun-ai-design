@@ -1,6 +1,6 @@
 export type NavTab = 'tasks' | 'workbench' | 'knowledge' | 'team' | 'models';
 
-export type UserRole = 'lead' | 'designer';
+export type UserRole = 'lead' | 'designer' | 'reviewer';
 
 export type ModelId = string;
 
@@ -113,6 +113,8 @@ export interface ConsistencyProfile {
   masterConceptId: string;
   silhouette: string;
   motifPlacement: string;
+  structureRelation?: string;
+  proportion?: string;
   colorPalette: { name: string; hex: string }[];
   materialFinish: string;
   immutableElements: string[];
@@ -283,6 +285,12 @@ export interface KnowledgeAsset {
   /** External museum / reference source attribution for human verification */
   sourceUrl?: string;
   sourceLabel?: string;
+  sourceTaskId?: string;
+  sourceTaskTitle?: string;
+  version?: string;
+  applicableScene?: string;
+  /** Non-lead submitted for enterprise sharing; awaits lead confirmation */
+  pendingEnterpriseReview?: boolean;
   createdAt: string;
   reuseCount: number;
   recommended?: boolean;

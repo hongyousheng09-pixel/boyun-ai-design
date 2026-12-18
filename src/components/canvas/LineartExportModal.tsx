@@ -1,12 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
+  Columns2,
   Download,
+  Eraser,
   FileCode2,
   Layers,
   Loader2,
   PenTool,
   PlusCircle,
+  RotateCcw,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
@@ -49,6 +52,15 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
   const [exportingPsd, setExportingPsd] = useState<boolean>(false);
   const [result, setResult] = useState<LineartProcessResult | null>(null);
   const [errorText, setErrorText] = useState<string>('');
+  // Local eraser/brush touch-up strokes (normalized 0..1 coordinates so HD export stays crisp)
+  const [touchTool, setTouchTool] = useState<'none' | 'erase' | 'draw'>('none');
+  const [brushSizePct, setBrushSizePct] = useState<number>(2.2);
+  const [strokes, setStrokes] = useState<{ tool: 'erase' | 'draw'; size: number; pts: { x: number; y: number }[] }[]>([]);
+  const drawingStrokeRef = useRef<{ tool: 'erase' | 'draw'; size: number; pts: { x: number; y: number }[] } | null>(null);
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  // Before/after split compare with original reference photo
+  const [showCompare, setShowCompare] = useState<boolean>(false);
+  const [compareSplit, setCompareSplit] = useState<number>(50);
 
   useEffect(() => {
     let cancelled = false;
@@ -82,6 +94,55 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
 
   const safeBaseName = (sourceTitle || '文创线稿').replace(/[\\/:*?"<>|]/g, '_').slice(0, 22);
 
+  const bakeStrokesOntoCanvas = (srcCanvas: HTMLCanvasElement, list = strokes): HTMLCanvasElement => {
+    const out = document.createElement('canvas');
+    out.width = srcCanvas.width;
+    out.height = srcCanvas.height;
+    const ctx = out.getContext('2d');
+    if (!ctx) return srcCanvas;
+    ctx.drawImage(srcCanvas, 0, 0);
+    for (const s of list) {
+      if (s.pts.length === 0) continue;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = Math.max(1, (s.size / 100) * Math.max(out.width, out.height));
+      if (s.tool === 'erase') {
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.strokeStyle = 'rgba(0,0,0,1)';
+      } else {
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.strokeStyle = inkColor;
+      }
+      ctx.beginPath();
+      ctx.moveTo(s.pts[0].x * out.width, s.pts[0].y * out.height);
+      for (let i = 1; i < s.pts.length; i++) {
+        ctx.lineTo(s.pts[i].x * out.width, s.pts[i].y * out.height);
+      }
+      if (s.pts.length === 1) {
+        ctx.lineTo(s.pts[0].x * out.width + 0.1, s.pts[0].y * out.height + 0.1);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+    return out;
+  };
+
+  // Repaint interactive preview canvas whenever lineart result or touch-up strokes change
+  useEffect(() => {
+    if (viewMode !== 'png' || !result?.transparentCanvas || !previewCanvasRef.current) return;
+    const baked = bakeStrokesOntoCanvas(result.transparentCanvas);
+    const dst = previewCanvasRef.current;
+    if (dst.width !== baked.width) dst.width = baked.width;
+    if (dst.height !== baked.height) dst.height = baked.height;
+    const ctx = dst.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, dst.width, dst.height);
+      ctx.drawImage(baked, 0, 0);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result, strokes, viewMode, inkColor]);
+
   const handleDownloadTransparentPng = async () => {
     try {
       const hd = await processLineartForExport(sourceImageUrl, {
@@ -92,8 +153,9 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
         inkColor,
         maxSize: 1800,
       });
+      const finalCanvas = strokes.length > 0 ? bakeStrokesOntoCanvas(hd.transparentCanvas) : hd.transparentCanvas;
       const blob = await new Promise<Blob | null>((resolve) =>
-        hd.transparentCanvas.toBlob((b) => resolve(b), 'image/png')
+        finalCanvas.toBlob((b) => resolve(b), 'image/png')
       );
       if (!blob) throw new Error('PNG 编码失败');
       triggerBlobDownload(blob, `${safeBaseName}_透明底线稿.png`);
@@ -114,8 +176,9 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
         inkColor,
         maxSize: 1800,
       });
+      const finalCanvas = strokes.length > 0 ? bakeStrokesOntoCanvas(hd.transparentCanvas) : hd.transparentCanvas;
       const buf = await buildLineartMultiplyPsd({
-        lineartCanvas: hd.transparentCanvas,
+        lineartCanvas: finalCanvas,
         originalImageSrc: originalRefUrl,
         includeOriginalRef: includeRefLayer,
         dpi: 300,
@@ -209,7 +272,72 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                 </button>
               </div>
 
-              <div className="inline-flex items-center gap-1 text-[11px] bg-white px-2 py-1 rounded-xl border border-black/[0.07]">
+              <div className="inline-flex flex-wrap items-center gap-1 text-[11px] bg-white px-2 py-1 rounded-xl border border-black/[0.07]">
+                {originalRefUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowCompare((v) => !v);
+                      setTouchTool('none');
+                    }}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md cursor-pointer mr-1 ${
+                      showCompare ? 'bg-[#135B56] text-white font-medium' : 'text-[#545956] hover:bg-black/5'
+                    }`}
+                  >
+                    <Columns2 className="w-3 h-3" />
+                    对照原图
+                  </button>
+                )}
+                {viewMode === 'png' && !showCompare && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setTouchTool((t) => (t === 'erase' ? 'none' : 'erase'))}
+                      title="局部擦除多余噪点或背景线"
+                      className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md cursor-pointer ${
+                        touchTool === 'erase' ? 'bg-[#B91C1C] text-white font-medium' : 'text-[#545956] hover:bg-black/5'
+                      }`}
+                    >
+                      <Eraser className="w-3 h-3" />
+                      擦除
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTouchTool((t) => (t === 'draw' ? 'none' : 'draw'))}
+                      title="局部补画断线"
+                      className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md cursor-pointer ${
+                        touchTool === 'draw' ? 'bg-[#135B56] text-white font-medium' : 'text-[#545956] hover:bg-black/5'
+                      }`}
+                    >
+                      <PenTool className="w-3 h-3" />
+                      补线
+                    </button>
+                    {touchTool !== 'none' && (
+                      <input
+                        type="range"
+                        min={0.6}
+                        max={8}
+                        step={0.2}
+                        value={brushSizePct}
+                        onChange={(e) => setBrushSizePct(Number(e.target.value))}
+                        title={`笔刷粗细 ${brushSizePct.toFixed(1)}%`}
+                        className="w-14 accent-[#135B56]"
+                      />
+                    )}
+                    {strokes.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setStrokes((prev) => prev.slice(0, -1))}
+                        title="撤销上一笔"
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[#545956] hover:bg-black/5 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        撤笔
+                      </button>
+                    )}
+                    <span className="w-px h-3.5 bg-black/10 mx-1" />
+                  </>
+                )}
                 <span className="text-[#7A7F7C] mr-1">底衬：</span>
                 {(
                   [
@@ -250,11 +378,67 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                 </div>
               ) : result ? (
                 viewMode === 'png' ? (
-                  <img
-                    src={result.transparentDataUrl}
-                    alt={sourceTitle}
-                    className="max-w-full max-h-[520px] object-contain"
-                  />
+                  <div className="relative inline-flex items-center justify-center max-w-full max-h-[520px] select-none">
+                    {showCompare && originalRefUrl && (
+                      <img
+                        src={originalRefUrl}
+                        alt="原图对照"
+                        draggable={false}
+                        className="max-w-full max-h-[520px] object-contain pointer-events-none"
+                      />
+                    )}
+                    <canvas
+                      ref={previewCanvasRef}
+                      onPointerDown={(e) => {
+                        if (touchTool === 'none' || showCompare || !previewCanvasRef.current) return;
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        const rect = previewCanvasRef.current.getBoundingClientRect();
+                        const pt = {
+                          x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+                          y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+                        };
+                        drawingStrokeRef.current = { tool: touchTool, size: brushSizePct, pts: [pt] };
+                        setStrokes((prev) => [...prev, drawingStrokeRef.current!]);
+                      }}
+                      onPointerMove={(e) => {
+                        if (!drawingStrokeRef.current || !previewCanvasRef.current) return;
+                        const rect = previewCanvasRef.current.getBoundingClientRect();
+                        const pt = {
+                          x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+                          y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+                        };
+                        drawingStrokeRef.current.pts.push(pt);
+                        setStrokes((prev) => [...prev.slice(0, -1), { ...drawingStrokeRef.current! }]);
+                      }}
+                      onPointerUp={() => {
+                        drawingStrokeRef.current = null;
+                      }}
+                      style={
+                        showCompare && originalRefUrl
+                          ? { clipPath: `inset(0 0 0 ${compareSplit}%)` }
+                          : undefined
+                      }
+                      className={`max-w-full max-h-[520px] object-contain ${
+                        showCompare && originalRefUrl ? 'absolute inset-0 w-full h-full pointer-events-none bg-white/95' : ''
+                      } ${touchTool !== 'none' && !showCompare ? 'cursor-crosshair' : ''}`}
+                    />
+                    {showCompare && originalRefUrl && (
+                      <>
+                        <div
+                          style={{ left: `${compareSplit}%` }}
+                          className="absolute inset-y-0 w-0.5 bg-[#135B56] shadow pointer-events-none"
+                        />
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={compareSplit}
+                          onChange={(e) => setCompareSplit(Number(e.target.value))}
+                          className="absolute inset-x-0 bottom-3 mx-auto w-56 accent-[#135B56] cursor-ew-resize"
+                        />
+                      </>
+                    )}
+                  </div>
                 ) : (
                   <div
                     className="w-full h-full max-h-[520px] flex items-center justify-center [&>svg]:max-w-full [&>svg]:max-h-[500px] [&>svg]:w-auto [&>svg]:h-auto"
@@ -470,7 +654,11 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                   disabled={!result || processing || reviewOnlyMode}
                   onClick={() => {
                     if (!result) return;
-                    onAddCleanLineartToCanvas(result.transparentDataUrl, `${sourceTitle} · 精修透明线稿`);
+                    const finalUrl =
+                      strokes.length > 0 && result.transparentCanvas
+                        ? bakeStrokesOntoCanvas(result.transparentCanvas).toDataURL('image/png')
+                        : result.transparentDataUrl;
+                    onAddCleanLineartToCanvas(finalUrl, `${sourceTitle} · 精修透明线稿`);
                     onClose();
                   }}
                   className="py-2 px-2.5 rounded-xl bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"

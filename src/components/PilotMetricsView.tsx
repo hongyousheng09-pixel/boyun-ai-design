@@ -500,16 +500,16 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
       </div>
 
       {/* Runtime Monitoring Strip (100% Real SQLite + Uploads Disk Metrics) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-5">
-        <div className="studio-card rounded-2xl px-5 py-4.5 relative overflow-hidden">
+      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+        <div className="studio-card rounded-2xl px-4 py-4 relative overflow-hidden">
           <span className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#135B56]/70 via-[#135B56]/20 to-transparent" />
           <div className="text-[11px] font-medium text-[#8C877E]">引擎在线与密钥接入</div>
-          <div className="mt-2 flex items-baseline gap-2.5">
-            <span className="text-[28px] font-serif-cn font-semibold text-[#1A1816] leading-none">
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-[24px] font-serif-cn font-semibold text-[#1A1816] leading-none">
               {enabledModels.length} / {models.length}
             </span>
-            <span className="text-[11px] text-[#135B56] font-medium bg-[#E9F3F1] px-2 py-0.5 rounded-full">
-              已配公司 Key {metrics?.configuredCompanyKeys ?? 0}
+            <span className="text-[10.5px] text-[#135B56] font-medium bg-[#E9F3F1] px-1.5 py-0.5 rounded-full">
+              公司 Key {metrics?.configuredCompanyKeys ?? 0}
             </span>
           </div>
         </div>
@@ -548,6 +548,26 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
             <span className="text-[11px] text-[#8C877E]">
               已落盘 {metrics?.uploadCount ?? 0} 份文件
             </span>
+          </div>
+        </div>
+        <div className="studio-card rounded-2xl px-4 py-4 relative overflow-hidden">
+          <span className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#0284C7]/60 via-[#0284C7]/15 to-transparent" />
+          <div className="text-[11px] font-medium text-[#8C877E]">AI 并发监测（当前 / 峰值）</div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-[24px] font-serif-cn font-semibold text-[#1A1816] leading-none">
+              {metrics?.activeConcurrency ?? 0} / {metrics?.peakConcurrency ?? 0}
+            </span>
+            <span className="text-[10.5px] text-[#8C877E]">实时在途请求</span>
+          </div>
+        </div>
+        <div className="studio-card rounded-2xl px-4 py-4 relative overflow-hidden">
+          <span className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#B08948]/60 via-[#B08948]/15 to-transparent" />
+          <div className="text-[11px] font-medium text-[#8C877E]">近 7 日算力消耗估算</div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-[24px] font-serif-cn font-semibold text-[#1A1816] leading-none">
+              {metrics?.estimatedComputePoints7d ?? 0}
+            </span>
+            <span className="text-[10.5px] text-[#8C877E]">算力点（按任务加权）</span>
           </div>
         </div>
       </div>

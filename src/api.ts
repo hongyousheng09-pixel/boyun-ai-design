@@ -87,6 +87,9 @@ export interface RuntimeMetrics {
   uploadCount: number;
   storageLabel: string;
   configuredCompanyKeys: number;
+  activeConcurrency?: number;
+  peakConcurrency?: number;
+  estimatedComputePoints7d?: number;
 }
 
 export interface AvailableModelOption {
@@ -242,15 +245,27 @@ export const api = {
         operatorName: string;
         actionLabel: string;
         rev: number;
+        hasCanvasGraph?: boolean;
         createdAt: string;
       }[];
     }>(`/api/tasks/${encodeURIComponent(taskId)}/snapshots`),
 
+  createTaskSnapshot: (
+    taskId: string,
+    actionLabel: string,
+    canvasGraph?: { nodes: unknown[]; edges: unknown[]; stageSections?: unknown[]; savedAt: number }
+  ) =>
+    apiFetch<{ ok: boolean }>(`/api/tasks/${encodeURIComponent(taskId)}/snapshots`, {
+      method: 'POST',
+      body: JSON.stringify({ actionLabel, canvasGraph }),
+    }),
+
   rollbackTaskSnapshot: (taskId: string, snapId: number) =>
-    apiFetch<{ task: DesignTask }>(
-      `/api/tasks/${encodeURIComponent(taskId)}/snapshots/${snapId}/rollback`,
-      { method: 'POST' }
-    ),
+    apiFetch<{
+      task: DesignTask;
+      canvasGraph?: { nodes: unknown[]; edges: unknown[]; stageSections?: unknown[]; savedAt?: number } | null;
+      canvasUpdatedAt?: number;
+    }>(`/api/tasks/${encodeURIComponent(taskId)}/snapshots/${snapId}/rollback`, { method: 'POST' }),
 
   clearSampleData: () =>
     apiFetch<{ ok: boolean }>('/api/admin/clear-samples', {
@@ -259,15 +274,20 @@ export const api = {
 
   // Knowledge
   createKnowledge: (asset: KnowledgeAsset) =>
-    apiFetch<{ asset: KnowledgeAsset }>('/api/knowledge', {
+    apiFetch<{ asset: KnowledgeAsset; notice?: string }>('/api/knowledge', {
       method: 'POST',
       body: JSON.stringify(asset),
     }),
 
   updateKnowledge: (asset: KnowledgeAsset) =>
-    apiFetch<{ asset: KnowledgeAsset }>(`/api/knowledge/${encodeURIComponent(asset.id)}`, {
+    apiFetch<{ asset: KnowledgeAsset; notice?: string }>(`/api/knowledge/${encodeURIComponent(asset.id)}`, {
       method: 'PUT',
       body: JSON.stringify(asset),
+    }),
+
+  approveKnowledge: (id: string) =>
+    apiFetch<{ asset: KnowledgeAsset }>(`/api/knowledge/${encodeURIComponent(id)}/approve`, {
+      method: 'POST',
     }),
 
   reuseKnowledge: (id: string) =>
@@ -682,4 +702,22 @@ export const api = {
       latencyMs: number;
       notice?: string;
     }>('/api/ai/lineart', { method: 'POST', body: JSON.stringify(payload) }),
+
+  aiVideo: (payload: {
+    modelId?: ModelId;
+    prompt: string;
+    imageUrl?: string;
+    durationSec?: number;
+    ratio?: string;
+  }) =>
+    apiFetch<{ ok: boolean; taskId?: string; videoUrl?: string }>('/api/ai/video', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  ai3d: (payload: { modelId?: ModelId; prompt: string; imageUrl?: string }) =>
+    apiFetch<{ ok: boolean; taskId?: string; modelUrl?: string }>('/api/ai/3d', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Sparkles, Download, Loader2, RefreshCw } from 'lucide-react';
 import type { DesignTask } from '../../types';
+import { api } from '../../api';
 
 interface ArtTypographyPanelProps {
   task: DesignTask;
@@ -473,6 +474,33 @@ export const ArtTypographyPanel: React.FC<ArtTypographyPanelProps> = ({
     onNotify('已导出矢量艺术字 SVG（可直接用 Illustrator 转曲微调）');
   };
 
+  const [aiGenerating, setAiGenerating] = useState(false);
+
+  const handleAiGenerateTypography = async () => {
+    const cleanMain = mainText.trim() || '博韵文创';
+    setAiGenerating(true);
+    try {
+      const prompt = `高级中国博物馆文创书法艺术字设计，主文字必须准确无误地书写中文「${cleanMain}」，字体风格：${fontStyle.label}，质感：${useCustomColor ? customColor : finishStyle.label}，纯白 #FFFFFF 干净无杂色背景，居中构图，笔锋苍劲优雅，适合直接抠图烫金印制于文创礼盒，不要添加多余小字`;
+      const res = await api.aiGenerate({
+        taskId: task.id,
+        modelId: 'jimeng',
+        prompt,
+        aspectRatio: '16:9',
+        styleTag: '国风艺术字',
+      });
+      if (res.variant?.image) {
+        onSaveAsConcept(res.variant.image, `AI艺术字 · ${cleanMain}`, prompt);
+        onNotify(`已由 AI 生成「${cleanMain}」国风艺术字并放入画布！`);
+      } else {
+        throw new Error(res.errorMessage || '模型未返回艺术字图片');
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? `AI 艺术字生成失败：${err.message}` : 'AI 艺术字生成失败');
+    } finally {
+      setAiGenerating(false);
+    }
+  };
+
   const handleSaveToConcepts = () => {
     const canvas = document.createElement('canvas');
     drawTypography(canvas, 1536, false);
@@ -757,6 +785,15 @@ export const ArtTypographyPanel: React.FC<ArtTypographyPanelProps> = ({
               即梦换一版字形布局{seedOffset > 0 ? ` (#${seedOffset + 1})` : ''}
             </button>
           </div>
+          <button
+            type="button"
+            disabled={aiGenerating}
+            onClick={() => void handleAiGenerateTypography()}
+            className="w-full py-2 rounded-xl bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] border border-[#135B56]/20 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55"
+          >
+            {aiGenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+            {aiGenerating ? '正在调用 AI 生成书法艺术字...' : 'AI 真实生成书法艺术字（云端引擎）'}
+          </button>
           <button
             type="button"
             onClick={handleSaveToConcepts}

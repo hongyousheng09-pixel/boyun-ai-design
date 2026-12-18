@@ -237,6 +237,19 @@ function requireLead(req, res, next) {
   next();
 }
 
+function requireNonReviewer(req, res, next) {
+  if (req.user?.role === 'reviewer') {
+    return res.status(403).json({ error: '当前为公司审核人员（只读批注）角色，仅支持浏览与图钉批注' });
+  }
+  next();
+}
+
+const VALID_USER_ROLES = new Set(['lead', 'designer', 'reviewer']);
+const aiConcurrency = { active: 0, peak: 0 };
+function getFullMetrics() {
+  return getRuntimeMetrics(aiConcurrency);
+}
+
 const VALID_TASK_STATUSES = new Set(['pending', 'in_progress', 'completed']);
 const VALID_TASK_STAGES = new Set(['lineart', 'concept', 'deepen', 'archive']);
 
@@ -257,6 +270,7 @@ function getMyMuseums(userId) {
 function canAccessKnowledge(user, asset, myMuseums) {
   if (!user || !asset) return false;
   if (user.role === 'lead') return true;
+  if (user.role === 'reviewer') return asset.scope !== 'personal';
   if (asset.scope === 'enterprise') return true;
   if (asset.scope === 'department') return asset.department === user.group;
   if (asset.scope === 'personal') return asset.author === user.name;
@@ -266,9 +280,11 @@ function canAccessKnowledge(user, asset, myMuseums) {
   return false;
 }
 
-function assertTaskAccess(req, taskRow) {
+function assertTaskAccess(req, taskRow, allowReviewerRead = true) {
   if (!taskRow) return null;
-  if (req.user.role !== 'lead' && taskRow.assignee_id !== req.user.id) {
+  if (req.user.role === 'lead') return null;
+  if (allowReviewerRead && req.user.role === 'reviewer') return null;
+  if (taskRow.assignee_id !== req.user.id) {
     return '无权限访问或修改他人负责的项目';
   }
   return null;
@@ -503,9 +519,10 @@ function getStageRouting() {
 app.get('/api/bootstrap', requireAuth, (req, res) => {
   setSessionCookie(res, req.authToken, 7 * 24 * 60 * 60);
   const isLead = req.user.role === 'lead';
+  const canViewAllTasks = isLead || req.user.role === 'reviewer';
   const groupRows = db.prepare('SELECT name FROM groups ORDER BY rowid ASC').all();
   const userRows = db.prepare('SELECT * FROM users ORDER BY rowid ASC').all();
-  const taskRows = isLead
+  const taskRows = canViewAllTasks
     ? db.prepare('SELECT payload_json FROM tasks WHERE deleted_at IS NULL ORDER BY updated_at DESC, rowid ASC').all()
     : db
         .prepare(
@@ -567,7 +584,7 @@ app.get('/api/bootstrap', requireAuth, (req, res) => {
     models: listModelsForUser(req.user.id, req.user.role),
     routingRules: getStageRouting(),
     callLogs: logs,
-    metrics: getRuntimeMetrics(),
+    metrics: getFullMetrics(),
   });
 });
 
@@ -580,7 +597,7 @@ app.post('/api/admin/clear-samples', requireAuth, requireLead, (_req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/uploads', requireAuth, upload.single('file'), (req, res) => {
+app.post('/api/uploads', requireAuth, requireNonReviewer, upload.single('file'), (req, res) => {
   if (req.file) {
     return res.json({
       url: `/uploads/${req.file.filename}`,
@@ -622,18 +639,24 @@ try {
   // ignore
 }
 
-function saveTaskSnapshot(taskId, operator, actionLabel, payloadObj) {
+function saveTaskSnapshot(taskId, operator, actionLabel, payloadObj, explicitCanvasJson = null) {
   try {
+    let canvasJson = typeof explicitCanvasJson === 'string' ? explicitCanvasJson : '';
+    if (!canvasJson) {
+      const row = db.prepare('SELECT canvas_graph_json FROM tasks WHERE id = ?').get(taskId);
+      canvasJson = row?.canvas_graph_json || '';
+    }
     db.prepare(
-      `INSERT INTO task_snapshots (task_id, operator_id, operator_name, action_label, rev, payload_json, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))`
+      `INSERT INTO task_snapshots (task_id, operator_id, operator_name, action_label, rev, payload_json, canvas_graph_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))`
     ).run(
       taskId,
       operator?.id || 'system',
       operator?.name || '系统',
       actionLabel || '项目更新',
       Number(payloadObj?._rev || 1),
-      JSON.stringify(payloadObj)
+      JSON.stringify(payloadObj),
+      canvasJson
     );
     // Keep latest 20 snapshots per project
     db.prepare(
@@ -672,7 +695,7 @@ function inferSnapshotAction(prevPayload, nextBody) {
 // ==================== TASKS CRUD (WITH RBAC, RECYCLE BIN & SNAPSHOTS) ====================
 app.get('/api/tasks', requireAuth, (req, res) => {
   const rows =
-    req.user.role === 'lead'
+    req.user.role === 'lead' || req.user.role === 'reviewer'
       ? db.prepare('SELECT payload_json FROM tasks WHERE deleted_at IS NULL ORDER BY updated_at DESC, rowid ASC').all()
       : db
           .prepare('SELECT payload_json FROM tasks WHERE assignee_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC, rowid ASC')
@@ -740,16 +763,44 @@ app.get('/api/tasks/:id/canvas', requireAuth, (req, res) => {
 });
 
 app.put('/api/tasks/:id/canvas', requireAuth, (req, res) => {
-  const existing = db.prepare('SELECT id, assignee_id FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
+  const existing = db.prepare('SELECT id, assignee_id, canvas_graph_json, canvas_updated_at FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '项目不存在' });
   const accessErr = assertTaskAccess(req, existing);
   if (accessErr) return res.status(403).json({ error: accessErr });
 
   const body = req.body || {};
   const rawNodes = Array.isArray(body.nodes) ? body.nodes : [];
+  const savedAt = Number(body.savedAt) || Date.now();
+
+  // Reviewers may ONLY update pins on existing nodes; layout/images/prompts/edges remain untouched!
+  if (req.user.role === 'reviewer') {
+    if (!existing.canvas_graph_json) {
+      return res.json({ ok: true, savedAt: existing.canvas_updated_at || savedAt });
+    }
+    try {
+      const currentGraph = JSON.parse(existing.canvas_graph_json);
+      const incomingPinsById = new Map(
+        rawNodes
+          .filter((n) => n && typeof n.id === 'string' && Array.isArray(n.pins))
+          .map((n) => [n.id, n.pins.slice(0, 60)])
+      );
+      const mergedNodes = (Array.isArray(currentGraph.nodes) ? currentGraph.nodes : []).map((n) =>
+        incomingPinsById.has(n.id) ? { ...n, pins: incomingPinsById.get(n.id) } : n
+      );
+      const nextPayload = JSON.stringify({ ...currentGraph, nodes: mergedNodes, savedAt });
+      db.prepare("UPDATE tasks SET canvas_graph_json = ?, canvas_updated_at = ?, updated_at = datetime('now', 'localtime') WHERE id = ?").run(
+        nextPayload,
+        savedAt,
+        req.params.id
+      );
+      return res.json({ ok: true, savedAt });
+    } catch {
+      return res.status(500).json({ error: '审核批注同步失败' });
+    }
+  }
+
   const rawEdges = Array.isArray(body.edges) ? body.edges : [];
   const rawSections = Array.isArray(body.stageSections) ? body.stageSections : [];
-  const savedAt = Number(body.savedAt) || Date.now();
   const safeUrl = (u) => (typeof u === 'string' && u.startsWith('data:') && u.length > 180000 ? '' : u);
   const cleanNodes = rawNodes.slice(0, 120).map((n) => ({
     ...n,
@@ -775,12 +826,12 @@ app.put('/api/tasks/:id/canvas', requireAuth, (req, res) => {
 app.get('/api/tasks/:id/snapshots', requireAuth, (req, res) => {
   const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '项目不存在' });
-  if (req.user.role !== 'lead' && existing.assignee_id !== req.user.id) {
+  if (req.user.role !== 'lead' && req.user.role !== 'reviewer' && existing.assignee_id !== req.user.id) {
     return res.status(403).json({ error: '无权限查看他人项目快照' });
   }
   const rows = db
     .prepare(
-      'SELECT id, operator_name, action_label, rev, created_at FROM task_snapshots WHERE task_id = ? ORDER BY id DESC LIMIT 20'
+      'SELECT id, operator_name, action_label, rev, length(canvas_graph_json) AS canvas_len, created_at FROM task_snapshots WHERE task_id = ? ORDER BY id DESC LIMIT 20'
     )
     .all(req.params.id);
   res.json({
@@ -789,13 +840,31 @@ app.get('/api/tasks/:id/snapshots', requireAuth, (req, res) => {
       operatorName: r.operator_name,
       actionLabel: r.action_label,
       rev: r.rev,
+      hasCanvasGraph: Number(r.canvas_len || 0) > 2,
       createdAt: r.created_at,
     })),
   });
 });
 
+// Create a manual full-canvas + task snapshot
+app.post('/api/tasks/:id/snapshots', requireAuth, requireNonReviewer, (req, res) => {
+  const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '项目不存在' });
+  if (req.user.role !== 'lead' && existing.assignee_id !== req.user.id) {
+    return res.status(403).json({ error: '无权限为他人项目保存快照' });
+  }
+  const label = String(req.body?.actionLabel || '手动保存画布快照').trim().slice(0, 60) || '手动保存画布快照';
+  const payloadObj = JSON.parse(existing.payload_json);
+  const explicitCanvas =
+    req.body?.canvasGraph && typeof req.body.canvasGraph === 'object'
+      ? JSON.stringify(req.body.canvasGraph)
+      : existing.canvas_graph_json || '';
+  saveTaskSnapshot(req.params.id, req.user, label, payloadObj, explicitCanvas);
+  res.json({ ok: true });
+});
+
 // Rollback project to a chosen snapshot (backs up current state first so rollback itself is undoable!)
-app.post('/api/tasks/:id/snapshots/:snapId/rollback', requireAuth, (req, res) => {
+app.post('/api/tasks/:id/snapshots/:snapId/rollback', requireAuth, requireNonReviewer, (req, res) => {
   const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '项目不存在' });
   if (req.user.role !== 'lead' && existing.assignee_id !== req.user.id) {
@@ -807,7 +876,7 @@ app.post('/api/tasks/:id/snapshots/:snapId/rollback', requireAuth, (req, res) =>
   if (!snap) return res.status(404).json({ error: '目标历史快照不存在' });
 
   const currentPayload = JSON.parse(existing.payload_json);
-  saveTaskSnapshot(req.params.id, req.user, '回滚前自动安全备份', currentPayload);
+  saveTaskSnapshot(req.params.id, req.user, '回滚前自动安全备份', currentPayload, existing.canvas_graph_json || '');
 
   const restoredPayload = JSON.parse(snap.payload_json);
   const nextTask = {
@@ -818,13 +887,36 @@ app.post('/api/tasks/:id/snapshots/:snapId/rollback', requireAuth, (req, res) =>
   };
   const nextStatus = VALID_TASK_STATUSES.has(nextTask.status) ? nextTask.status : existing.status;
   const nextStage = VALID_TASK_STAGES.has(nextTask.stage) ? nextTask.stage : existing.stage;
-  db.prepare(
-    `UPDATE tasks SET assignee_id = ?, status = ?, stage = ?, payload_json = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`
-  ).run(nextTask.assigneeId || existing.assignee_id, nextStatus, nextStage, JSON.stringify(nextTask), req.params.id);
-  res.json({ task: nextTask });
+  let restoredCanvasGraph = null;
+  const canvasUpdatedAt = Date.now();
+  if (snap.canvas_graph_json && snap.canvas_graph_json.length > 2) {
+    try {
+      restoredCanvasGraph = JSON.parse(snap.canvas_graph_json);
+      db.prepare(
+        `UPDATE tasks SET assignee_id = ?, status = ?, stage = ?, payload_json = ?, canvas_graph_json = ?, canvas_updated_at = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`
+      ).run(
+        nextTask.assigneeId || existing.assignee_id,
+        nextStatus,
+        nextStage,
+        JSON.stringify(nextTask),
+        snap.canvas_graph_json,
+        canvasUpdatedAt,
+        req.params.id
+      );
+    } catch {
+      db.prepare(
+        `UPDATE tasks SET assignee_id = ?, status = ?, stage = ?, payload_json = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`
+      ).run(nextTask.assigneeId || existing.assignee_id, nextStatus, nextStage, JSON.stringify(nextTask), req.params.id);
+    }
+  } else {
+    db.prepare(
+      `UPDATE tasks SET assignee_id = ?, status = ?, stage = ?, payload_json = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`
+    ).run(nextTask.assigneeId || existing.assignee_id, nextStatus, nextStage, JSON.stringify(nextTask), req.params.id);
+  }
+  res.json({ task: nextTask, canvasGraph: restoredCanvasGraph, canvasUpdatedAt: restoredCanvasGraph ? canvasUpdatedAt : 0 });
 });
 
-app.post('/api/tasks', requireAuth, (req, res) => {
+app.post('/api/tasks', requireAuth, requireNonReviewer, (req, res) => {
   const task = req.body;
   if (!task?.id || !task?.title) {
     return res.status(400).json({ error: '缺少必要项目字段' });
@@ -850,7 +942,7 @@ app.post('/api/tasks', requireAuth, (req, res) => {
   res.json({ task: cleanTask });
 });
 
-app.put('/api/tasks/:id', requireAuth, (req, res) => {
+app.put('/api/tasks/:id', requireAuth, requireNonReviewer, (req, res) => {
   const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '项目不存在或已移入回收站' });
   if (req.user.role !== 'lead' && existing.assignee_id !== req.user.id) {
@@ -1104,7 +1196,7 @@ app.get('/api/knowledge', requireAuth, (req, res) => {
   res.json({ assets: visible, totalCount: all.length });
 });
 
-app.post('/api/knowledge', requireAuth, (req, res) => {
+app.post('/api/knowledge', requireAuth, requireNonReviewer, (req, res) => {
   const raw = req.body;
   if (!raw?.id || !raw?.title) {
     return res.status(400).json({ error: '缺少必要知识资产字段' });
@@ -1117,22 +1209,29 @@ app.post('/api/knowledge', requireAuth, (req, res) => {
   const lockedAuthor = req.user.role === 'lead' ? raw.author || req.user.name : req.user.name;
   const lockedDept = req.user.role === 'lead' ? raw.department || req.user.group : req.user.group;
   const validScopes = new Set(['personal', 'department', 'enterprise', 'restricted']);
-  const lockedScope = validScopes.has(raw.scope) ? raw.scope : 'enterprise';
+  const requestedScope = validScopes.has(raw.scope) ? raw.scope : 'department';
+  // Unconfirmed non-lead submissions cannot auto-publish to the enterprise-wide library
+  const needsReview = req.user.role !== 'lead' && requestedScope === 'enterprise';
+  const lockedScope = needsReview ? (lockedDept ? 'department' : 'personal') : requestedScope;
   const asset = {
     ...raw,
     author: lockedAuthor,
     department: lockedDept,
     scope: lockedScope,
+    pendingEnterpriseReview: needsReview ? true : false,
     reuseCount: 0,
   };
   db.prepare(
     `INSERT INTO knowledge_assets (id, scope, author, department, reuse_count, payload_json)
      VALUES (?, ?, ?, ?, ?, ?)`
   ).run(asset.id, lockedScope, lockedAuthor, lockedDept, 0, JSON.stringify(asset));
-  res.json({ asset });
+  res.json({
+    asset,
+    notice: needsReview ? '已暂存至部门共享，并标记「待主管确认发布全员」' : undefined,
+  });
 });
 
-app.put('/api/knowledge/:id', requireAuth, (req, res) => {
+app.put('/api/knowledge/:id', requireAuth, requireNonReviewer, (req, res) => {
   const existing = db.prepare('SELECT * FROM knowledge_assets WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '知识条目不存在' });
   if (req.user.role !== 'lead' && existing.author !== req.user.name) {
@@ -1140,7 +1239,9 @@ app.put('/api/knowledge/:id', requireAuth, (req, res) => {
   }
   const prev = JSON.parse(existing.payload_json);
   const validScopes = new Set(['personal', 'department', 'enterprise', 'restricted']);
-  const nextScope = validScopes.has(req.body?.scope) ? req.body.scope : existing.scope;
+  const requestedScope = validScopes.has(req.body?.scope) ? req.body.scope : existing.scope;
+  const needsReview = req.user.role !== 'lead' && requestedScope === 'enterprise' && existing.scope !== 'enterprise';
+  const nextScope = needsReview ? (existing.department ? 'department' : 'personal') : requestedScope;
   const asset = {
     ...prev,
     ...req.body,
@@ -1148,10 +1249,32 @@ app.put('/api/knowledge/:id', requireAuth, (req, res) => {
     author: req.user.role === 'lead' ? req.body?.author || prev.author : existing.author,
     department: req.user.role === 'lead' ? req.body?.department || prev.department : existing.department,
     scope: nextScope,
+    pendingEnterpriseReview:
+      req.user.role === 'lead' && nextScope === 'enterprise'
+        ? false
+        : needsReview
+          ? true
+          : Boolean(prev.pendingEnterpriseReview && nextScope !== 'enterprise'),
   };
   db.prepare(
     `UPDATE knowledge_assets SET scope = ?, reuse_count = ?, payload_json = ? WHERE id = ?`
   ).run(nextScope, asset.reuseCount || 0, JSON.stringify(asset), req.params.id);
+  res.json({
+    asset,
+    notice: needsReview ? '已保存为部门共享，并提交「待主管确认发布全员」' : undefined,
+  });
+});
+
+app.post('/api/knowledge/:id/approve', requireAuth, requireLead, (req, res) => {
+  const existing = db.prepare('SELECT * FROM knowledge_assets WHERE id = ?').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '知识条目不存在' });
+  const prev = JSON.parse(existing.payload_json);
+  const asset = { ...prev, scope: 'enterprise', pendingEnterpriseReview: false };
+  db.prepare('UPDATE knowledge_assets SET scope = ?, payload_json = ? WHERE id = ?').run(
+    'enterprise',
+    JSON.stringify(asset),
+    req.params.id
+  );
   res.json({ asset });
 });
 
@@ -1172,7 +1295,7 @@ app.post('/api/knowledge/:id/reuse', requireAuth, (req, res) => {
   res.json({ asset });
 });
 
-app.delete('/api/knowledge/:id', requireAuth, (req, res) => {
+app.delete('/api/knowledge/:id', requireAuth, requireNonReviewer, (req, res) => {
   const existing = db.prepare('SELECT * FROM knowledge_assets WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '知识条目不存在' });
   if (req.user.role !== 'lead' && existing.author !== req.user.name) {
@@ -1201,7 +1324,7 @@ app.post('/api/employees', requireAuth, requireLead, (req, res) => {
     u.name,
     u.email.toLowerCase(),
     hashPassword(u.password || '123456'),
-    u.role || 'designer',
+    VALID_USER_ROLES.has(u.role) ? u.role : 'designer',
     u.status || 'active',
     u.phone || '',
     '尚未登录',
@@ -1230,6 +1353,7 @@ app.put('/api/employees/:id', requireAuth, requireLead, (req, res) => {
   if (conflict) return res.status(409).json({ error: '该邮箱/账号已被其他员工使用' });
   db.prepare('INSERT OR IGNORE INTO groups (name) VALUES (?)').run(u.group || existing.group_name);
   const nextStatus = u.status || existing.status;
+  const nextRole = VALID_USER_ROLES.has(u.role) ? u.role : existing.role;
   db.prepare(`
     UPDATE users
     SET name = ?, email = ?, role = ?, status = ?, phone = ?, avatar_initials = ?,
@@ -1238,7 +1362,7 @@ app.put('/api/employees/:id', requireAuth, requireLead, (req, res) => {
   `).run(
     u.name,
     normalizedEmail,
-    u.role,
+    nextRole,
     nextStatus,
     u.phone || '',
     u.avatarInitials || u.name.slice(0, 1),
@@ -1247,7 +1371,7 @@ app.put('/api/employees/:id', requireAuth, requireLead, (req, res) => {
     JSON.stringify(u.software || ['Photoshop', 'Illustrator']),
     req.params.id
   );
-  if (nextStatus === 'disabled' || u.role !== existing.role) {
+  if (nextStatus === 'disabled' || nextRole !== existing.role) {
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(req.params.id);
   }
   const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
@@ -1347,7 +1471,7 @@ app.get('/api/models', requireAuth, (req, res) => {
     models: listModelsForUser(req.user.id, req.user.role),
     routingRules: getStageRouting(),
     callLogs: logs,
-    metrics: getRuntimeMetrics(),
+    metrics: getFullMetrics(),
   });
 });
 
@@ -1818,6 +1942,24 @@ app.post('/api/models/:id/test', requireAuth, async (req, res) => {
 });
 
 // ==================== REAL AI GATEWAY EXECUTION ROUTES ====================
+
+// Enforce reviewer read-only guard & track live AI concurrency across all /api/ai/* routes
+app.use('/api/ai', requireAuth, (req, res, next) => {
+  if (req.user?.role === 'reviewer') {
+    return res.status(403).json({ error: '公司审核人员（只读批注）角色不可发起 AI 生成调用' });
+  }
+  aiConcurrency.active += 1;
+  if (aiConcurrency.active > aiConcurrency.peak) aiConcurrency.peak = aiConcurrency.active;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    aiConcurrency.active = Math.max(0, aiConcurrency.active - 1);
+  };
+  res.on('finish', release);
+  res.on('close', release);
+  next();
+});
 
 // 0. Multimodal Vision Artifact Recognition & Auto-Fill Project Form
 app.post('/api/ai/analyze-artifact', requireAuth, async (req, res) => {
@@ -2790,6 +2932,61 @@ app.post('/api/ai/lineart', requireAuth, async (req, res) => {
           ? `云端线稿模型暂未连通（${errorMsg}），已使用本地色度闭合轮廓算法预览；请检查模型中心 Key`
           : '当前未配置云端图像模型 Key，已用本地色度+闭合轮廓算法生成基础线稿；前往「模型中心」填入即梦 / Liblib / GPT Key 后可由 AI 按文物语义重绘出完整闭合的专业文创白描线稿',
   });
+});
+
+// Optional Cloud Video / 3D AI Dispatch (Kling / Jimeng / Roco-ai when API Key is configured in Model Center)
+app.post('/api/ai/video', requireAuth, async (req, res) => {
+  const { modelId = 'keling', prompt = '', imageUrl = '', durationSec = 5, ratio = '16:9' } = req.body || {};
+  const resolved = resolveExecutionKey(req.user.id, modelId);
+  if (!resolved?.activeKey || !resolved?.endpoint) {
+    return res.status(503).json({
+      error: `尚未在「模型中心」配置 ${resolved?.model?.shortName || '可灵/即梦'} 视频引擎的 API Key。当前可直接使用「导出视频 (.WebM)」进行本地实时运镜导出，或配置 Key 后提交云端 AI 视频渲染。`,
+      needsKey: true,
+    });
+  }
+  try {
+    await assertSafeOutboundUrlResolved(resolved.endpoint);
+    const resp = await fetch(resolved.endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${resolved.activeKey}` },
+      body: JSON.stringify({ model: resolved.modelVersion || undefined, prompt, image_url: imageUrl, duration: durationSec, aspect_ratio: ratio }),
+      signal: AbortSignal.timeout(25000),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      return res.status(resp.status).json({ error: data?.error?.message || data?.message || `云端视频接口返回 ${resp.status}` });
+    }
+    res.json({ ok: true, taskId: data?.id || data?.task_id || data?.data?.task_id || '', videoUrl: data?.video_url || data?.data?.video_url || '', raw: data });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : '云端视频接口连接失败' });
+  }
+});
+
+app.post('/api/ai/3d', requireAuth, async (req, res) => {
+  const { modelId = 'rocoai', prompt = '', imageUrl = '' } = req.body || {};
+  const resolved = resolveExecutionKey(req.user.id, modelId);
+  if (!resolved?.activeKey || !resolved?.endpoint) {
+    return res.status(503).json({
+      error: `尚未在「模型中心」配置 ${resolved?.model?.shortName || 'Roco-ai / 3D'} 建模引擎的 API Key。当前可直接使用「导出 GLB / OBJ」输出本地 3D 预演模型，或配置 Key 后提交云端 AI 网格建模。`,
+      needsKey: true,
+    });
+  }
+  try {
+    await assertSafeOutboundUrlResolved(resolved.endpoint);
+    const resp = await fetch(resolved.endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${resolved.activeKey}` },
+      body: JSON.stringify({ model: resolved.modelVersion || undefined, prompt, image_url: imageUrl }),
+      signal: AbortSignal.timeout(25000),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      return res.status(resp.status).json({ error: data?.error?.message || data?.message || `云端 3D 接口返回 ${resp.status}` });
+    }
+    res.json({ ok: true, taskId: data?.id || data?.task_id || data?.data?.task_id || '', modelUrl: data?.model_url || data?.data?.model_url || '', raw: data });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : '云端 3D 接口连接失败' });
+  }
 });
 
 // Production SPA serving (for Baota Linux Panel / single-process deployment)

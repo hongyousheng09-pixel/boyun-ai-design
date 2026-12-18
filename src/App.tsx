@@ -147,6 +147,7 @@ export function App() {
     prompt: string;
     modelId?: ModelId;
     image?: string;
+    referenceImage?: string;
     museum?: string;
     category?: string;
     tags?: string[];
@@ -240,8 +241,15 @@ export function App() {
   const handleArchiveToKnowledge = (asset: KnowledgeAsset) => {
     setKnowledge((prev) => [asset, ...prev]);
     setTotalKnowledgeCount((c) => c + 1);
-    api.createKnowledge(asset).catch((err) => notify(`入库失败：${err.message}`));
-    notify(`已持久化入库至设计知识库：${asset.title}`);
+    api
+      .createKnowledge(asset)
+      .then((res) => {
+        if (res?.asset) {
+          setKnowledge((prev) => prev.map((k) => (k.id === res.asset.id ? res.asset : k)));
+        }
+        notify(res?.notice || `已持久化入库至设计知识库：${asset.title}`);
+      })
+      .catch((err) => notify(`入库失败：${err.message}`));
   };
 
   const handleReuseKnowledgeAsset = (asset: KnowledgeAsset) => {
@@ -254,6 +262,7 @@ export function App() {
       prompt: asset.prompt || `参考「${asset.title}」：${asset.designPhilosophy}`,
       modelId: asset.modelId,
       image: asset.image,
+      referenceImage: asset.referenceImage,
       museum: asset.museum,
       category: asset.category,
       tags: asset.tags,
@@ -313,7 +322,7 @@ export function App() {
   // Role-based visibility isolation:
   // Lead sees all projects; Designer only sees projects assigned to themselves
   const visibleTasks =
-    role === 'lead'
+    role === 'lead' || role === 'reviewer'
       ? tasks
       : tasks.filter((t) => t.assigneeId === currentDesignerId);
 
@@ -326,12 +335,14 @@ export function App() {
   const visibleKnowledge =
     role === 'lead'
       ? knowledge
-      : knowledge.filter((k) => {
-          if (k.scope === 'enterprise') return true;
-          if (k.scope === 'department') return k.department === currentDesigner.group;
-          if (k.scope === 'restricted') return myMuseums.has(k.museum) || k.author === currentDesigner.name;
-          return k.author === currentDesigner.name;
-        });
+      : role === 'reviewer'
+        ? knowledge.filter((k) => k.scope !== 'personal')
+        : knowledge.filter((k) => {
+            if (k.scope === 'enterprise') return true;
+            if (k.scope === 'department') return k.department === currentDesigner.group;
+            if (k.scope === 'restricted') return myMuseums.has(k.museum) || k.author === currentDesigner.name;
+            return k.author === currentDesigner.name;
+          });
 
   const safeActiveTaskId = visibleTasks.some((t) => t.id === activeTaskId)
     ? activeTaskId
@@ -365,11 +376,15 @@ export function App() {
           },
         ]
       : []),
-    {
-      id: 'models',
-      label: '模型中心',
-      icon: <Cpu className="w-[18px] h-[18px]" />,
-    },
+    ...(role !== 'reviewer'
+      ? [
+          {
+            id: 'models' as NavTab,
+            label: '模型中心',
+            icon: <Cpu className="w-[18px] h-[18px]" />,
+          },
+        ]
+      : []),
   ];
 
   const handleLogin = async (employee: PilotDesigner) => {
@@ -377,7 +392,7 @@ export function App() {
       await loadWorkspaceFromServer();
       setActiveTab('tasks');
       setWorkbenchViewMode('hub');
-      notify(`欢迎回来，${employee.name}（${employee.role === 'lead' ? '设计主管' : employee.group}）`);
+      notify(`欢迎回来，${employee.name}（${employee.role === 'lead' ? '设计主管' : employee.role === 'reviewer' ? '公司审核人员' : employee.group}）`);
     } catch (err) {
       notify(err instanceof Error ? err.message : '加载工作空间失败');
     }
@@ -478,7 +493,7 @@ export function App() {
           {/* Recent Projects Quick Jump (Role-Isolated!) */}
           <div className="px-4 pt-3.5 border-t border-[#1C1917]/[0.05] mt-2">
             <div className="text-[11px] font-medium text-[#8C877E] px-2 mb-2.5 flex items-center justify-between">
-              <span className="tracking-wide">{role === 'lead' ? '进行中项目' : '我的进行中项目'}</span>
+              <span className="tracking-wide">{role === 'lead' ? '进行中项目' : role === 'reviewer' ? '待审阅项目' : '我的进行中项目'}</span>
               <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#1C1917]/[0.05] text-[#6E6A63]">
                 {visibleTasks.filter((t) => t.status === 'in_progress').length}
               </span>
@@ -552,7 +567,7 @@ export function App() {
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-[#1A1D1C] truncate">{currentUser.name}</div>
                 <div className="text-[10px] text-[#868B87] truncate">
-                  {currentUser.role === 'lead' ? '设计主管' : currentUser.group}
+                  {currentUser.role === 'lead' ? '设计主管' : currentUser.role === 'reviewer' ? '公司审核人员' : currentUser.group}
                 </div>
               </div>
             </div>
@@ -619,6 +634,7 @@ export function App() {
                 notify(err instanceof Error ? err.message : '清空失败');
               }
             }}
+            onArchiveToKnowledge={handleArchiveToKnowledge}
             onNotify={notify}
           />
         )}
@@ -705,12 +721,38 @@ export function App() {
             onAddExternalAsset={(a) => {
               setKnowledge((prev) => [a, ...prev]);
               setTotalKnowledgeCount((c) => c + 1);
-              api.createKnowledge(a).catch((err) => notify(`上传入库失败：${err.message}`));
-              notify(`已持久化入库至设计知识库：${a.title}`);
+              api
+                .createKnowledge(a)
+                .then((res) => {
+                  if (res?.asset) {
+                    setKnowledge((prev) => prev.map((k) => (k.id === res.asset.id ? res.asset : k)));
+                  }
+                  notify(res?.notice || `已持久化入库至设计知识库：${a.title}`);
+                })
+                .catch((err) => notify(`上传入库失败：${err.message}`));
             }}
             onUpdateAsset={(updated) => {
               setKnowledge((prev) => prev.map((k) => (k.id === updated.id ? updated : k)));
-              api.updateKnowledge(updated).catch((err) => notify(`更新失败：${err.message}`));
+              api
+                .updateKnowledge(updated)
+                .then((res) => {
+                  if (res?.asset) {
+                    setKnowledge((prev) => prev.map((k) => (k.id === res.asset.id ? res.asset : k)));
+                  }
+                  if (res?.notice) notify(res.notice);
+                })
+                .catch((err) => notify(`更新失败：${err.message}`));
+            }}
+            onApproveAsset={async (assetId) => {
+              try {
+                const res = await api.approveKnowledge(assetId);
+                if (res?.asset) {
+                  setKnowledge((prev) => prev.map((k) => (k.id === res.asset.id ? res.asset : k)));
+                }
+                notify('已确认发布至全员共享知识库');
+              } catch (err) {
+                notify(err instanceof Error ? `批准失败：${err.message}` : '批准失败');
+              }
             }}
             onDeleteAsset={(assetId) => {
               setKnowledge((prev) => prev.filter((k) => k.id !== assetId));

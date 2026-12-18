@@ -126,6 +126,7 @@ interface FreeformCanvasWorkspaceProps {
     prompt: string;
     modelId?: ModelId;
     image?: string;
+    referenceImage?: string;
     museum?: string;
     category?: string;
     tags?: string[];
@@ -285,13 +286,15 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const deletedNodeIdsRef = useRef<Set<string>>(new Set());
   const dragDepthRef = useRef<number>(0);
 
-  // Supervisor read-only review protection
+  // Supervisor & dedicated Company Reviewer read-only review protection
+  const isStrictReviewer = currentUserRole === 'reviewer';
   const isReviewingOthers =
-    currentUserRole === 'lead' && !isQuickMode && Boolean(currentUserId) && task.assigneeId !== currentUserId;
+    isStrictReviewer ||
+    (currentUserRole === 'lead' && !isQuickMode && Boolean(currentUserId) && task.assigneeId !== currentUserId);
   const [reviewOnlyMode, setReviewOnlyMode] = useState<boolean>(isReviewingOthers);
   useEffect(() => {
-    setReviewOnlyMode(isReviewingOthers);
-  }, [task.id, isReviewingOthers]);
+    setReviewOnlyMode(isStrictReviewer || isReviewingOthers);
+  }, [task.id, isStrictReviewer, isReviewingOthers]);
 
   // 40-Step Canvas Undo / Redo History Stack (Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y)
   type CanvasHistoryEntry = { label: string; nodes: CanvasNode[]; edges: CanvasEdge[] };
@@ -437,9 +440,15 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const [showKnowledgeDrawer, setShowKnowledgeDrawer] = useState(false);
   const [showSnapshotsDrawer, setShowSnapshotsDrawer] = useState(false);
   const [snapshots, setSnapshots] = useState<
-    { id: number; operatorName: string; actionLabel: string; rev: number; createdAt: string }[]
+    { id: number; operatorName: string; actionLabel: string; rev: number; hasCanvasGraph?: boolean; createdAt: string }[]
   >([]);
   const [loadingSnapshots, setLoadingSnapshots] = useState(false);
+  const [savingSnapshot, setSavingSnapshot] = useState(false);
+  const [multiCompareNodes, setMultiCompareNodes] = useState<CanvasNode[] | null>(null);
+  const [showFeatureProfileModal, setShowFeatureProfileModal] = useState(false);
+  const [customMotifInput, setCustomMotifInput] = useState('');
+  const [customColorInput, setCustomColorInput] = useState('');
+  const [retryReasonsByNode, setRetryReasonsByNode] = useState<Record<string, string[]>>({});
   const [lightboxImage, setLightboxImage] = useState<{ src: string; title: string } | null>(null);
   const [compareModalPair, setCompareModalPair] = useState<{ left: CanvasNode; right: CanvasNode } | null>(null);
   const [compareSlider, setCompareSlider] = useState(50);
@@ -518,6 +527,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     title: string;
     scope: PermissionScope;
     designPhilosophy: string;
+    applicableScene: string;
     tags: string;
   } | null>(null);
   const [restrictedGuardModal, setRestrictedGuardModal] = useState<{
@@ -774,13 +784,13 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     return () => window.clearTimeout(timer);
   }, [nodes, edges, stageSections, task.id, isQuickMode, reviewOnlyMode, cloudHydrateTick, storageKey]);
 
-  // Handle reused knowledge banner -> immediately drop onto canvas!
+  // Handle reused knowledge banner -> drop finished image + original reference image + fill prompt!
   useEffect(() => {
     if (!reusedPromptBanner) return;
     if (reusedPromptBanner.image) {
-      const id = `node-ref-${Date.now()}`;
-      setNodes((prev) => [
-        ...prev,
+      const baseId = Date.now();
+      const id = `node-ref-${baseId}`;
+      const toAdd: CanvasNode[] = [
         {
           id,
           type: 'image',
@@ -794,9 +804,29 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           prompt: reusedPromptBanner.prompt,
           pins: [],
         },
-      ]);
-      setSelectedIds([id]);
-      onNotify(`已将知识库灵感「${reusedPromptBanner.title}」放入画布，按住 Shift 选中它与文物图即可跨图混搭！`);
+      ];
+      if (reusedPromptBanner.referenceImage && reusedPromptBanner.referenceImage !== reusedPromptBanner.image) {
+        toAdd.push({
+          id: `node-ref-orig-${baseId}`,
+          type: 'image',
+          role: 'reference',
+          title: `关联原图 · ${reusedPromptBanner.title}`,
+          badge: '原始参考图',
+          x: 370,
+          y: 820,
+          width: 260,
+          imageUrl: reusedPromptBanner.referenceImage,
+          pins: [],
+        });
+      }
+      setNodes((prev) => [...prev, ...toAdd]);
+      setSelectedIds(toAdd.map((n) => n.id));
+      if (reusedPromptBanner.prompt) setCommandInput(reusedPromptBanner.prompt);
+      onNotify(
+        toAdd.length > 1
+          ? `已引入「${reusedPromptBanner.title}」的成品图、原始参考图及提示词！`
+          : `已将知识库灵感「${reusedPromptBanner.title}」与提示词引入画布！`
+      );
     } else if (reusedPromptBanner.prompt) {
       setCommandInput(reusedPromptBanner.prompt);
     }
@@ -1414,15 +1444,28 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       });
     const nodeId = `node-gen-${Date.now()}-${Math.floor(Math.random() * 9999)}`;
 
-    // Inject active DNA motifs cleanly (idempotent on retry so prefix/suffix never duplicates!)
+    // Inject active DNA motifs + locked 7-field Product Feature Profile cleanly (idempotent on retry!)
     const activeMotifs = dnaNode?.dna?.activeMotifs || [];
     const motifClause =
       activeMotifs.length > 0 ? `【核心保留文物基因：${activeMotifs.join('、')}】` : '';
+    const cp = taskRef.current.consistency;
+    const profileParts: string[] = [];
+    if (cp?.locked) {
+      if (cp.silhouette) profileParts.push(`核心外形:${cp.silhouette}`);
+      if (cp.motifPlacement) profileParts.push(`纹样位置:${cp.motifPlacement}`);
+      if (cp.structureRelation) profileParts.push(`结构关系:${cp.structureRelation}`);
+      if (cp.proportion) profileParts.push(`比例:${cp.proportion}`);
+      if (cp.materialFinish) profileParts.push(`材质:${cp.materialFinish}`);
+      if (cp.colorPalette?.length) profileParts.push(`色彩:${cp.colorPalette.map((c) => c.name).join('/')}`);
+      if (cp.immutableElements?.length) profileParts.push(`不可变元素:${cp.immutableElements.join('、')}`);
+    }
+    const profileClause = profileParts.length > 0 ? `【产品特征档案约束：${profileParts.join('；')}】` : '';
     const strippedPrompt = opts.prompt
       .replace(/^【核心保留文物基因：[^】]*】/, '')
+      .replace(/^【产品特征档案约束：[^】]*】/, '')
       .replace(/。严格禁止在画面中生成任何文字、水印、标签或UI界面框。?$/, '')
       .trim();
-    const finalPrompt = `${motifClause}${strippedPrompt}。严格禁止在画面中生成任何文字、水印、标签或UI界面框。`;
+    const finalPrompt = `${motifClause}${profileClause}${strippedPrompt}。严格禁止在画面中生成任何文字、水印、标签或UI界面框。`;
 
     const placeholder: CanvasNode = {
       id: nodeId,
@@ -1460,13 +1503,34 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     setEdges((prev) => [...prev, ...newEdges]);
 
     try {
+      // Task-based automatic model routing when autoRouteEnabled is active (only picks enabled models with configured keys)
+      let effectiveModelId = selectedModelId;
+      let effectiveModelVersion = selectedSubModelName || undefined;
+      if (autoRouteEnabled && models.length > 0) {
+        const readyIds = new Set(
+          models
+            .filter((m) => m.enabled && Boolean(m.apiConfig?.apiKey || m.apiConfig?.personalApiKey))
+            .map((m) => m.id)
+        );
+        const prefOrder =
+          opts.role === 'lineart' || opts.role === 'pattern'
+            ? ['liblib', 'chatgpt', 'jimeng', 'doubao']
+            : opts.role === 'multiview' || opts.role === 'exploded' || opts.role === 'material' || opts.role === 'edited'
+              ? ['chatgpt', 'liblib', 'jimeng', 'doubao']
+              : ['jimeng', 'chatgpt', 'doubao', 'liblib'];
+        const picked = prefOrder.find((id) => readyIds.has(id));
+        if (picked && picked !== selectedModelId) {
+          effectiveModelId = picked;
+          effectiveModelVersion = undefined;
+        }
+      }
       const res = await api.aiGenerate({
         taskId: taskRef.current.id,
         prompt: finalPrompt,
         negativePrompt: opts.negativePrompt?.trim() || undefined,
         seed: typeof opts.seed === 'number' && Number.isFinite(opts.seed) ? opts.seed : undefined,
-        modelId: selectedModelId,
-        modelVersion: selectedSubModelName || undefined,
+        modelId: effectiveModelId,
+        modelVersion: effectiveModelVersion,
         aspectRatio: '1:1',
         styleTag: opts.badge,
         referenceImageUrl: opts.referenceImageUrl,
@@ -1705,10 +1769,21 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     }
   };
 
-  // ==================== SUPERPOWER 6: SCENE / MODEL WEAR / MULTIVIEW / EXPLODED / PACKAGING ====================
+  // ==================== SUPERPOWER 6: SCENE / MODEL WEAR / MULTIVIEW / SINGLE-VIEW / COMPONENTS / UPSCALE / PACKAGING ====================
   const handleSpawnDerivedView = async (
     sourceNode: CanvasNode,
-    kind: 'exhibition' | 'model_wear' | 'multiview' | 'exploded' | 'packaging'
+    kind:
+      | 'exhibition'
+      | 'model_wear'
+      | 'multiview'
+      | 'view_front'
+      | 'view_side'
+      | 'view_back'
+      | 'view_top'
+      | 'exploded'
+      | 'components'
+      | 'upscale'
+      | 'packaging'
   ) => {
     if (!sourceNode.imageUrl) return;
     setOpenMenu('none');
@@ -1747,6 +1822,48 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         edgeLabel: '礼盒包装',
         role: 'packaging' as const,
         prompt: `为参考图中的同一件文创产品延展高端博物馆联名特种纸烫金礼盒包装，礼盒半开启展示定制绒布/EVA内托与盒内完全一致的同源文创成品，高级商业包装摄影`,
+      },
+      view_front: {
+        title: `${sourceNode.title.slice(0, 10)} · 正视图 (0°)`,
+        badge: '正视图',
+        edgeLabel: '正视图',
+        role: 'multiview' as const,
+        prompt: `严格锚定参考图的同一件完整文创产品，输出纯白 #FFFFFF 无影背景的 0° 正面平视正交工程单视图（非四宫格，单张居中完整展示），完整保留从顶到底的器型轮廓、比例、纹样与底座，严禁裁切与文字`,
+      },
+      view_side: {
+        title: `${sourceNode.title.slice(0, 10)} · 侧视图 (90°)`,
+        badge: '侧视图',
+        edgeLabel: '侧视图',
+        role: 'multiview' as const,
+        prompt: `严格锚定参考图的同一件完整文创产品，将相机旋转至 90° 正右侧水平平视，输出纯白 #FFFFFF 无影背景的工业设计正交侧视单视图（单张居中完整展示），准确呈现侧面厚度、弧度、镂空与耳饰/盘龙侧向结构，严禁文字`,
+      },
+      view_back: {
+        title: `${sourceNode.title.slice(0, 10)} · 背视图 (180°)`,
+        badge: '背视图',
+        edgeLabel: '背视图',
+        role: 'multiview' as const,
+        prompt: `严格锚定参考图的同一件完整文创产品，将相机旋转至 180° 正背面水平平视，输出纯白 #FFFFFF 无影背景的正交背视单视图（单张居中完整展示），保持与正面一致的轮廓、纹样衔接与材质工艺，严禁文字`,
+      },
+      view_top: {
+        title: `${sourceNode.title.slice(0, 10)} · 俯视图 (顶拍)`,
+        badge: '俯视图',
+        edgeLabel: '俯视图',
+        role: 'multiview' as const,
+        prompt: `严格锚定参考图的同一件完整文创产品，将相机置于正上方 90° 垂直向下俯拍，输出纯白 #FFFFFF 无影背景的正交俯视单视图（单张居中完整展示），清晰呈现顶部开口、盖面镂空纹样及底盘外圆同心比例，严禁文字`,
+      },
+      components: {
+        title: `${sourceNode.title.slice(0, 10)} · 独立组件图`,
+        badge: '组件单件',
+        edgeLabel: '组件图',
+        role: 'exploded' as const,
+        prompt: `严格锚定参考图的同一件文创产品，将其拆解为各自独立平铺整齐排列的零部件单件图（例如顶盖件、器身主体、内胆/香插、连接件/卡扣、底座/承盘等），纯白 #FFFFFF 无影棚拍背景，便于工厂开模清点与核对，严禁文字标注`,
+      },
+      upscale: {
+        title: `${sourceNode.title.slice(0, 10)} · 高清细节放大`,
+        badge: '高清放大',
+        edgeLabel: '细节放大',
+        role: 'edited' as const,
+        prompt: `严格 100% 像素级保持参考图的构图、视角、器型轮廓、纹样位置与配色完全不变，不改动任何设计内容，仅执行 8K 超清细节放大修复：锐化雕花/错金/釉面开片微距肌理，去除模糊、噪点与压缩伪影，提升商业棚拍光影质感`,
       },
     }[kind];
 
@@ -2891,7 +3008,12 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 
         {/* Right Clean Utility Strip (4 actions only) */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {isReviewingOthers && (
+          {isStrictReviewer ? (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#FEF3C7] text-[#B45309] border border-[#F59E0B]/40">
+              <Lock className="w-3 h-3" />
+              公司审核人员 · 只读批注
+            </span>
+          ) : isReviewingOthers ? (
             <button
               type="button"
               onClick={() => setReviewOnlyMode((v) => !v)}
@@ -2904,16 +3026,18 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               <Lock className="w-3 h-3" />
               {reviewOnlyMode ? '只读审阅中 · 点此切换编辑' : '主管编辑模式'}
             </button>
-          )}
+          ) : null}
 
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium text-[#1A1D1C] bg-[#FAF8F4] border border-black/[0.08] hover:border-[#135B56]/40 cursor-pointer"
-          >
-            <ImagePlus className="w-3.5 h-3.5 text-[#135B56]" />
-            拖入参考图
-          </button>
+          {!isStrictReviewer && (
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium text-[#1A1D1C] bg-[#FAF8F4] border border-black/[0.08] hover:border-[#135B56]/40 cursor-pointer"
+            >
+              <ImagePlus className="w-3.5 h-3.5 text-[#135B56]" />
+              拖入参考图
+            </button>
+          )}
           <input
             ref={fileInputRef}
             type="file"
@@ -2952,14 +3076,29 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             </a>
           )}
 
-          <button
-            type="button"
-            onClick={() => setShowKnowledgeDrawer(true)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium text-[#545956] hover:text-[#1A1D1C] hover:bg-black/[0.04] cursor-pointer"
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            知识库
-          </button>
+          {(() => {
+            const relatedCount = existingKnowledge.filter(
+              (a) =>
+                (task.museum && a.museum === task.museum) ||
+                (task.category && a.category && a.category.includes(task.category.slice(0, 2)))
+            ).length;
+            return (
+              <button
+                type="button"
+                onClick={() => setShowKnowledgeDrawer(true)}
+                title={relatedCount > 0 ? `已匹配 ${relatedCount} 份同馆/同品类参考资产，点击查看并引入` : '打开知识库抽屉'}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium text-[#545956] hover:text-[#1A1D1C] hover:bg-black/[0.04] cursor-pointer"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                知识库
+                {relatedCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-[#E9F3F1] text-[#135B56] text-[10px] font-semibold">
+                    推荐 {relatedCount}
+                  </span>
+                )}
+              </button>
+            );
+          })()}
 
           {isQuickMode && tasks.length > 0 && (
             <button
@@ -3074,6 +3213,22 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               <>
                 <span className="w-px h-3 bg-black/10" />
                 <span className="text-[#D97706] font-medium">待处理批注 {totalPinCount}</span>
+              </>
+            )}
+            {!isQuickMode && (
+              <>
+                <span className="w-px h-3 bg-black/10" />
+                <button
+                  type="button"
+                  onClick={() => setShowFeatureProfileModal(true)}
+                  className={`inline-flex items-center gap-1 font-medium cursor-pointer hover:underline ${
+                    task.consistency?.locked ? 'text-[#B45309]' : 'text-[#545956]'
+                  }`}
+                  title="查看或编辑 7 项产品特征档案（锁定后生图自动注入一致性约束）"
+                >
+                  <ShieldCheck className="w-3 h-3" />
+                  {task.consistency?.locked ? '特征档案已锁' : '特征档案'}
+                </button>
               </>
             )}
             <span className="w-px h-3 bg-black/10 hidden sm:inline" />
@@ -3675,6 +3830,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                               title: node.title,
                               scope: task.authScope === 'project_only' ? 'restricted' : 'department',
                               designPhilosophy: dnaNode?.dna?.culturalStory || task.brief || '',
+                              applicableScene: `${task.category || '文创衍生'} / 礼赠陈列`,
                               tags: [task.dynasty, task.category, node.badge].filter(Boolean).join('、'),
                             });
                           }}
@@ -3769,6 +3925,45 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                             </button>
                           );
                         })}
+                        {!reviewOnlyMode && (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              const val = customMotifInput.trim();
+                              if (!val || !node.dna) return;
+                              if (node.dna.motifs.includes(val)) {
+                                setCustomMotifInput('');
+                                return;
+                              }
+                              setNodes((prev) =>
+                                prev.map((item) =>
+                                  item.id === node.id && item.dna
+                                    ? {
+                                        ...item,
+                                        dna: {
+                                          ...item.dna,
+                                          motifs: [...item.dna.motifs, val],
+                                          activeMotifs: [...item.dna.activeMotifs, val],
+                                        },
+                                      }
+                                    : item
+                                )
+                              );
+                              setCustomMotifInput('');
+                            }}
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center"
+                          >
+                            <input
+                              type="text"
+                              value={customMotifInput}
+                              onChange={(e) => setCustomMotifInput(e.target.value)}
+                              placeholder="+ 标注元素"
+                              className="w-20 focus:w-28 transition-all px-2 py-0.5 rounded-full border border-dashed border-black/20 text-[10px] outline-none focus:border-[#135B56] bg-white"
+                            />
+                          </form>
+                        )}
                       </div>
                     </div>
 
@@ -4028,29 +4223,81 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           <div className="text-xs font-semibold text-[#B91C1C]">生成未成功</div>
                           <div className="text-[10.5px] text-[#6B7280] leading-relaxed line-clamp-5">{node.errorText}</div>
                           {!reviewOnlyMode && (
-                            <div className="flex items-center justify-center gap-2 pt-1">
+                            <div className="space-y-2 pt-1">
+                              {node.prompt && node.beforeUrl && (
+                                <div className="flex flex-wrap justify-center gap-1" onClick={(e) => e.stopPropagation()}>
+                                  {[
+                                    { id: 'shape', label: '器型漂移', fix: '必须严格锁死原图器型轮廓与剪影', neg: '器型变形、改变轮廓' },
+                                    { id: 'motif', label: '纹样丢失', fix: '完整保留原图核心雕刻与纹样细节', neg: '纹样简化丢失、空白表面' },
+                                    { id: 'angle', label: '视角未变', fix: '必须按指令真实旋转相机视角，严禁复制正面图', neg: '重复相同视角' },
+                                    { id: 'text', label: '出现文字', fix: '画面纯净无任何文字水印标尺', neg: '文字、水印、英文、标签、数字' },
+                                    { id: 'mat', label: '材质不符', fix: '强化真实物理材质微距质感与色泽', neg: '廉价塑料感、油腻反光' },
+                                    { id: 'ratio', label: '比例压扁', fix: '严格保持高宽比例与底座承盘完整', neg: '压扁、拉宽、缺失底座' },
+                                  ].map((r) => {
+                                    const active = (retryReasonsByNode[node.id] || []).includes(r.id);
+                                    return (
+                                      <button
+                                        key={r.id}
+                                        type="button"
+                                        onClick={() =>
+                                          setRetryReasonsByNode((prev) => {
+                                            const cur = prev[node.id] || [];
+                                            return {
+                                              ...prev,
+                                              [node.id]: cur.includes(r.id) ? cur.filter((x) => x !== r.id) : [...cur, r.id],
+                                            };
+                                          })
+                                        }
+                                        className={`px-1.5 py-0.5 rounded text-[9.5px] border cursor-pointer ${
+                                          active
+                                            ? 'bg-[#FEF3C7] border-[#D97706] text-[#92400E] font-semibold'
+                                            : 'bg-white border-black/10 text-[#6B7280] hover:border-black/25'
+                                        }`}
+                                      >
+                                        {r.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                              <div className="flex items-center justify-center gap-2">
                               {node.prompt && node.beforeUrl && (
                                 <button
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
+                                    const pickedIds = retryReasonsByNode[node.id] || [];
+                                    const reasonMap: Record<string, { fix: string; neg: string }> = {
+                                      shape: { fix: '必须严格锁死原图器型轮廓与剪影', neg: '器型变形、改变轮廓' },
+                                      motif: { fix: '完整保留原图核心雕刻与纹样细节', neg: '纹样简化丢失' },
+                                      angle: { fix: '必须按指令真实旋转相机视角，严禁复制正面图', neg: '重复相同视角' },
+                                      text: { fix: '画面纯净无任何文字水印标尺', neg: '文字、水印、英文、标签' },
+                                      mat: { fix: '强化真实物理材质微距质感与色泽', neg: '廉价塑料感' },
+                                      ratio: { fix: '严格保持高宽比例与底座承盘完整', neg: '压扁、拉宽、缺失底座' },
+                                    };
+                                    const fixes = pickedIds.map((id) => reasonMap[id]?.fix).filter(Boolean);
+                                    const negs = pickedIds.map((id) => reasonMap[id]?.neg).filter(Boolean);
+                                    const extraPrompt = fixes.length > 0 ? ` 【针对性修正约束：${fixes.join('；')}】` : '';
+                                    const nextNeg = [node.negativePrompt, ...negs].filter(Boolean).join('、');
                                     const parentEdge = edges.find((ed) => ed.to === node.id);
                                     setNodes((prev) => prev.filter((x) => x.id !== node.id));
                                     setEdges((prev) => prev.filter((ed) => ed.from !== node.id && ed.to !== node.id));
                                     void spawnGeneratedNode({
                                       parentIds: parentEdge ? [parentEdge.from] : [],
-                                      edgeLabel: parentEdge?.label || '重试',
+                                      edgeLabel: parentEdge?.label || '修正重试',
                                       role: node.role,
                                       title: node.title,
                                       badge: node.badge,
-                                      prompt: node.prompt!,
+                                      prompt: `${node.prompt!}${extraPrompt}`,
+                                      negativePrompt: nextNeg || undefined,
+                                      seed: node.seed,
                                       referenceImageUrl: node.beforeUrl!,
                                       fixedPos: { x: node.x, y: node.y },
                                     });
                                   }}
                                   className="px-2.5 py-1 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-[11px] font-medium cursor-pointer"
                                 >
-                                  重试
+                                  {(retryReasonsByNode[node.id] || []).length > 0 ? '按修正约束重试' : '重试'}
                                 </button>
                               )}
                               <button
@@ -4067,6 +4314,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                               >
                                 删除卡片
                               </button>
+                              </div>
                             </div>
                           )}
                         </div>
@@ -4223,17 +4471,23 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   生成馆长提案板
                 </button>
                 {selectedNodes.filter((n) => n.imageUrl).length >= 2 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const imgs = selectedNodes.filter((n) => n.imageUrl);
-                      setCompareModalPair({ left: imgs[0], right: imgs[1] });
-                    }}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer"
-                  >
-                    <Columns2 className="w-3.5 h-3.5" />
-                    并排对比
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const imgs = selectedNodes.filter((n) => n.imageUrl);
+                        if (imgs.length >= 3) {
+                          setMultiCompareNodes(imgs.slice(0, 4));
+                        } else {
+                          setCompareModalPair({ left: imgs[0], right: imgs[1] });
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer"
+                    >
+                      <Columns2 className="w-3.5 h-3.5" />
+                      {selectedNodes.filter((n) => n.imageUrl).length >= 3
+                        ? `同屏对照 (${Math.min(4, selectedNodes.filter((n) => n.imageUrl).length)}张)`
+                        : '并排对比'}
+                    </button>
                 )}
                 <button
                   type="button"
@@ -4360,6 +4614,72 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       >
                         一键试穿所选 {pickedMaterials.length} 种材质
                       </button>
+                      <div className="pt-2 border-t border-black/[0.07] space-y-1.5">
+                        <div className="text-[10.5px] font-semibold text-[#545956]">一键颜色替换（锁死造型与材质）</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {[
+                            { name: '天青釉', hex: '#7FA9A0' },
+                            { name: '故宫朱红', hex: '#9E2A2B' },
+                            { name: '古法鎏金', hex: '#C49A45' },
+                            { name: '月白瓷', hex: '#EAECEF' },
+                            { name: '墨玉黑', hex: '#232629' },
+                            { name: '敦煌石绿', hex: '#3B7A69' },
+                          ].map((c) => (
+                            <button
+                              key={c.name}
+                              type="button"
+                              onClick={() => {
+                                setOpenMenu('none');
+                                void spawnGeneratedNode({
+                                  parentIds: [primarySelected.id],
+                                  edgeLabel: `换色·${c.name}`,
+                                  role: 'material',
+                                  title: `${primarySelected.title.slice(0, 10)} · ${c.name}`,
+                                  badge: '颜色替换',
+                                  prompt: `严格 100% 锁死参考图的器型轮廓、视角、背景与纹样布局不变，仅将产品主体配色替换为「${c.name}」（传统色系 ${c.hex}），保留原有光影与材质细节`,
+                                  referenceImageUrl: primarySelected.imageUrl!,
+                                  stageHint: 'deepen',
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-black/10 hover:border-[#135B56] text-[10px] cursor-pointer"
+                            >
+                              <span className="w-2.5 h-2.5 rounded-full border border-black/15" style={{ backgroundColor: c.hex }} />
+                              {c.name}
+                            </button>
+                          ))}
+                        </div>
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const col = customColorInput.trim();
+                            if (!col) return;
+                            setCustomColorInput('');
+                            setOpenMenu('none');
+                            void spawnGeneratedNode({
+                              parentIds: [primarySelected.id],
+                              edgeLabel: `换色·${col.slice(0, 4)}`,
+                              role: 'material',
+                              title: `${primarySelected.title.slice(0, 10)} · ${col}`,
+                              badge: '颜色替换',
+                              prompt: `严格 100% 锁死参考图的器型轮廓、视角、背景与纹样布局不变，仅将产品主体配色替换为「${col}」，保留原有光影与材质细节`,
+                              referenceImageUrl: primarySelected.imageUrl!,
+                              stageHint: 'deepen',
+                            });
+                          }}
+                          className="flex gap-1"
+                        >
+                          <input
+                            type="text"
+                            value={customColorInput}
+                            onChange={(e) => setCustomColorInput(e.target.value)}
+                            placeholder="自定义颜色/色号（如 豆绿）"
+                            className="flex-1 px-2 py-1 rounded-lg border border-black/12 text-[10.5px] outline-none focus:border-[#135B56]"
+                          />
+                          <button type="submit" className="px-2 py-1 rounded-lg bg-[#E9F3F1] text-[#135B56] text-[10.5px] font-semibold cursor-pointer">
+                            换色
+                          </button>
+                        </form>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -4414,14 +4734,47 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         onClick={() => void handleSpawnDerivedView(primarySelected, 'multiview')}
                         className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
                       >
-                        📐 同源多视角三视图
+                        📐 同源多视角三视图（2×2 合集）
                       </button>
+                      <div className="grid grid-cols-4 gap-1 px-1.5 py-0.5">
+                        {(
+                          [
+                            { k: 'view_front', label: '正视' },
+                            { k: 'view_side', label: '侧视' },
+                            { k: 'view_back', label: '背视' },
+                            { k: 'view_top', label: '俯视' },
+                          ] as const
+                        ).map((v) => (
+                          <button
+                            key={v.k}
+                            type="button"
+                            onClick={() => void handleSpawnDerivedView(primarySelected, v.k)}
+                            className="py-1 rounded-lg bg-[#FAF8F4] hover:bg-[#E9F3F1] hover:text-[#135B56] border border-black/[0.06] text-[10.5px] font-medium cursor-pointer"
+                          >
+                            {v.label}
+                          </button>
+                        ))}
+                      </div>
                       <button
                         type="button"
                         onClick={() => void handleSpawnDerivedView(primarySelected, 'exploded')}
                         className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
                       >
                         🧩 结构拆分爆炸图
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSpawnDerivedView(primarySelected, 'components')}
+                        className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
+                      >
+                        🔩 独立组件单件图（平铺清点）
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSpawnDerivedView(primarySelected, 'upscale')}
+                        className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
+                      >
+                        🔍 细节放大 / 超清肌理修复
                       </button>
                       <button
                         type="button"
@@ -4529,7 +4882,26 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         badge: n.id === primarySelected.id ? '主基准 ★' : n.badge === '主基准 ★' ? '创意方案' : n.badge,
                       }))
                     );
-                    onNotify(`已将「${primarySelected.title}」锚定为本项目视觉主基准`);
+                    if (!isQuickMode) {
+                      const prevCp = task.consistency;
+                      const nextCp = {
+                        locked: true,
+                        masterConceptId: primarySelected.id,
+                        silhouette: prevCp?.silhouette || dnaNode?.dna?.silhouette || `${task.artifactName}核心器型轮廓`,
+                        motifPlacement: prevCp?.motifPlacement || (dnaNode?.dna?.activeMotifs || []).join('、') || '主体对称主纹样',
+                        structureRelation: prevCp?.structureRelation || '顶盖、器身主体与底座承盘完整衔接',
+                        proportion: prevCp?.proportion || '严格保持主基准图高宽比例',
+                        colorPalette: prevCp?.colorPalette?.length ? prevCp.colorPalette : dnaNode?.dna?.colorPalette || [],
+                        materialFinish: prevCp?.materialFinish || (task.materials || []).join('、') || '延续主基准材质工艺',
+                        immutableElements: prevCp?.immutableElements?.length
+                          ? prevCp.immutableElements
+                          : (dnaNode?.dna?.activeMotifs || []).slice(0, 4),
+                        seedLock: primarySelected.seed || prevCp?.seedLock || 0,
+                        refWeight: prevCp?.refWeight || 0.85,
+                      };
+                      onUpdateTask({ ...task, consistency: nextCp });
+                    }
+                    onNotify(`已锚定「${primarySelected.title}」为主基准并更新产品特征档案（点左上角「特征档案已锁」可微调 7 项约束）`);
                   }}
                   title="锁定为视觉主基准"
                   className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs cursor-pointer ${
@@ -4973,9 +5345,17 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             setShowKnowledgeDrawer(false);
             onJumpToKnowledge();
           }}
-          onImport={(asset: KnowledgeAsset, _mode: KnowledgeImportMode) => {
+          onImport={(asset: KnowledgeAsset, mode: KnowledgeImportMode) => {
             if (reviewOnlyMode) {
               onNotify('当前为只读审阅模式，无法向设计师画布写入参考图');
+              return;
+            }
+            if (mode === 'prompt_only') {
+              const p = asset.prompt || `参考「${asset.title}」：${asset.designPhilosophy}`;
+              setCommandInput(p);
+              setShowKnowledgeDrawer(false);
+              commandInputRef.current?.focus();
+              onNotify(`已将「${asset.title}」的提示词填入底部输入框`);
               return;
             }
             pushUndoSnapshot(`引入知识库「${asset.title}」`);
@@ -4984,9 +5364,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               role: 'reference',
               badge: '上传参考',
             });
-            const nid = `node-kb-${Date.now()}`;
-            setNodes((prev) => [
-              ...prev,
+            const baseId = Date.now();
+            const nid = `node-kb-${baseId}`;
+            const toAdd: CanvasNode[] = [
               {
                 id: nid,
                 type: 'image',
@@ -4998,12 +5378,33 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 width: 280,
                 imageUrl: asset.image,
                 prompt: asset.prompt,
+                negativePrompt: asset.negativePrompt,
                 pins: [],
               },
-            ]);
-            setSelectedIds([nid]);
+            ];
+            if (mode === 'all' && asset.referenceImage && asset.referenceImage !== asset.image) {
+              toAdd.push({
+                id: `node-kb-ref-${baseId}`,
+                type: 'image',
+                role: 'reference',
+                title: `关联原图 · ${asset.title}`,
+                badge: '原始参考图',
+                x: pos.x + 305,
+                y: pos.y,
+                width: 260,
+                imageUrl: asset.referenceImage,
+                pins: [],
+              });
+            }
+            setNodes((prev) => [...prev, ...toAdd]);
+            setSelectedIds(toAdd.map((n) => n.id));
+            if (mode === 'all' && asset.prompt) setCommandInput(asset.prompt);
             setShowKnowledgeDrawer(false);
-            onNotify(`已将知识库案例「${asset.title}」放入画布！按住 Shift 选中它和文物图即可跨图混搭融图`);
+            onNotify(
+              mode === 'all'
+                ? `已引入「${asset.title}」${toAdd.length > 1 ? '（含成品图、原始参考图与提示词）' : '（含成品图与提示词）'}`
+                : `已将知识库参考图「${asset.title}」放入画布`
+            );
           }}
         />
       )}
@@ -5012,15 +5413,53 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       {showSnapshotsDrawer && (
         <div className="fixed inset-0 z-50 bg-black/35 flex justify-end">
           <div className="w-full max-w-[380px] bg-white h-full shadow-2xl flex flex-col">
-            <div className="h-12 px-4 border-b border-black/[0.08] flex items-center justify-between">
+            <div className="h-12 px-4 border-b border-black/[0.08] flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-[#1A1D1C]">项目历史快照与一键回滚</span>
-              <button
-                type="button"
-                onClick={() => setShowSnapshotsDrawer(false)}
-                className="p-1 rounded hover:bg-black/5 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                {!reviewOnlyMode && (
+                  <button
+                    type="button"
+                    disabled={savingSnapshot}
+                    onClick={async () => {
+                      const label = window.prompt('输入快照备注（留空默认「手动保存画布快照」）', '阶段里程碑画布快照');
+                      if (label === null) return;
+                      setSavingSnapshot(true);
+                      try {
+                        const safeUrl = (u?: string) => (u && u.startsWith('data:') && u.length > 180000 ? '' : u);
+                        const cleanNodes = nodesRef.current.map((n) => ({
+                          ...n,
+                          imageUrl: safeUrl(n.imageUrl),
+                          beforeUrl: safeUrl(n.beforeUrl),
+                          loading: false,
+                          loadingText: undefined,
+                        }));
+                        await api.createTaskSnapshot(task.id, label.trim() || '手动保存画布快照', {
+                          nodes: cleanNodes,
+                          edges,
+                          stageSections: stageSectionsRef.current,
+                          savedAt: Date.now(),
+                        });
+                        await loadSnapshots();
+                        onNotify('已保存完整画布快照（含卡片坐标、泳道、连线与文字卡）');
+                      } catch (err) {
+                        onNotify(err instanceof Error ? `保存快照失败：${err.message}` : '保存快照失败');
+                      } finally {
+                        setSavingSnapshot(false);
+                      }
+                    }}
+                    className="px-2 py-1 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-[10.5px] font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    {savingSnapshot ? '保存中...' : '+ 保存快照'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowSnapshotsDrawer(false)}
+                  className="p-1 rounded hover:bg-black/5 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-2">
               {loadingSnapshots ? (
@@ -5032,7 +5471,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   <div key={s.id} className="p-3 rounded-xl border border-black/[0.08] bg-[#FAF9F6] flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="text-xs font-semibold text-[#1A1D1C] truncate">v{s.rev} · {s.actionLabel}</div>
-                      <div className="text-[10.5px] text-[#868B87]">{s.operatorName} · {s.createdAt}</div>
+                      <div className="text-[10.5px] text-[#868B87]">
+                        {s.operatorName} · {s.createdAt}
+                        {s.hasCanvasGraph && <span className="ml-1 text-[#135B56] font-medium">· 含完整画布</span>}
+                      </div>
                     </div>
                     <button
                       type="button"
@@ -5047,11 +5489,29 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           const res = await api.rollbackTaskSnapshot(task.id, s.id);
                           pushUndoSnapshot(`历史回滚至 v${s.rev}`);
                           onUpdateTask(res.task);
-                          const rebuilt = buildInitialCanvasFromTask(res.task);
-                          setNodes(rebuilt.nodes);
-                          setEdges(rebuilt.edges);
+                          if (res.canvasGraph && Array.isArray(res.canvasGraph.nodes) && res.canvasGraph.nodes.length > 0) {
+                            const rNodes = (res.canvasGraph.nodes as CanvasNode[]).map((n) => ({ ...n, loading: false }));
+                            const rEdges = Array.isArray(res.canvasGraph.edges) ? (res.canvasGraph.edges as CanvasEdge[]) : [];
+                            const rSections = Array.isArray(res.canvasGraph.stageSections)
+                              ? (res.canvasGraph.stageSections as typeof stageSections)
+                              : [];
+                            skipNextCloudSaveRef.current = true;
+                            localSavedAtRef.current = res.canvasUpdatedAt || Date.now();
+                            setNodes(rNodes);
+                            setEdges(rEdges);
+                            setStageSections(rSections);
+                            try {
+                              localStorage.setItem(storageKey, JSON.stringify({ nodes: rNodes, edges: rEdges, savedAt: localSavedAtRef.current }));
+                              localStorage.setItem(`${storageKey}__sections`, JSON.stringify(rSections));
+                            } catch { /* ignore */ }
+                            onNotify('已完整回滚至该历史快照（含画布排布、泳道与文字卡）');
+                          } else {
+                            const rebuilt = buildInitialCanvasFromTask(res.task);
+                            setNodes(rebuilt.nodes);
+                            setEdges(rebuilt.edges);
+                            onNotify('已回滚至所选历史快照并刷新画布（可按 Ctrl+Z 撤销）');
+                          }
                           setShowSnapshotsDrawer(false);
-                          onNotify('已回滚至所选历史快照并刷新画布（可按 Ctrl+Z 撤销）');
                         } catch (err) {
                           onNotify(err instanceof Error ? err.message : '回滚失败');
                         }
@@ -5466,14 +5926,44 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       }`}
                     >
                       <div className="text-xs font-semibold text-[#1A1D1C]">{opt.label}</div>
-                      <div className="text-[10px] text-[#6E7370]">{opt.sub}</div>
+                      <div className="text-[10px] text-[#6E7370]">
+                        {opt.id === 'enterprise' && currentUserRole !== 'lead' ? '提交后待主管确认发布' : opt.sub}
+                      </div>
                     </button>
                   ))}
                 </div>
               </div>
 
+              {(() => {
+                const dup =
+                  archiveDraft.title.trim().length >= 3
+                    ? existingKnowledge.find(
+                        (k) =>
+                          k.image === archiveDraft.node.imageUrl ||
+                          k.title.toLowerCase() === archiveDraft.title.trim().toLowerCase()
+                      )
+                    : undefined;
+                if (!dup) return null;
+                return (
+                  <div className="px-3 py-2 rounded-xl bg-[#FEF3C7]/80 border border-[#F59E0B]/35 text-[11px] text-[#92400E]">
+                    去重提醒：知识库中已有相同或同名条目「{dup.title}」，请核对避免重复收录。
+                  </div>
+                );
+              })()}
+
               <div className="space-y-1">
-                <label className="text-xs font-medium text-[#1A1D1C]">设计理念与适用场景</label>
+                <label className="text-xs font-medium text-[#1A1D1C]">适用场景</label>
+                <input
+                  type="text"
+                  value={archiveDraft.applicableScene}
+                  onChange={(e) => setArchiveDraft({ ...archiveDraft, applicableScene: e.target.value })}
+                  placeholder="如：书房雅器、博物馆伴手礼、节庆联名礼盒..."
+                  className="w-full px-3 py-1.5 rounded-xl border border-black/15 text-xs outline-none focus:border-[#135B56]"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-[#1A1D1C]">设计理念</label>
                 <textarea
                   rows={3}
                   value={archiveDraft.designPhilosophy}
@@ -5508,6 +5998,11 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       .split(/[、,，\s]+/)
                       .map((t) => t.trim())
                       .filter(Boolean);
+                    const paramBits = [
+                      archiveDraft.node.modelLabel || selectedModelId,
+                      archiveDraft.node.seed != null ? `Seed: ${archiveDraft.node.seed}` : '',
+                      archiveDraft.node.referenceConditioned ? '图生图锁一致' : '',
+                    ].filter(Boolean);
                     onArchiveToKnowledge({
                       id: `ka-${Date.now()}`,
                       type: archiveDraft.node.role === 'artifact' ? 'artifact' : 'case',
@@ -5516,10 +6011,17 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       dynasty: task.dynasty,
                       category: task.category,
                       image: archiveDraft.node.imageUrl!,
+                      referenceImage: archiveDraft.node.beforeUrl || task.artifactImage || undefined,
                       prompt:
                         archiveDraft.node.prompt ||
                         `${task.title} · ${archiveDraft.title.trim() || archiveDraft.node.title}`,
+                      negativePrompt: archiveDraft.node.negativePrompt || undefined,
+                      paramsSummary: paramBits.join(' · ') || undefined,
                       designPhilosophy: archiveDraft.designPhilosophy.trim() || task.brief,
+                      applicableScene: archiveDraft.applicableScene.trim() || undefined,
+                      sourceTaskId: task.id,
+                      sourceTaskTitle: task.title,
+                      version: archiveDraft.node.badge,
                       modelId: selectedModelId,
                       author: currentUserName,
                       department: '设计部',
@@ -5794,6 +6296,214 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   )}
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: 7-FIELD PRODUCT FEATURE PROFILE (产品特征档案) ==================== */}
+      {showFeatureProfileModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setShowFeatureProfileModal(false)}
+        >
+          <div
+            className="w-full max-w-[540px] max-h-[88vh] bg-white rounded-2xl shadow-2xl border border-black/10 overflow-hidden flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="h-12 px-5 border-b border-black/[0.07] flex items-center justify-between bg-[#FAF9F6]">
+              <span className="text-sm font-bold text-[#1A1D1C] flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-[#135B56]" />
+                产品特征档案（7 项一致性约束）
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowFeatureProfileModal(false)}
+                className="p-1 rounded-lg hover:bg-black/5 text-[#545956] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-3 text-xs">
+              <label className="flex items-center justify-between p-2.5 rounded-xl bg-[#E9F3F1]/70 border border-[#135B56]/15 cursor-pointer">
+                <span className="font-semibold text-[#135B56]">生图时自动注入以下特征档案约束</span>
+                <input
+                  type="checkbox"
+                  disabled={reviewOnlyMode}
+                  checked={Boolean(task.consistency?.locked)}
+                  onChange={(e) =>
+                    onUpdateTask({
+                      ...task,
+                      consistency: {
+                        masterConceptId: task.consistency?.masterConceptId || masterNode?.id || '',
+                        silhouette: task.consistency?.silhouette || dnaNode?.dna?.silhouette || '',
+                        motifPlacement: task.consistency?.motifPlacement || '',
+                        structureRelation: task.consistency?.structureRelation || '',
+                        proportion: task.consistency?.proportion || '',
+                        colorPalette: task.consistency?.colorPalette || dnaNode?.dna?.colorPalette || [],
+                        materialFinish: task.consistency?.materialFinish || (task.materials || []).join('、'),
+                        immutableElements: task.consistency?.immutableElements || dnaNode?.dna?.activeMotifs || [],
+                        seedLock: task.consistency?.seedLock || 0,
+                        refWeight: task.consistency?.refWeight || 0.85,
+                        locked: e.target.checked,
+                      },
+                    })
+                  }
+                  className="accent-[#135B56] w-4 h-4"
+                />
+              </label>
+              {(
+                [
+                  { key: 'silhouette', label: '1. 核心外形', placeholder: '如：尖顶镂空博山盖、高足承盘、细长竖向轮廓' },
+                  { key: 'motifPlacement', label: '2. 纹样位置', placeholder: '如：盖面叠峦瑞兽、器腹错金云气纹、底盘卷云边' },
+                  { key: 'structureRelation', label: '3. 结构关系', placeholder: '如：顶盖子母口扣合、盘龙支柱连接炉腹与承盘' },
+                  { key: 'proportion', label: '4. 比例规范', placeholder: '如：通高:最大外径 ≈ 1.68:1，严禁压扁' },
+                  { key: 'materialFinish', label: '5. 材质工艺', placeholder: '如：仿古青铜做旧、错金描金、天青釉开片' },
+                ] as const
+              ).map((f) => (
+                <div key={f.key} className="space-y-1">
+                  <label className="font-medium text-[#1A1D1C]">{f.label}</label>
+                  <input
+                    type="text"
+                    disabled={reviewOnlyMode}
+                    value={(task.consistency?.[f.key] as string) || ''}
+                    onChange={(e) =>
+                      onUpdateTask({
+                        ...task,
+                        consistency: {
+                          locked: Boolean(task.consistency?.locked),
+                          masterConceptId: task.consistency?.masterConceptId || masterNode?.id || '',
+                          silhouette: task.consistency?.silhouette || '',
+                          motifPlacement: task.consistency?.motifPlacement || '',
+                          structureRelation: task.consistency?.structureRelation || '',
+                          proportion: task.consistency?.proportion || '',
+                          colorPalette: task.consistency?.colorPalette || dnaNode?.dna?.colorPalette || [],
+                          materialFinish: task.consistency?.materialFinish || '',
+                          immutableElements: task.consistency?.immutableElements || [],
+                          seedLock: task.consistency?.seedLock || 0,
+                          refWeight: task.consistency?.refWeight || 0.85,
+                          [f.key]: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder={f.placeholder}
+                    className="w-full px-3 py-1.5 rounded-xl border border-black/15 outline-none focus:border-[#135B56] disabled:bg-[#F4F3EF]"
+                  />
+                </div>
+              ))}
+              <div className="space-y-1">
+                <label className="font-medium text-[#1A1D1C]">6. 色彩约束（色卡）</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {(task.consistency?.colorPalette?.length ? task.consistency.colorPalette : dnaNode?.dna?.colorPalette || []).map((c) => (
+                    <span
+                      key={`${c.name}-${c.hex}`}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#FAF8F4] border border-black/[0.08] text-[11px]"
+                    >
+                      <span className="w-3 h-3 rounded-full border border-black/15" style={{ backgroundColor: c.hex }} />
+                      {c.name} ({c.hex})
+                    </span>
+                  ))}
+                  {!(task.consistency?.colorPalette?.length || dnaNode?.dna?.colorPalette?.length) && (
+                    <span className="text-[#868B87]">请先点「AI 深度识图」提取传统色卡</span>
+                  )}
+                </div>
+              </div>
+              <div className="space-y-1">
+                <label className="font-medium text-[#1A1D1C]">7. 不可变元素（顿号分隔）</label>
+                <input
+                  type="text"
+                  disabled={reviewOnlyMode}
+                  value={(task.consistency?.immutableElements || []).join('、')}
+                  onChange={(e) =>
+                    onUpdateTask({
+                      ...task,
+                      consistency: {
+                        locked: Boolean(task.consistency?.locked),
+                        masterConceptId: task.consistency?.masterConceptId || masterNode?.id || '',
+                        silhouette: task.consistency?.silhouette || '',
+                        motifPlacement: task.consistency?.motifPlacement || '',
+                        structureRelation: task.consistency?.structureRelation || '',
+                        proportion: task.consistency?.proportion || '',
+                        colorPalette: task.consistency?.colorPalette || dnaNode?.dna?.colorPalette || [],
+                        materialFinish: task.consistency?.materialFinish || '',
+                        seedLock: task.consistency?.seedLock || 0,
+                        refWeight: task.consistency?.refWeight || 0.85,
+                        immutableElements: e.target.value
+                          .split(/[、,，]/)
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                      },
+                    })
+                  }
+                  placeholder="如：盘龙支柱、镂空博山尖顶、圆形承盘"
+                  className="w-full px-3 py-1.5 rounded-xl border border-black/15 outline-none focus:border-[#135B56] disabled:bg-[#F4F3EF]"
+                />
+              </div>
+            </div>
+            <div className="px-5 py-3 border-t border-black/[0.06] flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowFeatureProfileModal(false);
+                  onNotify('产品特征档案已同步保存');
+                }}
+                className="px-4 py-1.5 rounded-lg bg-[#135B56] text-white text-xs font-semibold cursor-pointer"
+              >
+                完成
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: MULTI-IMAGE COMPARE (2-4张同屏对照) ==================== */}
+      {multiCompareNodes && multiCompareNodes.length >= 2 && (
+        <div
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setMultiCompareNodes(null)}
+        >
+          <div
+            className="w-full max-w-[1200px] max-h-[90vh] bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="h-12 px-5 border-b border-black/[0.08] flex items-center justify-between bg-[#FAF9F6]">
+              <span className="text-sm font-bold text-[#1A1D1C] flex items-center gap-1.5">
+                <Columns2 className="w-4 h-4 text-[#135B56]" />
+                同组多图同屏对照检查（{multiCompareNodes.length} 张）
+              </span>
+              <button
+                type="button"
+                onClick={() => setMultiCompareNodes(null)}
+                className="p-1 rounded-lg hover:bg-black/5 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div
+              className={`p-5 overflow-auto grid gap-4 ${
+                multiCompareNodes.length === 2
+                  ? 'grid-cols-2'
+                  : multiCompareNodes.length === 3
+                    ? 'grid-cols-3'
+                    : 'grid-cols-2 lg:grid-cols-4'
+              }`}
+            >
+              {multiCompareNodes.map((n, i) => (
+                <div key={n.id} className="rounded-xl border border-black/[0.08] overflow-hidden bg-[#FAF9F6] flex flex-col">
+                  <img src={n.imageUrl} alt={n.title} className="w-full aspect-square object-contain bg-white" />
+                  <div className="p-3 space-y-1 text-xs">
+                    <div className="flex items-center gap-1.5">
+                      <span className="px-1.5 py-0.5 rounded bg-[#135B56] text-white text-[10px] font-bold">
+                        {String.fromCharCode(65 + i)}
+                      </span>
+                      <span className="font-semibold text-[#1A1D1C] truncate">{n.title}</span>
+                    </div>
+                    <div className="text-[10.5px] text-[#7A7F7C] truncate">
+                      {n.badge} {n.modelLabel ? `· ${n.modelLabel}` : ''}
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         </div>

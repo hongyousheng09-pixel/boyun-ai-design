@@ -47,6 +47,7 @@ interface WorkbenchViewProps {
     prompt: string;
     modelId?: ModelId;
     image?: string;
+    referenceImage?: string;
     museum?: string;
     category?: string;
     tags?: string[];

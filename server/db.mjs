@@ -242,6 +242,10 @@ function migrateTaskCanvasColumns() {
     if (!cols.includes('canvas_updated_at')) {
       db.exec("ALTER TABLE tasks ADD COLUMN canvas_updated_at INTEGER NOT NULL DEFAULT 0");
     }
+    const snapCols = db.prepare('PRAGMA table_info(task_snapshots)').all().map((c) => c.name);
+    if (!snapCols.includes('canvas_graph_json')) {
+      db.exec("ALTER TABLE task_snapshots ADD COLUMN canvas_graph_json TEXT NOT NULL DEFAULT ''");
+    }
   } catch {
     // ignore
   }
@@ -528,13 +532,22 @@ export function recordAiCallLog(entry) {
   return id;
 }
 
-export function getRuntimeMetrics() {
+export function getRuntimeMetrics(concurrency = { active: 0, peak: 0 }) {
   const sevenDays = db
     .prepare(
       `SELECT
          COUNT(*) AS total,
          SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS ok_cnt,
-         AVG(latency_ms) AS avg_ms
+         AVG(latency_ms) AS avg_ms,
+         SUM(
+           CASE
+             WHEN action LIKE '%视频%' OR action LIKE '%3D%' THEN 10
+             WHEN action LIKE '%生成%' OR action LIKE '%三视图%' OR action LIKE '%概念%' OR action LIKE '%方案%' OR action LIKE '%试穿%' THEN 4
+             WHEN action LIKE '%精修%' OR action LIKE '%重绘%' OR action LIKE '%线稿%' OR action LIKE '%纹样%' THEN 3
+             WHEN action LIKE '%识图%' OR action LIKE '%基因%' OR action LIKE '%部件%' THEN 2
+             ELSE 1
+           END
+         ) AS compute_pts
        FROM ai_call_logs
        WHERE created_at >= datetime('now', 'localtime', '-7 days')`
     )
@@ -544,6 +557,7 @@ export function getRuntimeMetrics() {
   const okCalls = Number(sevenDays?.ok_cnt || 0);
   const successRate = totalCalls > 0 ? Number(((okCalls / totalCalls) * 100).toFixed(1)) : 100;
   const avgLatencyMs = Math.round(Number(sevenDays?.avg_ms || 0));
+  const estimatedComputePoints7d = Number(sevenDays?.compute_pts || 0);
 
   let uploadBytes = 0;
   let uploadCount = 0;
@@ -576,6 +590,9 @@ export function getRuntimeMetrics() {
     uploadCount,
     storageLabel,
     configuredCompanyKeys: Number(configuredCompanyKeys || 0),
+    activeConcurrency: Number(concurrency?.active || 0),
+    peakConcurrency: Number(concurrency?.peak || 0),
+    estimatedComputePoints7d,
   };
 }
 

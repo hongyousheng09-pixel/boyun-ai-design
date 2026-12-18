@@ -36,6 +36,7 @@ interface KnowledgeBaseViewProps {
   onReuseAsset: (asset: KnowledgeAsset) => void;
   onAddExternalAsset: (asset: KnowledgeAsset) => void;
   onUpdateAsset: (updated: KnowledgeAsset) => void;
+  onApproveAsset?: (assetId: string) => void;
   onDeleteAsset: (assetId: string) => void;
   onNotify: (msg: string) => void;
 }
@@ -80,12 +81,15 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
   onReuseAsset,
   onAddExternalAsset,
   onUpdateAsset,
+  onApproveAsset,
   onDeleteAsset,
   onNotify,
 }) => {
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | KnowledgeType>('all');
   const [museumFilter, setMuseumFilter] = useState<string>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [dynastyFilter, setDynastyFilter] = useState<string>('all');
   const [scopeFilter, setScopeFilter] = useState<'all' | PermissionScope>('all');
   const [tagFilter, setTagFilter] = useState<string>('all');
   const [visualSearchActive, setVisualSearchActive] = useState(false);
@@ -114,6 +118,8 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
   const [extImagePreview, setExtImagePreview] = useState<string | null>(null);
   const [extSourceUrl, setExtSourceUrl] = useState('');
   const [extSourceLabel, setExtSourceLabel] = useState('');
+  const [extApplicableScene, setExtApplicableScene] = useState('');
+  const [extDynasty, setExtDynasty] = useState('');
   const [lightbox, setLightbox] = useState<{ src: string; title: string; subtitle?: string } | null>(null);
 
   // External Public Museum Open-Access Search (with source URL attribution)
@@ -200,8 +206,11 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
   };
 
   const selectedAsset = assets.find((a) => a.id === selectedAssetId) ?? null;
-  const allMuseums = Array.from(new Set(assets.map((a) => a.museum)));
-  const allTags = Array.from(new Set(assets.flatMap((a) => a.tags))).slice(0, 12);
+  const allMuseums = Array.from(new Set(assets.map((a) => a.museum).filter(Boolean)));
+  const allCategories = Array.from(new Set(assets.map((a) => a.category).filter(Boolean)));
+  const allDynasties = Array.from(new Set(assets.map((a) => a.dynasty).filter((d): d is string => Boolean(d))));
+  const allTags = Array.from(new Set(assets.flatMap((a) => a.tags))).slice(0, 14);
+  const isReviewer = currentRole === 'reviewer';
 
   useEffect(() => {
     if (!visualSearchActive || !visualQueryImg) {
@@ -228,6 +237,8 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
       if (typeFilter !== 'all' && a.type !== typeFilter) return false;
       if (scopeFilter !== 'all' && a.scope !== scopeFilter) return false;
       if (museumFilter !== 'all' && a.museum !== museumFilter) return false;
+      if (categoryFilter !== 'all' && a.category !== categoryFilter) return false;
+      if (dynastyFilter !== 'all' && (a.dynasty || '') !== dynastyFilter) return false;
       if (tagFilter !== 'all' && !a.tags.includes(tagFilter)) return false;
       if (query.trim()) {
         const q = query.trim().toLowerCase();
@@ -297,7 +308,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
       type: extType,
       title: extTitle.trim() || '历史文创成品入库案例',
       museum: extMuseum,
-      dynasty: '宋代',
+      dynasty: extDynasty.trim() || '未注明',
       category: extCategory,
       tags: [TYPE_META[extType], extCategory.split('/')[0].trim()],
       image: extImagePreview || '/assets/concept_celadon_a.jpg',
@@ -305,6 +316,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
       modelId: 'liblib',
       paramsSummary: '外部成品上传',
       designPhilosophy: extPhilosophy.trim() || '团队历史优秀文创成品，沉淀供全体设计师复用。',
+      applicableScene: extApplicableScene.trim() || undefined,
       author: currentDesignerName,
       department: currentDesignerGroup,
       scope: extScope,
@@ -321,6 +333,8 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
     setExtPhilosophy('');
     setExtSourceUrl('');
     setExtSourceLabel('');
+    setExtApplicableScene('');
+    setExtDynasty('');
     setExtImagePreview(null);
   };
 
@@ -365,13 +379,15 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
               公开博物馆检索（含来源）
             </button>
           </div>
-          <button
-            onClick={() => setShowUploadModal(true)}
-            className="studio-btn-primary inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-medium cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            上传外部成品
-          </button>
+          {!isReviewer && (
+            <button
+              onClick={() => setShowUploadModal(true)}
+              className="studio-btn-primary inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-medium cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              上传外部成品
+            </button>
+          )}
         </div>
       </div>
 
@@ -627,11 +643,11 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <StudioSelect
               value={museumFilter}
               onChange={(val) => setMuseumFilter(val)}
-              className="min-w-[134px]"
+              className="min-w-[126px]"
               options={[
                 { value: 'all', label: '全部馆别' },
                 ...allMuseums.map((m) => ({ value: m, label: m })),
@@ -639,9 +655,29 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
             />
 
             <StudioSelect
+              value={categoryFilter}
+              onChange={(val) => setCategoryFilter(val)}
+              className="min-w-[122px]"
+              options={[
+                { value: 'all', label: '全部品类/类型' },
+                ...allCategories.map((c) => ({ value: c, label: c })),
+              ]}
+            />
+
+            <StudioSelect
+              value={dynastyFilter}
+              onChange={(val) => setDynastyFilter(val)}
+              className="min-w-[116px]"
+              options={[
+                { value: 'all', label: '全部朝代/风格' },
+                ...allDynasties.map((d) => ({ value: d, label: d })),
+              ]}
+            />
+
+            <StudioSelect
               value={scopeFilter}
               onChange={(val) => setScopeFilter(val as 'all' | PermissionScope)}
-              className="min-w-[120px]"
+              className="min-w-[112px]"
               options={[
                 { value: 'all', label: '全部权限' },
                 { value: 'enterprise', label: '全员共享' },
@@ -729,24 +765,30 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                   >
                     视觉相似 {similarityScore}%
                   </span>
+                ) : asset.pendingEnterpriseReview ? (
+                  <span className="absolute top-3 right-3 text-[10px] font-semibold px-2.5 py-0.5 rounded-lg bg-[#FEF3C7] text-[#B45309] border border-[#F59E0B]/40 shadow-2xs">
+                    待主管确认全员
+                  </span>
                 ) : asset.recommended ? (
                   <span className="absolute top-3 right-3 inline-flex items-center gap-1 text-[10px] font-medium px-2.5 py-0.5 rounded-lg bg-white/92 backdrop-blur-md text-[#A67B35] shadow-2xs">
                     <Star className="w-2.5 h-2.5 fill-[#B08948] text-[#B08948]" /> 精选
                   </span>
                 ) : null}
 
-                <div className="absolute inset-x-0 bottom-0 p-3.5 bg-gradient-to-t from-[#1A1816]/65 via-[#1A1816]/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex justify-end">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onReuseAsset(asset);
-                    }}
-                    className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-white/95 text-[#1A1816] text-xs font-semibold shadow-lg hover:bg-[#135B56] hover:text-white transition-colors cursor-pointer"
-                  >
-                    引入当前任务 <ArrowUpRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                {!isReviewer && (
+                  <div className="absolute inset-x-0 bottom-0 p-3.5 bg-gradient-to-t from-[#1A1816]/65 via-[#1A1816]/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onReuseAsset(asset);
+                      }}
+                      className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-white/95 text-[#1A1816] text-xs font-semibold shadow-lg hover:bg-[#135B56] hover:text-white transition-colors cursor-pointer"
+                    >
+                      引入当前任务 <ArrowUpRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="p-4.5 flex-1 flex flex-col justify-between space-y-3.5">
@@ -802,6 +844,15 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
+                {currentRole === 'lead' && selectedAsset.pendingEnterpriseReview && onApproveAsset && (
+                  <button
+                    onClick={() => onApproveAsset(selectedAsset.id)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    批准发布全员
+                  </button>
+                )}
                 {currentRole === 'lead' && (
                   <button
                     onClick={handleToggleRecommended}
@@ -815,7 +866,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                     {selectedAsset.recommended ? '已精选' : '设为精选'}
                   </button>
                 )}
-                {(currentRole === 'lead' || selectedAsset.author === currentDesignerName) && (
+                {!isReviewer && (currentRole === 'lead' || selectedAsset.author === currentDesignerName) && (
                   <>
                     <button
                       onClick={() => setEditing((v) => !v)}
@@ -960,8 +1011,31 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                         {selectedAsset.title}
                       </h2>
                       <div className="text-xs text-[#868C98] mt-1">
-                        {selectedAsset.museum} · {selectedAsset.author}（{selectedAsset.department}）
+                        {selectedAsset.museum}
+                        {selectedAsset.dynasty ? ` · ${selectedAsset.dynasty}` : ''}
+                        {selectedAsset.category ? ` · ${selectedAsset.category}` : ''}
+                        {' · '}
+                        {selectedAsset.author}（{selectedAsset.department}）
                       </div>
+                      {(selectedAsset.sourceTaskTitle || selectedAsset.applicableScene || selectedAsset.version) && (
+                        <div className="flex flex-wrap gap-1.5 mt-2">
+                          {selectedAsset.sourceTaskTitle && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#F2F3F6] text-[10.5px] text-[#525866]">
+                              来源项目：{selectedAsset.sourceTaskTitle}
+                            </span>
+                          )}
+                          {selectedAsset.version && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#F2F3F6] text-[10.5px] text-[#525866]">
+                              版本/阶段：{selectedAsset.version}
+                            </span>
+                          )}
+                          {selectedAsset.applicableScene && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#E9F3F1] text-[10.5px] text-[#135B56]">
+                              适用场景：{selectedAsset.applicableScene}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {selectedAsset.authNote && (
@@ -1014,6 +1088,12 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                         <div className="p-3.5 rounded-xl bg-[#111318] text-[#F5F6F8] text-xs leading-relaxed font-mono">
                           {selectedAsset.prompt}
                         </div>
+                        {selectedAsset.negativePrompt && (
+                          <div className="mt-2 p-2.5 rounded-xl bg-[#FEF2F2]/70 border border-[#EF4444]/15 text-[11px] text-[#991B1B]">
+                            <span className="font-semibold">反向提示词：</span>
+                            {selectedAsset.negativePrompt}
+                          </div>
+                        )}
                         {selectedAsset.paramsSummary && (
                           <div className="text-[11px] text-[#0F5F5B] mt-2 font-medium">
                             {selectedAsset.paramsSummary}
@@ -1022,16 +1102,18 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                       </div>
                     )}
 
-                    <button
-                      onClick={() => {
-                        onReuseAsset(selectedAsset);
-                        setSelectedAssetId(null);
-                      }}
-                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#0F5F5B] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer transition-colors"
-                    >
-                      <Sparkles className="w-4 h-4" />
-                      引入当前设计任务（成品图 + 参考图 + 提示词）
-                    </button>
+                    {!isReviewer && (
+                      <button
+                        onClick={() => {
+                          onReuseAsset(selectedAsset);
+                          setSelectedAssetId(null);
+                        }}
+                        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#0F5F5B] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer transition-colors"
+                      >
+                        <Sparkles className="w-4 h-4" />
+                        引入当前设计任务（成品图 + 参考图 + 提示词）
+                      </button>
+                    )}
                   </>
                 )}
               </div>
@@ -1205,6 +1287,28 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
+                  <label className="block text-xs font-medium text-[#525866] mb-1">朝代 / 风格（选填）</label>
+                  <input
+                    type="text"
+                    value={extDynasty}
+                    onChange={(e) => setExtDynasty(e.target.value)}
+                    placeholder="如：西汉 / 宋式极简"
+                    className="w-full px-3 py-2 rounded-xl border border-black/[0.12] text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#525866] mb-1">适用场景（选填）</label>
+                  <input
+                    type="text"
+                    value={extApplicableScene}
+                    onChange={(e) => setExtApplicableScene(e.target.value)}
+                    placeholder="如：书房雅器、伴手礼赠"
+                    className="w-full px-3 py-2 rounded-xl border border-black/[0.12] text-xs"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
                   <label className="block text-xs font-medium text-[#525866] mb-1">资产类型</label>
                   <StudioSelect
                     value={extType}
@@ -1225,7 +1329,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                     onChange={(val) => setExtScope(val as PermissionScope)}
                     className="w-full"
                     options={[
-                      { value: 'enterprise', label: '全员共享' },
+                      { value: 'enterprise', label: currentRole === 'lead' ? '全员共享' : '申请全员共享（待主管确认）' },
                       { value: 'department', label: '部门共享' },
                       { value: 'restricted', label: '馆方受限授权' },
                       { value: 'personal', label: '个人草稿' },
