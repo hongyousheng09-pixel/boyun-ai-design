@@ -954,16 +954,63 @@ export async function executeLiveImageGeneration({
       return { imageUrl: await downloadRemoteImageToUploads(remoteUrl, 'liblib'), referenceConditioned: Boolean(referenceBuffer) };
     }
 
-    const resolveImgModel = () => {
-      if (modelVersion && /image|dall|flux|seedream|wanx|sd|kolors|cogview/i.test(modelVersion)) {
-        return modelVersion;
+    const pickImageModelCandidates = async () => {
+      const explicitImg =
+        modelVersion && /image|dall|flux|seedream|wanx|sd|kolors|cogview/i.test(modelVersion)
+          ? modelVersion
+          : '';
+      const liveIds = await fetchProviderLiveModels({
+        modelId: model.id,
+        endpoint,
+        apiKey: activeKey,
+        protocol: model.apiConfig?.protocol,
+      }).catch(() => []);
+
+      const preferredOrder = [
+        'gpt-image-2.6-sunburst',
+        'gpt-image-2.6',
+        'gpt-image-2.6-flare',
+        'gpt-image-2.5-sunburst',
+        'gpt-image-2.5-flare',
+        'gpt-image-2',
+        'gpt-image-1.5',
+        'gpt-image-1',
+        'dall-e-3',
+      ];
+      const liveImgIds = liveIds.filter((id) =>
+        /image|dall|flux|seedream|wanx|kolors|cogview/i.test(id)
+      );
+      const rankedLive = [
+        ...preferredOrder.filter((p) => liveImgIds.includes(p)),
+        ...liveImgIds.filter((id) => !preferredOrder.includes(id)),
+      ];
+
+      const list = [];
+      if (explicitImg) list.push(explicitImg);
+      for (const id of rankedLive) {
+        if (!list.includes(id)) list.push(id);
       }
-      if (model.id === 'chatgpt') return 'gpt-image-2.6';
-      return modelVersion || 'doubao-seedream-4-5';
+      if (list.length === 0) {
+        if (model.id === 'chatgpt') {
+          list.push('gpt-image-2.6-sunburst', 'gpt-image-2.6', 'gpt-image-2.6-flare', 'gpt-image-1');
+        } else {
+          list.push(modelVersion || 'doubao-seedream-4-5');
+        }
+      }
+      return list.slice(0, 4);
     };
 
-    const chosenImgModel = resolveImgModel();
+    const imgCandidates = await pickImageModelCandidates();
+    const chosenImgModel = imgCandidates[0];
     const isGptImage = /^gpt-image/i.test(chosenImgModel);
+    const isChannelOrModelMiss = (resp, data) => {
+      const msg = String(data?.error?.message || data?.message || '');
+      return (
+        resp?.status === 503 ||
+        resp?.status === 404 ||
+        /no available channel|model.*not.*found|does not exist|unsupported model/i.test(msg)
+      );
+    };
     const fullPrompt = negativePrompt
       ? `${String(prompt || '').slice(0, 3500)}（严禁出现：${String(negativePrompt).slice(0, 500)}）`
       : String(prompt || '').slice(0, 4000);
@@ -1006,41 +1053,32 @@ export async function executeLiveImageGeneration({
       };
 
       try {
-        let { resp, data } = await sendConditionedEdit(chosenImgModel, Boolean(styleRefBuffer));
-        if (isRateLimitError(resp, data)) {
-          throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
-        }
-        if (!resp.ok && styleRefBuffer) {
-          ({ resp, data } = await sendConditionedEdit(chosenImgModel, false));
+        for (const candModel of imgCandidates) {
+          let { resp, data } = await sendConditionedEdit(candModel, Boolean(styleRefBuffer));
           if (isRateLimitError(resp, data)) {
             throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
           }
-        }
-        if (!resp.ok && chosenImgModel === 'gpt-image-2.6') {
-          const prevErrMsg = data?.error?.message || `HTTP ${resp.status}`;
-          if (/model.*not.*found|does not exist|unsupported model/i.test(prevErrMsg)) {
-            const fb = await sendConditionedEdit('gpt-image-1', false);
-            if (fb.resp.ok) {
-              resp = fb.resp;
-              data = fb.data;
+          if (!resp.ok && styleRefBuffer && !isChannelOrModelMiss(resp, data)) {
+            ({ resp, data } = await sendConditionedEdit(candModel, false));
+            if (isRateLimitError(resp, data)) {
+              throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
             }
           }
-          if (isRateLimitError(resp, data)) {
-            throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
+          if (resp.ok) {
+            const item = data?.data?.[0];
+            if (item?.b64_json) {
+              const saved = saveDataUrlToUploads(`data:image/png;base64,${item.b64_json}`, model.id);
+              if (saved) return { imageUrl: saved, referenceConditioned: true, modelUsed: candModel };
+            }
+            if (item?.url) {
+              return {
+                imageUrl: await downloadRemoteImageToUploads(item.url, model.id),
+                referenceConditioned: true,
+                modelUsed: candModel,
+              };
+            }
           }
-        }
-        if (resp.ok) {
-          const item = data?.data?.[0];
-          if (item?.b64_json) {
-            const saved = saveDataUrlToUploads(`data:image/png;base64,${item.b64_json}`, model.id);
-            if (saved) return { imageUrl: saved, referenceConditioned: true };
-          }
-          if (item?.url) {
-            return {
-              imageUrl: await downloadRemoteImageToUploads(item.url, model.id),
-              referenceConditioned: true,
-            };
-          }
+          if (!isChannelOrModelMiss(resp, data)) break;
         }
       } catch (editErr) {
         // NEVER cascade into /images/generations on 429 rate-limit errors (would waste more RPM quota!)
@@ -1081,28 +1119,31 @@ export async function executeLiveImageGeneration({
       return { resp, data };
     };
 
-    let { resp, data } = await callGen(chosenImgModel);
-    if (isRateLimitError(resp, data)) {
-      throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
-    }
-    if (!resp.ok && chosenImgModel === 'gpt-image-2.6') {
-      const prevErrMsg = data?.error?.message || `HTTP ${resp.status}`;
-      if (/model.*not.*found|does not exist|unsupported model/i.test(prevErrMsg)) {
-        const fb = await callGen('gpt-image-1');
-        if (fb.resp.ok) {
-          resp = fb.resp;
-          data = fb.data;
-        }
-      }
-    }
-    if (!resp.ok) {
+    let lastResp = null;
+    let lastData = null;
+    let lastTriedModel = chosenImgModel;
+    for (const candModel of imgCandidates) {
+      lastTriedModel = candModel;
+      const { resp, data } = await callGen(candModel);
+      lastResp = resp;
+      lastData = data;
       if (isRateLimitError(resp, data)) {
         throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
       }
-      const rawErr = data?.error?.message || data?.message || `生图接口返回 HTTP ${resp.status}`;
+      if (resp.ok) break;
+      if (!isChannelOrModelMiss(resp, data)) break;
+    }
+    const resp = lastResp;
+    const data = lastData;
+    if (!resp?.ok) {
+      if (isRateLimitError(resp, data)) {
+        throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
+      }
+      const rawErr = data?.error?.message || data?.message || `生图接口返回 HTTP ${resp?.status || 500}`;
       if (/no available channel/i.test(rawErr)) {
+        const pickedLabel = modelVersion && modelVersion !== lastTriedModel ? `（你当前选中的「${modelVersion}」为对话模型，系统自动转调生图通道「${imgCandidates.join(' / ')}」）` : '';
         throw new Error(
-          `中转站当前暂无生图模型「${chosenImgModel}」的可用渠道（上游通道暂时下线）。请在「模型中心」切换其他已开通生图渠道（如即梦 / 豆包 / Liblib），或待中转站恢复后点「重试」`
+          `中转站当前暂无可用生图通道${pickedLabel}。请在「模型中心」更换有生图渠道的中转站或密钥后点「重试」`
         );
       }
       throw new Error(rawErr);
@@ -1110,12 +1151,13 @@ export async function executeLiveImageGeneration({
     const item = data?.data?.[0];
     if (item?.b64_json) {
       const saved = saveDataUrlToUploads(`data:image/png;base64,${item.b64_json}`, model.id);
-      if (saved) return { imageUrl: saved, referenceConditioned: false };
+      if (saved) return { imageUrl: saved, referenceConditioned: false, modelUsed: lastTriedModel };
     }
     if (item?.url) {
       return {
         imageUrl: await downloadRemoteImageToUploads(item.url, model.id),
         referenceConditioned: false,
+        modelUsed: lastTriedModel,
       };
     }
     throw new Error('接口未返回图片数据');
@@ -1148,8 +1190,34 @@ export async function executeLiveInpaint({
       const editUrl = await assertSafeOutboundUrlResolved(
         resolveCompatibleRoute(endpoint, '/images/edits')
       );
-      const editModel =
-        modelVersion && /image|dall/i.test(modelVersion) ? modelVersion : 'gpt-image-2.6';
+      const liveIds = await fetchProviderLiveModels({
+        modelId: model.id,
+        endpoint,
+        apiKey: activeKey,
+        protocol: model.apiConfig?.protocol,
+      }).catch(() => []);
+      const preferredOrder = [
+        'gpt-image-2.6-sunburst',
+        'gpt-image-2.6',
+        'gpt-image-2.6-flare',
+        'gpt-image-2.5-sunburst',
+        'gpt-image-2.5-flare',
+        'gpt-image-2',
+        'gpt-image-1.5',
+        'gpt-image-1',
+      ];
+      const liveImgIds = liveIds.filter((id) => /image|dall/i.test(id));
+      const editCandidates = [];
+      if (modelVersion && /image|dall/i.test(modelVersion)) editCandidates.push(modelVersion);
+      for (const p of preferredOrder) {
+        if (liveImgIds.includes(p) && !editCandidates.includes(p)) editCandidates.push(p);
+      }
+      for (const id of liveImgIds) {
+        if (!editCandidates.includes(id)) editCandidates.push(id);
+      }
+      if (editCandidates.length === 0) {
+        editCandidates.push('gpt-image-2.6-sunburst', 'gpt-image-2.6', 'gpt-image-2.6-flare', 'gpt-image-1');
+      }
 
       const sendEdit = async (useModel, withMask) => {
         const form = new FormData();
@@ -1170,32 +1238,35 @@ export async function executeLiveInpaint({
         return { resp, data };
       };
 
-      // Try img2img edit with mask first, short-circuit IMMEDIATELY on 429 rate-limit!
-      let { resp, data } = await sendEdit(editModel, Boolean(maskBuffer));
-      if (isRateLimitError(resp, data)) {
-        throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
-      }
-      if (!resp.ok && maskBuffer) {
-        ({ resp, data } = await sendEdit(editModel, false));
+      let lastResp = null;
+      let lastData = null;
+      for (const editModel of editCandidates.slice(0, 4)) {
+        let { resp, data } = await sendEdit(editModel, Boolean(maskBuffer));
+        lastResp = resp;
+        lastData = data;
         if (isRateLimitError(resp, data)) {
           throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
         }
-      }
-      if (!resp.ok && editModel === 'gpt-image-2.6') {
-        const prevErrMsg = data?.error?.message || `HTTP ${resp.status}`;
-        if (/model.*not.*found|does not exist|unsupported model/i.test(prevErrMsg)) {
-          const fb = await sendEdit('gpt-image-1', false);
-          if (fb.resp.ok) {
-            resp = fb.resp;
-            data = fb.data;
+        const missMsg = String(data?.error?.message || '');
+        const isMiss = resp.status === 503 || resp.status === 404 || /no available channel|model.*not.*found|does not exist|unsupported model/i.test(missMsg);
+        if (!resp.ok && maskBuffer && !isMiss) {
+          ({ resp, data } = await sendEdit(editModel, false));
+          lastResp = resp;
+          lastData = data;
+          if (isRateLimitError(resp, data)) {
+            throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
           }
         }
+        if (resp.ok) break;
+        if (!isMiss) break;
       }
-      if (!resp.ok) {
+      const resp = lastResp;
+      const data = lastData;
+      if (!resp?.ok) {
         throw new Error(
           isRateLimitError(resp, data)
             ? '上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试'
-            : data?.error?.message || `重绘接口返回 HTTP ${resp.status}`
+            : data?.error?.message || `重绘接口返回 HTTP ${resp?.status || 500}`
         );
       }
       const item = data?.data?.[0];
