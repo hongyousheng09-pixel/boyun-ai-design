@@ -989,7 +989,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             loading: false,
             loadingText: undefined,
             errorText: undefined,
-            modelLabel: res.modelUsed || selectedSubModelName || selectedModelId,
+            modelLabel: `${res.modelUsed || selectedSubModelName || selectedModelId}${
+              res.referenceConditioned ? ' · 已锁图' : ''
+            }`,
           };
           return completedNode;
         })
@@ -1222,7 +1224,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         badge: '同源三视图',
         edgeLabel: '三视图',
         role: 'multiview' as const,
-        prompt: `严格锚定参考图的同一件文创产品，严禁变形或改色，输出工业设计标准多视角三视图合集（正视图、侧视图、背视图、俯视图规范排列），纯白无影背景，清晰一致的器型比例与纹样衔接`,
+        prompt: `必须 100% 严格像素级锚定输入参考图中的同一件完整器物！完整保留从顶到底的每一个结构部件（例如：顶盖/尖顶、器身/腹部、镂空纹样、高足/柄座、底托/承盘、双耳等），严禁删减任何底座、承盘或高足部件，严禁把细高器型压扁或改色！请彻底移除原图深色背景，统一输出纯白 #FFFFFF 无影背景的工业设计标准 2×2 正交多视角三视图合集（四宫格等比例整齐排列）：左上格为正视图（0° 正面平视）、右上格为右侧视图（90° 侧面平视，可见侧面轮廓与盘龙/耳饰侧向立体结构）、左下格为背视图（180° 背面平视）、右下格为俯视图（正上方 90° 垂直向下俯拍，呈正圆/真实顶面轮廓，清晰看到顶部镂空与底盘圆环）。四个视图必须相机角度截然不同，严禁把同一张正面照片复制三遍并排，严禁保留深灰/黑色背景，严禁出现任何文字或标尺数字`,
       },
       exploded: {
         title: `${sourceNode.title.slice(0, 10)} · 拆分爆炸图`,
@@ -1374,6 +1376,36 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       const anchor = selectedImgs[0] || masterNode || artifactNode;
       if (!anchor?.imageUrl) {
         onNotify('请先向画布拖入一张文物或参考图片');
+        return;
+      }
+
+      // Smart intent routing: typing "生成三视图 / 线稿 / 爆炸图 / 礼盒 / 展陈 / 打样图" runs the dedicated strict-reference workflow!
+      if (/三视图|多视角|正视图|侧视图|俯视图|orthographic/i.test(text)) {
+        await handleSpawnDerivedView(anchor, 'multiview');
+        return;
+      }
+      if (/爆炸图|拆分图|结构拆解|拆解图/.test(text)) {
+        await handleSpawnDerivedView(anchor, 'exploded');
+        return;
+      }
+      if (/白描|线稿|提取轮廓|轮廓线/.test(text) && !/四方|样机|礼盒|颜色|上色/.test(text)) {
+        await handleExtractLineartOrPattern(anchor, 'lineart');
+        return;
+      }
+      if (/配套礼盒|做个礼盒|礼盒包装|包装盒/.test(text)) {
+        await handleSpawnDerivedView(anchor, 'packaging');
+        return;
+      }
+      if (/展柜|茶席|展陈|场景实拍|陈列/.test(text)) {
+        await handleSpawnDerivedView(anchor, 'exhibition');
+        return;
+      }
+      if (/上身|佩戴|手持|模特实拍|种草图/.test(text)) {
+        await handleSpawnDerivedView(anchor, 'model_wear');
+        return;
+      }
+      if (/尺寸标注|打样图|标尺寸|长宽高/.test(text)) {
+        setDimensionModalNode(anchor);
         return;
       }
 
@@ -4395,7 +4427,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               const prompt =
                 targetKind === 'lineart'
                   ? `严格锚定参考图的同一件文物/文创产品，保持真实比例（${ratioDesc}）与全部纹样细节，提取工业设计打样级高精度纯白底黑色正视工程线稿（闭合均匀细实线、清晰表达外轮廓与浮雕纹样、无灰底无阴影无渐变），严禁出现任何文字或数字`
-                  : `严格锚定参考图的同一件文物/文创产品，严格保持实物长宽高比例（${ratioDesc}），输出工业设计标准多视角正交三视图合集（正视图、侧视图、背视图、俯视图规范排列），工艺质感：${spec.materialNote}，纯白无影背景，严禁出现任何乱码文字`;
+                  : `必须 100% 严格像素级锚定输入参考图的同一件完整器物，完整保留从顶到底全部结构部件（顶盖、器身、高足/柄座、底托/承盘等），严格保持实物长宽高比例（${ratioDesc}），彻底移除原图深色背景，输出纯白 #FFFFFF 无影背景的工业设计标准 2×2 正交多视角三视图合集：左上正视图（0°）、右上右侧视图（90°）、左下背视图（180°）、右下俯视图（正上方 90° 垂直向下俯拍，呈真实顶面与底盘圆环轮廓）。工艺质感：${spec.materialNote}。四个视图角度必须截然不同，严禁把同一张正面图复制并排，严禁出现任何文字或乱码`;
               void spawnGeneratedNode({
                 parentIds: [src.id],
                 edgeLabel: `${ratioDesc} ${targetKind === 'lineart' ? '工程线稿' : '定寸三视图'}`,

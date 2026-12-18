@@ -987,6 +987,7 @@ export async function executeLiveImageGeneration({
   negativePrompt = '',
   referenceBuffer = null,
   styleRefBuffer = null,
+  strictReference = false,
 }) {
   if (!resolved?.activeKey) return null;
   const { model, endpoint, activeKey, activeSecret, modelVersion, workflowDeepenId, timeoutSec } = resolved;
@@ -995,7 +996,7 @@ export async function executeLiveImageGeneration({
   const size = sizeMap[aspectRatio] || '1024x1024';
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 120, 120) * 1000);
+  const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 150, 150) * 1000);
   try {
     if (model.id === 'liblib') {
       const signedUrl = buildLiblibSignedUrl(endpoint, activeKey, activeSecret);
@@ -1095,12 +1096,25 @@ export async function executeLiveImageGeneration({
 
     // REAL PIXEL-CONDITIONED IMAGE-TO-IMAGE via /images/edits when referenceBuffer is present!
     // Solves "图像一致性不足" at the root: Multiview / Exploded / Packaging / Concept ALL see the EXACT Master Image pixels!
+    let lastEditErrMsg = '';
     if (referenceBuffer && (model.id === 'chatgpt' || model.apiConfig?.protocol === 'openai_compat' || isGptImage)) {
       const editUrl = await assertSafeOutboundUrlResolved(
         resolveCompatibleRoute(endpoint, '/images/edits')
       );
       const refMeta = detectBufMime(referenceBuffer);
       const styleMeta = styleRefBuffer ? detectBufMime(styleRefBuffer) : null;
+      const isTransientEditErr = (resp, data) => {
+        const st = resp?.status || 0;
+        const msg = String(data?.error?.message || data?.message || '');
+        return (
+          st === 408 ||
+          st === 500 ||
+          st === 502 ||
+          st === 503 ||
+          st === 504 ||
+          /timeout|timed out|overloaded|bad gateway|gateway|temporarily|network|aborted|upstream/i.test(msg)
+        );
+      };
       const sendConditionedEdit = async (useModel, attachStyle) => {
         const form = new FormData();
         form.append('model', useModel);
@@ -1111,51 +1125,94 @@ export async function executeLiveImageGeneration({
         } else {
           form.append('image', new Blob([referenceBuffer], { type: refMeta.mime }), `master_ref.${refMeta.ext}`);
         }
-        const resp = await fetch(editUrl, {
-          method: 'POST',
-          redirect: 'error',
-          headers: { Authorization: `Bearer ${activeKey}` },
-          body: form,
-          signal: controller.signal,
-        });
-        const data = await resp.json().catch(() => ({}));
-        return { resp, data };
+        const perAttemptCtrl = new AbortController();
+        const perTimer = setTimeout(() => perAttemptCtrl.abort(), 75 * 1000);
+        const onParentAbort = () => perAttemptCtrl.abort();
+        controller.signal.addEventListener('abort', onParentAbort, { once: true });
+        try {
+          const resp = await fetch(editUrl, {
+            method: 'POST',
+            redirect: 'error',
+            headers: { Authorization: `Bearer ${activeKey}` },
+            body: form,
+            signal: perAttemptCtrl.signal,
+          });
+          const data = await resp.json().catch(() => ({}));
+          return { resp, data };
+        } finally {
+          clearTimeout(perTimer);
+          controller.signal.removeEventListener('abort', onParentAbort);
+        }
       };
 
-      try {
-        for (const candModel of imgCandidates) {
-          let { resp, data } = await sendConditionedEdit(candModel, Boolean(styleRefBuffer));
-          if (isRateLimitError(resp, data)) {
-            throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
-          }
-          if (!resp.ok && styleRefBuffer && !isChannelOrModelMiss(resp, data)) {
-            ({ resp, data } = await sendConditionedEdit(candModel, false));
+      const tryExtractSaved = async (data, usedModel) => {
+        const item = data?.data?.[0];
+        if (item?.b64_json) {
+          const saved = saveDataUrlToUploads(`data:image/png;base64,${item.b64_json}`, model.id);
+          if (saved) return { imageUrl: saved, referenceConditioned: true, modelUsed: usedModel };
+        }
+        if (item?.url) {
+          return {
+            imageUrl: await downloadRemoteImageToUploads(item.url, model.id),
+            referenceConditioned: true,
+            modelUsed: usedModel,
+          };
+        }
+        return null;
+      };
+
+      for (const candModel of imgCandidates) {
+        if (controller.signal.aborted) break;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            let { resp, data } = await sendConditionedEdit(candModel, Boolean(styleRefBuffer) && attempt === 0);
             if (isRateLimitError(resp, data)) {
               throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
             }
-          }
-          if (resp.ok) {
-            const item = data?.data?.[0];
-            if (item?.b64_json) {
-              const saved = saveDataUrlToUploads(`data:image/png;base64,${item.b64_json}`, model.id);
-              if (saved) return { imageUrl: saved, referenceConditioned: true, modelUsed: candModel };
+            if (!resp.ok && styleRefBuffer && !isChannelOrModelMiss(resp, data) && !isTransientEditErr(resp, data)) {
+              ({ resp, data } = await sendConditionedEdit(candModel, false));
+              if (isRateLimitError(resp, data)) {
+                throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
+              }
             }
-            if (item?.url) {
-              return {
-                imageUrl: await downloadRemoteImageToUploads(item.url, model.id),
-                referenceConditioned: true,
-                modelUsed: candModel,
-              };
+            if (resp.ok) {
+              const extracted = await tryExtractSaved(data, candModel);
+              if (extracted) return extracted;
+              lastEditErrMsg = `${candModel} 返回空图像数据`;
+            } else {
+              lastEditErrMsg = data?.error?.message || data?.message || `${candModel} HTTP ${resp.status}`;
             }
+            if (isChannelOrModelMiss(resp, data)) {
+              // Move immediately to the next available image model on the relay
+              break;
+            }
+            if (isTransientEditErr(resp, data) && attempt === 0) {
+              // Brief backoff before retrying same model on transient 5xx/timeout
+              await new Promise((r) => setTimeout(r, 1500));
+              continue;
+            }
+            break;
+          } catch (editErr) {
+            const msg = String(editErr?.message || '图生图请求中断');
+            if (/429|频控|request limit|rate limit/i.test(msg)) {
+              throw editErr;
+            }
+            lastEditErrMsg = msg;
+            if (attempt === 0 && !controller.signal.aborted) {
+              await new Promise((r) => setTimeout(r, 1200));
+              continue;
+            }
+            break;
           }
-          if (!isChannelOrModelMiss(resp, data)) break;
         }
-      } catch (editErr) {
-        // NEVER cascade into /images/generations on 429 rate-limit errors (would waste more RPM quota!)
-        if (/429|频控|request limit|rate limit/i.test(String(editErr?.message || ''))) {
-          throw editErr;
-        }
-        // Fall through to standard /images/generations only if /images/edits is unsupported by upstream
+      }
+
+      // CRITICAL: For strict reference-locked tasks (三视图 / 线稿 / 爆炸图 / 展陈 / 材质试穿 / 礼盒 / 融合),
+      // NEVER silently fall back to blind text-to-image /images/generations (which would hallucinate an unrelated object!).
+      if (strictReference) {
+        throw new Error(
+          `图生图参考锁图通道暂时异常（${lastEditErrMsg || '上游响应超时'}）。为避免生成与原图无关的画面，已中止并拒绝退回无参考纯文生图，请点击「重试」`
+        );
       }
     }
 

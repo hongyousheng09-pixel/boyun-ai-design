@@ -2172,6 +2172,10 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
 
   const refBuf = referenceImageUrl ? readLocalAssetBuffer(referenceImageUrl) : null;
   const styleBuf = styleRefImageUrl ? readLocalAssetBuffer(styleRefImageUrl) : null;
+  const strictReference =
+    Boolean(refBuf) &&
+    (req.body?.strictReference === true ||
+      /三视图|线稿|拆分|爆炸|展陈|实拍|礼盒|材质|试穿|融合|混搭|精修|纹样/.test(String(styleTag || '')));
 
   if (resolved?.activeKey) {
     try {
@@ -2182,6 +2186,7 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
         aspectRatio,
         referenceBuffer: refBuf,
         styleRefBuffer: styleBuf,
+        strictReference,
       });
       if (live?.imageUrl) {
         resultUrl = live.imageUrl;
