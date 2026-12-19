@@ -1235,7 +1235,31 @@ app.get('/api/knowledge', requireAuth, (req, res) => {
   const all = rows.map((r) => JSON.parse(r.payload_json));
   const myMuseums = req.user.role === 'lead' ? null : getMyMuseums(req.user.id);
   const visible = all.filter((a) => canAccessKnowledge(req.user, a, myMuseums));
-  res.json({ assets: visible, totalCount: all.length });
+
+  // Optional server-side filtering (?q=&type=&museum=&category=&dynasty=&scope=&tag=)
+  const q = String(req.query.q || '').trim().toLowerCase();
+  const type = String(req.query.type || '').trim();
+  const museum = String(req.query.museum || '').trim();
+  const category = String(req.query.category || '').trim();
+  const dynasty = String(req.query.dynasty || '').trim();
+  const scope = String(req.query.scope || '').trim();
+  const tag = String(req.query.tag || '').trim();
+
+  const filtered = visible.filter((a) => {
+    if (type && type !== 'all' && a.type !== type) return false;
+    if (museum && museum !== 'all' && a.museum !== museum) return false;
+    if (category && category !== 'all' && a.category !== category) return false;
+    if (dynasty && dynasty !== 'all' && (a.dynasty || '') !== dynasty) return false;
+    if (scope && scope !== 'all' && a.scope !== scope) return false;
+    if (tag && tag !== 'all' && !(Array.isArray(a.tags) && a.tags.includes(tag))) return false;
+    if (q) {
+      const hay = `${a.title || ''} ${a.museum || ''} ${a.dynasty || ''} ${a.category || ''} ${(a.tags || []).join(' ')} ${a.designPhilosophy || ''} ${a.prompt || ''} ${a.applicableScene || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  res.json({ assets: filtered, totalCount: all.length, matchedCount: filtered.length });
 });
 
 app.post('/api/knowledge', requireAuth, requireNonReviewer, (req, res) => {
@@ -1985,11 +2009,22 @@ app.post('/api/models/:id/test', requireAuth, requireNonReviewer, async (req, re
 
 // ==================== REAL AI GATEWAY EXECUTION ROUTES ====================
 
-// Enforce reviewer read-only guard & track live AI concurrency across all /api/ai/* routes
+const activeAiByUser = new Map();
+const MAX_CONCURRENT_AI_PER_USER = 4;
+
+// Enforce reviewer read-only guard, per-user concurrency cap & live global concurrency across all /api/ai/* routes
 app.use('/api/ai', requireAuth, (req, res, next) => {
   if (req.user?.role === 'reviewer') {
     return res.status(403).json({ error: '公司审核人员（只读批注）角色不可发起 AI 生成调用' });
   }
+  const uid = req.user.id;
+  const userInFlight = activeAiByUser.get(uid) || 0;
+  if (userInFlight >= MAX_CONCURRENT_AI_PER_USER) {
+    return res.status(429).json({
+      error: `当前已有 ${userInFlight} 项 AI 任务正在队列中，请等待部分完成后再发起新任务`,
+    });
+  }
+  activeAiByUser.set(uid, userInFlight + 1);
   aiConcurrency.active += 1;
   if (aiConcurrency.active > aiConcurrency.peak) aiConcurrency.peak = aiConcurrency.active;
   let released = false;
@@ -1997,6 +2032,9 @@ app.use('/api/ai', requireAuth, (req, res, next) => {
     if (released) return;
     released = true;
     aiConcurrency.active = Math.max(0, aiConcurrency.active - 1);
+    const cur = (activeAiByUser.get(uid) || 1) - 1;
+    if (cur <= 0) activeAiByUser.delete(uid);
+    else activeAiByUser.set(uid, cur);
   };
   res.on('finish', release);
   res.on('close', release);
@@ -3096,6 +3134,34 @@ app.use((err, _req, res, _next) => {
   return res.status(400).json({ error: msg });
 });
 
-app.listen(PORT, '0.0.0.0', () => {
+const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`[博韵云创后端] SQLite + AI 网关已启动：http://127.0.0.1:${PORT} (Node ${process.versions.node})`);
 });
+
+// Graceful shutdown for Baota / PM2 / systemd restarts: flush SQLite WAL cleanly
+let shuttingDown = false;
+function gracefulShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[博韵云创后端] 收到 ${signal}，正在平滑关闭服务并落盘 SQLite WAL...`);
+  server.close(() => {
+    try {
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+      db.close();
+    } catch {
+      // ignore
+    }
+    process.exit(0);
+  });
+  setTimeout(() => {
+    try {
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+      db.close();
+    } catch {
+      // ignore
+    }
+    process.exit(0);
+  }, 4000).unref();
+}
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));

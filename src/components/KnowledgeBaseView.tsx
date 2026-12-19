@@ -92,6 +92,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
   const [dynastyFilter, setDynastyFilter] = useState<string>('all');
   const [scopeFilter, setScopeFilter] = useState<'all' | PermissionScope>('all');
   const [tagFilter, setTagFilter] = useState<string>('all');
+  const [serverFiltered, setServerFiltered] = useState<KnowledgeAsset[] | null>(null);
   const [visualSearchActive, setVisualSearchActive] = useState(false);
   const [visualQueryImg, setVisualQueryImg] = useState<string | null>(null);
   const [visualScores, setVisualScores] = useState<Record<string, VisualMatchDetail>>({});
@@ -232,7 +233,46 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
     };
   }, [visualSearchActive, visualQueryImg, assets]);
 
-  const filteredAssets = assets
+  // Server-side RBAC-filtered knowledge search whenever filters or query are active
+  useEffect(() => {
+    const hasFilter =
+      Boolean(query.trim()) ||
+      typeFilter !== 'all' ||
+      museumFilter !== 'all' ||
+      categoryFilter !== 'all' ||
+      dynastyFilter !== 'all' ||
+      scopeFilter !== 'all' ||
+      tagFilter !== 'all';
+    if (!hasFilter) {
+      setServerFiltered(null);
+      return;
+    }
+    let cancelled = false;
+    const t = window.setTimeout(() => {
+      void api
+        .searchKnowledge({
+          q: query.trim() || undefined,
+          type: typeFilter,
+          museum: museumFilter,
+          category: categoryFilter,
+          dynasty: dynastyFilter,
+          scope: scopeFilter,
+          tag: tagFilter,
+        })
+        .then((res) => {
+          if (!cancelled && Array.isArray(res.assets)) setServerFiltered(res.assets);
+        })
+        .catch(() => {
+          if (!cancelled) setServerFiltered(null);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [query, typeFilter, museumFilter, categoryFilter, dynastyFilter, scopeFilter, tagFilter, assets.length]);
+
+  const filteredAssets = (serverFiltered ?? assets)
     .filter((a) => {
       if (typeFilter !== 'all' && a.type !== typeFilter) return false;
       if (scopeFilter !== 'all' && a.scope !== scopeFilter) return false;

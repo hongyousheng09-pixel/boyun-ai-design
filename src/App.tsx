@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import {
   FolderKanban,
   Wand2,
@@ -26,12 +26,24 @@ import type {
   UserRole,
 } from './types';
 import { api, clearAuthToken, getAuthToken, type AiCallLogRecord, type RuntimeMetrics } from './api';
-import { TaskDispatchView } from './components/TaskDispatchView';
-import { WorkbenchView } from './components/WorkbenchView';
-import { KnowledgeBaseView } from './components/KnowledgeBaseView';
-import { TeamView } from './components/TeamView';
-import { PilotMetricsView } from './components/PilotMetricsView';
 import { LoginView } from './components/LoginView';
+import { ErrorBoundary } from './components/ErrorBoundary';
+
+const TaskDispatchView = lazy(() =>
+  import('./components/TaskDispatchView').then((m) => ({ default: m.TaskDispatchView }))
+);
+const WorkbenchView = lazy(() =>
+  import('./components/WorkbenchView').then((m) => ({ default: m.WorkbenchView }))
+);
+const KnowledgeBaseView = lazy(() =>
+  import('./components/KnowledgeBaseView').then((m) => ({ default: m.KnowledgeBaseView }))
+);
+const TeamView = lazy(() =>
+  import('./components/TeamView').then((m) => ({ default: m.TeamView }))
+);
+const PilotMetricsView = lazy(() =>
+  import('./components/PilotMetricsView').then((m) => ({ default: m.PilotMetricsView }))
+);
 
 export function App() {
   const [authChecked, setAuthChecked] = useState(false);
@@ -605,6 +617,15 @@ export function App() {
           activeTab === 'workbench' && workbenchViewMode === 'editor' ? 'h-[100dvh] overflow-hidden' : ''
         }`}
       >
+        <ErrorBoundary key={activeTab} fallbackTitle="当前工作视图渲染异常，已自动隔离">
+          <Suspense
+            fallback={
+              <div className="min-h-[420px] w-full flex items-center justify-center gap-2 text-xs text-[#6E6A63]">
+                <Loader2 className="w-4 h-4 animate-spin text-[#135B56]" />
+                正在按需载入模块...
+              </div>
+            }
+          >
         {activeTab === 'tasks' && (
           <TaskDispatchView
             tasks={visibleTasks}
@@ -940,6 +961,8 @@ export function App() {
             }}
           />
         )}
+          </Suspense>
+        </ErrorBoundary>
       </main>
 
       {/* Self-Service Change Password Modal */}

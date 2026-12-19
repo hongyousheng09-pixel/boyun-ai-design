@@ -279,6 +279,27 @@ export const api = {
     }),
 
   // Knowledge
+  searchKnowledge: (params?: {
+    q?: string;
+    type?: string;
+    museum?: string;
+    category?: string;
+    dynasty?: string;
+    scope?: string;
+    tag?: string;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params) {
+      for (const [k, v] of Object.entries(params)) {
+        if (v && v !== 'all') sp.set(k, v);
+      }
+    }
+    const qs = sp.toString();
+    return apiFetch<{ assets: KnowledgeAsset[]; totalCount: number; matchedCount: number }>(
+      `/api/knowledge${qs ? `?${qs}` : ''}`
+    );
+  },
+
   createKnowledge: (asset: KnowledgeAsset) =>
     apiFetch<{ asset: KnowledgeAsset; notice?: string }>('/api/knowledge', {
       method: 'POST',

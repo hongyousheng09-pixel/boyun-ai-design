@@ -529,6 +529,16 @@ export function recordAiCallLog(entry) {
     entry.resultUrl || '',
     entry.errorMessage || ''
   );
+  // Rolling prune: keep latest 2,000 log rows so long-running SQLite stays lean
+  if (Math.random() < 0.05) {
+    try {
+      db.prepare(
+        `DELETE FROM ai_call_logs WHERE rowid NOT IN (SELECT rowid FROM ai_call_logs ORDER BY rowid DESC LIMIT 2000)`
+      ).run();
+    } catch {
+      // non-fatal
+    }
+  }
   return id;
 }
 

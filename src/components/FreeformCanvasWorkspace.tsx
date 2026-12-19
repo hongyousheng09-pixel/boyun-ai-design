@@ -449,6 +449,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const [customMotifInput, setCustomMotifInput] = useState('');
   const [customColorInput, setCustomColorInput] = useState('');
   const [retryReasonsByNode, setRetryReasonsByNode] = useState<Record<string, string[]>>({});
+  const [brokenImgNodes, setBrokenImgNodes] = useState<Record<string, boolean>>({});
+  const autoFittedTaskRef = useRef<string>('');
+  const loadingNodeCount = useMemo(() => nodes.filter((n) => n.loading).length, [nodes]);
   const [lightboxImage, setLightboxImage] = useState<{ src: string; title: string } | null>(null);
   const [compareModalPair, setCompareModalPair] = useState<{ left: CanvasNode; right: CanvasNode } | null>(null);
   const [compareSlider, setCompareSlider] = useState(50);
@@ -2558,6 +2561,42 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         usedNames.add(fname);
         zipPathByNodeId.set(n.id, fname);
         entries.push({ name: fname, data: fetched.bytes });
+
+        // Also pack true vector .SVG alongside lineart raster for Adobe Illustrator
+        if (n.svgUrl) {
+          try {
+            const svgResp = await fetch(n.svgUrl);
+            if (svgResp.ok) {
+              const svgText = await svgResp.text();
+              if (svgText.includes('<svg')) {
+                entries.push({
+                  name: `03_线稿与纹样/${String(i + 1).padStart(2, '0')}_${cleanName(n.title)}_闭合矢量.svg`,
+                  data: svgText,
+                });
+              }
+            }
+          } catch {
+            // non-fatal
+          }
+        }
+      }
+
+      // Pack original uploaded meeting notes / design brief attachment if present
+      if (task.meetingNotesUrl && task.meetingNotesFile) {
+        try {
+          const docResp = await fetch(task.meetingNotesUrl);
+          if (docResp.ok) {
+            const docBytes = new Uint8Array(await docResp.arrayBuffer());
+            if (docBytes.length > 0) {
+              entries.push({
+                name: `01_项目立项附件/${task.meetingNotesFile.replace(/[\\/:*?"<>|]/g, '_')}`,
+                data: docBytes,
+              });
+            }
+          }
+        } catch {
+          // non-fatal
+        }
       }
 
       // 00_Proposal Board HTML with relative local paths inside the ZIP
@@ -2585,6 +2624,22 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           ? `- **传统色标**：${dnaNode.dna.colorPalette.map((c) => `${c.name}(${c.hex})`).join('、')}`
           : '',
       ];
+
+      if (task.consistency && (task.consistency.locked || task.consistency.silhouette || task.consistency.immutableElements?.length)) {
+        const cp = task.consistency;
+        mdLines.push(
+          ``,
+          `## 产品特征档案（一致性约束）`,
+          `- **锁定状态**：${cp.locked ? '已锁定并自动注入生图' : '未锁定'}`,
+          cp.silhouette ? `- **核心外形**：${cp.silhouette}` : '',
+          cp.motifPlacement ? `- **纹样位置**：${cp.motifPlacement}` : '',
+          cp.structureRelation ? `- **结构关系**：${cp.structureRelation}` : '',
+          cp.proportion ? `- **比例规范**：${cp.proportion}` : '',
+          cp.materialFinish ? `- **材质工艺**：${cp.materialFinish}` : '',
+          cp.immutableElements?.length ? `- **不可变元素**：${cp.immutableElements.join('、')}` : '',
+          `- **锁定种子 / 参考权重**：Seed=${cp.seedLock || '随机'} / refWeight=${(cp.refWeight ?? 0.85).toFixed(2)}`
+        );
+      }
 
       if (narrative) {
         mdLines.push(
@@ -2651,7 +2706,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       const zipBlob = buildZipBlob(entries);
       const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
       triggerBlobDownload(zipBlob, `${cleanName(task.title)}_送审资料包_${dateStr}.zip`);
-      onNotify(`已打包送审资料包（含 ${entries.length} 个文件：提案板、高清图稿、工艺批注清单与 PSD）`);
+      onNotify(`已打包送审资料包（含 ${entries.length} 个文件：提案板、高清图稿、SVG矢量线稿、附件清单与 PSD）`);
     } catch (err) {
       onNotify(err instanceof Error ? `打包失败：${err.message}` : '打包送审资料失败');
     } finally {
@@ -2899,6 +2954,32 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         else if (pinMode) setPinMode(false);
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (isQuickMode || reviewOnlyMode || savingSnapshot) return;
+        setSavingSnapshot(true);
+        const safeUrl = (u?: string) => (u && u.startsWith('data:') && u.length > 180000 ? '' : u);
+        const cleanNodes = nodesRef.current.map((n) => ({
+          ...n,
+          imageUrl: safeUrl(n.imageUrl),
+          svgUrl: safeUrl(n.svgUrl),
+          beforeUrl: safeUrl(n.beforeUrl),
+          loading: false,
+          loadingText: undefined,
+        }));
+        void api
+          .createTaskSnapshot(taskRef.current.id, '快捷键 Ctrl+S 画布快照', {
+            nodes: cleanNodes,
+            edges,
+            stageSections: stageSectionsRef.current,
+            savedAt: Date.now(),
+          })
+          .then(() => onNotify('已按 Ctrl+S 保存当前完整画布快照（可在右上角「历史回滚」恢复）'))
+          .catch((err) => onNotify(err instanceof Error ? `快照保存失败：${err.message}` : '快照保存失败'))
+          .finally(() => setSavingSnapshot(false));
+        return;
+      }
+
       const target = e.target as HTMLElement | null;
       const inEditable =
         target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
@@ -2988,6 +3069,16 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     handleRedo,
     pushUndoSnapshot,
   ]);
+
+  // Auto fit-to-view once on initial project open so small laptop viewports never clip cards
+  useEffect(() => {
+    if (autoFittedTaskRef.current === task.id) return;
+    autoFittedTaskRef.current = task.id;
+    const t = window.setTimeout(() => {
+      handleFitAll();
+    }, 180);
+    return () => window.clearTimeout(t);
+  }, [task.id, handleFitAll]);
 
   // Direct Mouse-Wheel Zoom centered right on the cursor (no Ctrl key required!)
   useEffect(() => {
@@ -3459,6 +3550,15 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         <div data-canvas-ui="true" className="absolute top-3 left-3.5 z-20 flex items-center gap-2 pointer-events-none">
           <div className="pointer-events-auto inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/90 backdrop-blur-md border border-black/[0.07] shadow-xs text-[11px] text-[#545956]">
             <span>画布节点 <strong className="text-[#1A1D1C]">{nodes.length}</strong></span>
+            {loadingNodeCount > 0 && (
+              <>
+                <span className="w-px h-3 bg-black/10" />
+                <span className="inline-flex items-center gap-1 text-[#135B56] font-semibold">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  生成中 {loadingNodeCount} 张
+                </span>
+              </>
+            )}
             {!isQuickMode && cloudSyncState === 'saving' && (
               <>
                 <span className="w-px h-3 bg-black/10" />
@@ -4589,12 +4689,35 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           )}
                         </div>
                       ) : node.svgUrl || node.imageUrl ? (
-                        <img
-                          src={node.svgUrl || node.imageUrl}
-                          alt={node.title}
-                          draggable={false}
-                          className={`w-full h-full ${node.svgUrl ? 'object-contain bg-white p-1.5' : 'object-cover'}`}
-                        />
+                        brokenImgNodes[node.id] ? (
+                          <div className="w-full h-full flex flex-col items-center justify-center gap-2 p-4 text-center bg-[#FAF8F4]">
+                            <span className="text-xs font-medium text-[#7A756D]">图片暂未加载成功</span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setBrokenImgNodes((prev) => {
+                                  const next = { ...prev };
+                                  delete next[node.id];
+                                  return next;
+                                });
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-white border border-black/12 text-[11px] text-[#135B56] font-medium hover:border-[#135B56] cursor-pointer"
+                            >
+                              重新加载
+                            </button>
+                          </div>
+                        ) : (
+                          <img
+                            src={node.svgUrl || node.imageUrl}
+                            alt={node.title}
+                            draggable={false}
+                            onError={() =>
+                              setBrokenImgNodes((prev) => ({ ...prev, [node.id]: true }))
+                            }
+                            className={`w-full h-full ${node.svgUrl ? 'object-contain bg-white p-1.5' : 'object-cover'}`}
+                          />
+                        )
                       ) : null}
 
                       {/* Figma-Style Review Pins directly on image */}
