@@ -26,7 +26,7 @@ import {
   type QuickToolKey,
 } from '../utils/workflowPresets';
 import { FreeformCanvasWorkspace } from './FreeformCanvasWorkspace';
-import type { StudioToolMode } from './UnifiedStudioWorkspace';
+import type { StudioToolMode } from '../types';
 
 interface WorkbenchViewProps {
   tasks: DesignTask[];

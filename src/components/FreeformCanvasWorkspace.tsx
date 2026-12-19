@@ -1675,16 +1675,27 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 loading: false,
                 loadingText: undefined,
                 errorText: undefined,
-                modelLabel: res.modelUsed || selectedSubModelName || selectedModelId,
+                executionMode: res.executionMode,
+                modelLabel:
+                  res.executionMode && res.executionMode !== 'live'
+                    ? '本地预演（未配 Key）'
+                    : res.modelUsed || selectedSubModelName || selectedModelId,
               }
             : n
         )
       );
       persistImageIntoTask(res.resultUrl, payload.title, 'edited', payload.prompt, false);
-      onNotify(`「${payload.regionLabel}」局部精修完成，可点卡片底部「对照」滑块查看前后差异`);
+      onNotify(
+        res.executionMode && res.executionMode !== 'live'
+          ? `未配置云端 Key，已生成「${payload.regionLabel}」本地预演卡`
+          : `「${payload.regionLabel}」局部精修完成，可点卡片底部「对照」滑块查看前后差异`
+      );
     } catch (err) {
       if (!isMountedRef.current || deletedNodeIdsRef.current.has(nid)) return;
-      const msg = err instanceof Error ? err.message : '局部精修失败';
+      const rawMsg = err instanceof Error ? err.message : '局部精修失败';
+      const msg = /aborted|abort|timeout/i.test(rawMsg)
+        ? '局部精修请求超时，请稍后重试'
+        : rawMsg;
       setNodes((prev) =>
         prev.map((n) =>
           n.id === nid ? { ...n, loading: false, loadingText: undefined, errorText: msg } : n
@@ -4077,24 +4088,26 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         >
                           <Maximize2 className="w-3 h-3" />
                         </button>
-                        <button
-                          type="button"
-                          title="确认权限并沉淀到企业知识库"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setArchiveDraft({
-                              node,
-                              title: node.title,
-                              scope: task.authScope === 'project_only' ? 'restricted' : 'department',
-                              designPhilosophy: dnaNode?.dna?.culturalStory || task.brief || '',
-                              applicableScene: `${task.category || '文创衍生'} / 礼赠陈列`,
-                              tags: [task.dynasty, task.category, node.badge].filter(Boolean).join('、'),
-                            });
-                          }}
-                          className="p-1 rounded hover:bg-black/5 text-[#B58E49] cursor-pointer"
-                        >
-                          <BookmarkPlus className="w-3 h-3" />
-                        </button>
+                        {!reviewOnlyMode && (
+                          <button
+                            type="button"
+                            title="确认权限并沉淀到企业知识库"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setArchiveDraft({
+                                node,
+                                title: node.title,
+                                scope: task.authScope === 'project_only' ? 'restricted' : 'department',
+                                designPhilosophy: dnaNode?.dna?.culturalStory || task.brief || '',
+                                applicableScene: `${task.category || '文创衍生'} / 礼赠陈列`,
+                                tags: [task.dynasty, task.category, node.badge].filter(Boolean).join('、'),
+                              });
+                            }}
+                            className="p-1 rounded hover:bg-black/5 text-[#B58E49] cursor-pointer"
+                          >
+                            <BookmarkPlus className="w-3 h-3" />
+                          </button>
+                        )}
                       </>
                     )}
                     {node.type !== 'artifact' && node.type !== 'dna' && !reviewOnlyMode && (
@@ -4660,6 +4673,17 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                             >
                               导出线稿
                             </button>
+                          )}
+                          {node.svgUrl && (
+                            <a
+                              href={node.svgUrl}
+                              download={`${(node.title || '白描线稿').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 24)}.svg`}
+                              onClick={(e) => e.stopPropagation()}
+                              title="直接下载闭合矢量 .SVG 文件（可直接导入 Illustrator 编辑路径）"
+                              className="text-[#135B56] hover:underline font-semibold cursor-pointer"
+                            >
+                              SVG
+                            </a>
                           )}
                           {(node.role === 'artifact' ||
                             node.role === 'multiview' ||
@@ -5245,17 +5269,20 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             <input
               ref={commandInputRef}
               type="text"
+              disabled={reviewOnlyMode}
               value={commandInput}
               onChange={(e) => setCommandInput(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') void handleRunFreeformCommand();
+                if (e.key === 'Enter' && !reviewOnlyMode) void handleRunFreeformCommand();
               }}
               placeholder={
-                selectedNodes.length >= 2
-                  ? '输入混搭想法（如：取图1的龙纹配色，融合图2的极简杯型结构）...'
-                  : '说大白话即可创作（如：把这件文物做成馆藏立体冰箱贴 / 写一份馆长汇报命名文案）...'
+                reviewOnlyMode
+                  ? '当前为只读审阅模式，仅支持查看与扎图钉批注'
+                  : selectedNodes.length >= 2
+                    ? '输入混搭想法（如：取图1的龙纹配色，融合图2的极简杯型结构）...'
+                    : '说大白话即可创作（如：把这件文物做成馆藏立体冰箱贴 / 写一份馆长汇报命名文案）...'
               }
-              className="flex-1 bg-transparent text-xs sm:text-[13px] text-[#1A1D1C] placeholder:text-[#9CA3AF] outline-none"
+              className="flex-1 bg-transparent text-xs sm:text-[13px] text-[#1A1D1C] placeholder:text-[#9CA3AF] outline-none disabled:cursor-not-allowed disabled:opacity-70"
             />
 
             <button

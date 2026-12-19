@@ -17,6 +17,19 @@ export interface StageRoutingRule {
 
 export type DesignStage = 'lineart' | 'concept' | 'deepen' | 'archive';
 
+export type StudioToolMode =
+  | 'lineart'
+  | 'concept'
+  | 'inpaint'
+  | 'multiview'
+  | 'packaging'
+  | 'inspiration'
+  | 'lighting'
+  | 'typography'
+  | '3d'
+  | 'video'
+  | 'bom';
+
 export type TaskStatus = 'pending' | 'in_progress' | 'completed';
 
 export type PermissionScope = 'personal' | 'department' | 'enterprise' | 'restricted';

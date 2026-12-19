@@ -1216,7 +1216,7 @@ app.get('/api/knowledge/external-search', requireAuth, async (req, res) => {
   });
 });
 
-app.post('/api/knowledge/import-external-image', requireAuth, async (req, res) => {
+app.post('/api/knowledge/import-external-image', requireAuth, requireNonReviewer, async (req, res) => {
   const { imageUrl = '' } = req.body || {};
   if (!imageUrl || !/^https?:\/\//i.test(String(imageUrl).trim())) {
     return res.status(400).json({ error: '请提供有效的外部图片网址（http/https）' });
@@ -1320,7 +1320,7 @@ app.post('/api/knowledge/:id/approve', requireAuth, requireLead, (req, res) => {
   res.json({ asset });
 });
 
-app.post('/api/knowledge/:id/reuse', requireAuth, (req, res) => {
+app.post('/api/knowledge/:id/reuse', requireAuth, requireNonReviewer, (req, res) => {
   const existing = db.prepare('SELECT * FROM knowledge_assets WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '知识条目不存在' });
   const asset = JSON.parse(existing.payload_json);
@@ -1703,7 +1703,7 @@ app.get('/api/models/available', requireAuth, async (req, res) => {
   });
 });
 
-app.post('/api/models', requireAuth, (req, res) => {
+app.post('/api/models', requireAuth, requireNonReviewer, (req, res) => {
   const b = req.body || {};
   const name = String(b.name || '').trim();
   const endpoint = String(b.endpoint || '').trim();
@@ -1803,7 +1803,7 @@ app.put('/api/models/routing', requireAuth, requireLead, (req, res) => {
   res.json({ routingRules: rules });
 });
 
-app.delete('/api/models/:id', requireAuth, (req, res) => {
+app.delete('/api/models/:id', requireAuth, requireNonReviewer, (req, res) => {
   const modelId = req.params.id;
   const row = db.prepare('SELECT id, payload_json FROM ai_models WHERE id = ?').get(modelId);
   if (!row) return res.status(404).json({ error: '引擎不存在' });
@@ -1819,7 +1819,7 @@ app.delete('/api/models/:id', requireAuth, (req, res) => {
   res.json({ models: listModelsForUser(req.user.id, req.user.role) });
 });
 
-app.patch('/api/models/:id/toggle', requireAuth, (req, res) => {
+app.patch('/api/models/:id/toggle', requireAuth, requireNonReviewer, (req, res) => {
   const row = db.prepare('SELECT enabled, payload_json FROM ai_models WHERE id = ?').get(req.params.id);
   if (!row) return res.status(404).json({ error: '引擎不存在' });
   const existing = JSON.parse(row.payload_json || '{}');
@@ -1834,7 +1834,7 @@ app.patch('/api/models/:id/toggle', requireAuth, (req, res) => {
   res.json({ models: listModelsForUser(req.user.id, req.user.role) });
 });
 
-app.put('/api/models/:id/config', requireAuth, (req, res) => {
+app.put('/api/models/:id/config', requireAuth, requireNonReviewer, (req, res) => {
   const modelId = req.params.id;
   const row = db.prepare('SELECT * FROM ai_models WHERE id = ?').get(modelId);
   if (!row) return res.status(404).json({ error: '引擎不存在' });
@@ -1942,7 +1942,7 @@ app.put('/api/models/:id/config', requireAuth, (req, res) => {
   res.json({ models: listModelsForUser(req.user.id, req.user.role) });
 });
 
-app.post('/api/models/:id/test', requireAuth, async (req, res) => {
+app.post('/api/models/:id/test', requireAuth, requireNonReviewer, async (req, res) => {
   const modelId = req.params.id;
   const resolved = resolveExecutionKey(req.user.id, modelId);
   if (!resolved) return res.status(404).json({ error: '引擎不存在' });
@@ -2082,7 +2082,7 @@ app.post('/api/ai/analyze-artifact', requireAuth, async (req, res) => {
   } catch (err) {
     const latencyMs = Date.now() - started;
     res.status(502).json({
-      error: err?.message || 'AI 识图识别失败，请稍后重试',
+      error: friendlyAiError(err, 'AI 识图识别失败，请稍后重试'),
       latencyMs,
     });
   }
@@ -2248,7 +2248,7 @@ app.post('/api/ai/orchestrate', requireAuth, async (req, res) => {
     const latencyMs = Date.now() - started;
     res.json({
       executionMode: 'live_error',
-      errorMessage: err?.message || '智能体推理超时或失败',
+      errorMessage: friendlyAiError(err, '智能体推理超时或失败'),
       decision: null,
       latencyMs,
     });
@@ -2348,7 +2348,7 @@ app.post('/api/ai/detect-parts', requireAuth, async (req, res) => {
     });
     res.json({ ok: true, parts, clickedPart, modelUsed: detected?.modelUsed, latencyMs });
   } catch (err) {
-    res.status(502).json({ error: err?.message || 'AI 物体识别失败，请稍后重试' });
+    res.status(502).json({ error: friendlyAiError(err, 'AI 物体识别失败，请稍后重试') });
   }
 });
 
@@ -2399,7 +2399,7 @@ app.post('/api/ai/artifact-dna', requireAuth, async (req, res) => {
     });
     res.json({ ok: true, dna: result.dna, modelUsed: result.modelUsed, latencyMs });
   } catch (err) {
-    res.status(502).json({ error: err?.message || '文物基因解析失败，请稍后重试' });
+    res.status(502).json({ error: friendlyAiError(err, '文物基因解析失败，请稍后重试') });
   }
 });
 
@@ -2466,7 +2466,7 @@ app.post('/api/ai/cultural-narrative', requireAuth, async (req, res) => {
     });
     res.json({ ok: true, payload: result.payload, modelUsed: result.modelUsed, latencyMs });
   } catch (err) {
-    res.status(502).json({ error: err?.message || '生成失败，请稍后重试' });
+    res.status(502).json({ error: friendlyAiError(err, '生成失败，请稍后重试') });
   }
 });
 
@@ -2510,7 +2510,7 @@ app.post('/api/ai/chat', requireAuth, async (req, res) => {
       executionMode = 'live';
     }
   } catch (err) {
-    errorMsg = err?.message || '云端模型调用失败';
+    errorMsg = friendlyAiError(err, '云端模型调用失败');
   }
 
   // If the user HAS configured a real API key and the call failed, NEVER fabricate fake canned dialogue — surface the honest API error!
@@ -2784,7 +2784,7 @@ app.post('/api/ai/inpaint', requireAuth, async (req, res) => {
         throw new Error('云端精修接口未返回结果图');
       }
     } catch (err) {
-      errorMsg = err?.message || '云端重绘调用失败';
+      errorMsg = friendlyAiError(err, '云端重绘调用失败');
       executionMode = 'live_error';
     }
   }

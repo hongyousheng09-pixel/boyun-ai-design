@@ -18,6 +18,7 @@ server/data/
 server/uploads/
 .env
 .env.*
+!.env.example
 *.db
 *.db-shm
 *.db-wal

@@ -296,7 +296,7 @@ export function App() {
           : [...targetTask.concepts, importedConcept],
       };
       setTasks((prev) => prev.map((t) => (t.id === targetTask.id ? nextTask : t)));
-      api.updateTask(nextTask).catch(() => {});
+      api.updateTask(nextTask).catch((err) => notify(`项目同步失败：${err.message}`));
     }
     setActiveStage('concept');
     setWorkbenchViewMode('editor');
@@ -663,7 +663,7 @@ export function App() {
                 setTasks((prev) =>
                   prev.map((item) => (item.id === taskId ? started : item))
                 );
-                api.updateTask(started).catch(() => {});
+                api.updateTask(started).catch((err) => notify(`项目状态同步失败：${err.message}`));
                 notify(`已启动项目「${t.title}」，状态已流转为「进行中」`);
               }
               setReusedBanner(null);
@@ -696,7 +696,7 @@ export function App() {
                   setTasks((prev) =>
                     prev.map((item) => (item.id === safeActiveTaskId ? nextTask : item))
                   );
-                  api.updateTask(nextTask).catch(() => {});
+                  api.updateTask(nextTask).catch((err) => notify(`阶段进度同步失败：${err.message}`));
                 }
               }
             }}

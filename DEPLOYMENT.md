@@ -36,8 +36,10 @@ npm run dev
 
 ```bash
 cd boyun-ai-demo
-npm install --omit=dev
+npm install
 npm run build
+# 可选：构建完成后如希望精简线上依赖体积，再执行：
+# npm prune --omit=dev
 
 # 建议通过环境变量设置主密钥与端口
 export PORT=3001

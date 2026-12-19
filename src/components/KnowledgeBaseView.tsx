@@ -484,15 +484,17 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                       >
                         官方来源 <ArrowUpRight className="w-3 h-3" />
                       </a>
-                      <button
-                        type="button"
-                        disabled={importingExtId === item.id}
-                        onClick={() => void handleImportExternalResult(item)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E9F3F1] hover:bg-[#135B56] text-[#135B56] hover:text-white text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
-                      >
-                        {importingExtId === item.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Plus className="w-3 h-3" />}
-                        入库留痕
-                      </button>
+                      {!isReviewer && (
+                        <button
+                          type="button"
+                          disabled={importingExtId === item.id}
+                          onClick={() => void handleImportExternalResult(item)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E9F3F1] hover:bg-[#135B56] text-[#135B56] hover:text-white text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                        >
+                          {importingExtId === item.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Plus className="w-3 h-3" />}
+                          入库留痕
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
