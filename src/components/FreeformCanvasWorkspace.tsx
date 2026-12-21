@@ -150,8 +150,22 @@ interface FreeformCanvasWorkspaceProps {
 }
 
 type OpenMenu = 'none' | 'pattern' | 'material' | 'scene_land' | 'tidy';
-type TidyLayoutMode = 'stage' | 'tree' | 'grid';
+type TidyLayoutMode = 'stage' | 'author' | 'tree' | 'grid';
 type CanvasStageKey = '01_source' | '02_lineart' | '03_concept' | '04_views' | '05_proofing';
+
+const AUTHOR_ZONE_PALETTE = [
+  { bg: 'rgba(233, 243, 241, 0.72)', border: 'rgba(19, 91, 86, 0.24)', accent: '#0D5C54' },
+  { bg: 'rgba(238, 244, 255, 0.74)', border: 'rgba(37, 99, 235, 0.22)', accent: '#2563EB' },
+  { bg: 'rgba(245, 240, 255, 0.74)', border: 'rgba(124, 58, 237, 0.22)', accent: '#7C3AED' },
+  { bg: 'rgba(255, 247, 237, 0.74)', border: 'rgba(217, 119, 6, 0.24)', accent: '#D97706' },
+  { bg: 'rgba(253, 242, 248, 0.74)', border: 'rgba(219, 39, 119, 0.22)', accent: '#DB2777' },
+];
+
+function getAuthorZoneStyle(name: string) {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return AUTHOR_ZONE_PALETTE[h % AUTHOR_ZONE_PALETTE.length];
+}
 
 const CANVAS_STAGE_DEFS: {
   key: CanvasStageKey;
@@ -297,6 +311,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const [onlineCollaborators, setOnlineCollaborators] = useState<CanvasCollaborator[]>([]);
   const [showCollabCursors, setShowCollabCursors] = useState<boolean>(true);
   const [followingUserId, setFollowingUserId] = useState<string | null>(null);
+  /** Multi-person canvas anti-chaos focus filter: 'all' | 'mine' | 'public' | <authorName> */
+  const [authorFilter, setAuthorFilter] = useState<string>('all');
   const lastCursorSendRef = useRef<{ ts: number; x: number; y: number; activity: string; nodeId: string }>({
     ts: 0,
     x: NaN,
@@ -320,6 +336,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       p: n.prompt || '',
       m: Boolean(n.isMaster),
       fa: Boolean(n.isFinalApproved),
+      pz: Boolean(n.inPublicZone),
       cs: n.customStage || '',
       pins: n.pins || [],
       dna: n.dna || null,
@@ -577,7 +594,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   });
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [stageSections, setStageSections] = useState<
-    { id: CanvasStageKey; label: string; count: number; x: number; y: number; w: number; h: number; bg: string; border: string; accent: string }[]
+    { id: string; label: string; count: number; x: number; y: number; w: number; h: number; bg: string; border: string; accent: string }[]
   >(() => {
     try {
       const raw = localStorage.getItem(`${storageKey}__sections`);
@@ -1213,7 +1230,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           title: targetHint.title || '',
           customStage: targetHint.customStage,
         });
-        const sec = liveSections.find((s) => s.id === stageKey);
+        const sec =
+          liveSections.find((s) => s.id === `zone_author_${currentUserName}`) ||
+          liveSections.find((s) => s.id === stageKey);
         if (sec) {
           const padX = 22;
           const padTop = 52;
@@ -1427,19 +1446,71 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 
   const getNodeStageKey = (n: CanvasNode): CanvasStageKey => resolveNodeStageKey(n);
 
-  const handleTidySelectedOrAll = (selectedOnly = false, mode: TidyLayoutMode = 'stage') => {
+  const getNodeAuthorName = useCallback(
+    (n: CanvasNode): string => (n.updatedBy && n.updatedBy.trim()) || assignee?.name || currentUserName,
+    [assignee?.name, currentUserName]
+  );
+
+  const isNodeInPublicZone = useCallback(
+    (n: CanvasNode): boolean =>
+      Boolean(
+        n.inPublicZone ||
+          n.isMaster ||
+          n.isFinalApproved ||
+          n.type === 'artifact' ||
+          n.type === 'dna' ||
+          n.type === 'proofing' ||
+          n.type === 'narrative'
+      ),
+    []
+  );
+
+  const distinctCardAuthors = useMemo(() => {
+    const names = new Set<string>();
+    for (const m of taskCollaborators) {
+      if (m.name) names.add(m.name);
+    }
+    for (const n of nodes) {
+      if (n.updatedBy) names.add(n.updatedBy);
+    }
+    return Array.from(names);
+  }, [taskCollaborators, nodes]);
+
+  const handleTidySelectedOrAll = (
+    selectedOnly = false,
+    mode: TidyLayoutMode = 'stage',
+    onlyMine = false
+  ) => {
     setOpenMenu('none');
-    const isSubset = selectedOnly && selectedIds.length >= 2;
-    const targets = isSubset ? selectedIds : nodes.map((n) => n.id);
+    const mineIds = onlyMine
+      ? nodes
+          .filter(
+            (n) =>
+              n.type !== 'artifact' &&
+              n.type !== 'dna' &&
+              getNodeAuthorName(n) === currentUserName
+          )
+          .map((n) => n.id)
+      : [];
+    if (onlyMine && mineIds.length === 0) {
+      onNotify('当前画布暂无可单独整理的本人卡片');
+      return;
+    }
+    const isSubset = onlyMine || (selectedOnly && selectedIds.length >= 2);
+    const targets = onlyMine ? mineIds : isSubset ? selectedIds : nodes.map((n) => n.id);
     if (targets.length === 0) return;
     pushUndoSnapshot(
-      isSubset
-        ? '对齐所选卡片'
-        : mode === 'stage'
-          ? '按阶段分列整理画布'
-          : mode === 'tree'
-            ? '按父子脉络整理画布'
-            : '按紧凑网格整理画布'
+      onlyMine
+        ? '仅整理我创建的卡片'
+        : isSubset
+          ? '对齐所选卡片'
+          : mode === 'author'
+            ? '按协作者分工作区整理画布'
+            : mode === 'stage'
+              ? '按阶段分列整理画布'
+              : mode === 'tree'
+                ? '按父子脉络整理画布'
+                : '按紧凑网格整理画布'
     );
     const targetNodes = nodes.filter((n) => targets.includes(n.id));
     const startX = isSubset ? Math.min(...targetNodes.map((n) => n.x)) : 64;
@@ -1466,7 +1537,103 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     let maxX = startX;
     let maxY = startY;
 
-    if (!isSubset && mode === 'stage') {
+    if (!isSubset && mode === 'author') {
+      // Multi-person anti-chaos layout: 1 shared Public Delivery Zone + 1 personal workspace column per collaborator!
+      const padX = 22;
+      const padTop = 52;
+      const padBot = 24;
+      const rowGap = 28;
+      const colGap = 68;
+      let curX = startX;
+
+      const publicNodes = targetNodes.filter((n) => isNodeInPublicZone(n));
+      const personalBuckets = new Map<string, CanvasNode[]>();
+      for (const n of targetNodes) {
+        if (isNodeInPublicZone(n)) continue;
+        const author = getNodeAuthorName(n);
+        if (!personalBuckets.has(author)) personalBuckets.set(author, []);
+        personalBuckets.get(author)!.push(n);
+      }
+
+      const zones: {
+        id: string;
+        label: string;
+        list: CanvasNode[];
+        bg: string;
+        border: string;
+        accent: string;
+      }[] = [];
+      if (publicNodes.length > 0) {
+        zones.push({
+          id: 'zone_public',
+          label: '公共主基准与交付区',
+          list: publicNodes,
+          bg: 'rgba(251, 245, 232, 0.78)',
+          border: 'rgba(181, 142, 73, 0.30)',
+          accent: '#9A6E26',
+        });
+      }
+      for (const [author, list] of personalBuckets.entries()) {
+        const pal = getAuthorZoneStyle(author);
+        zones.push({
+          id: `zone_author_${author}`,
+          label: `${author} 的个人工作区`,
+          list,
+          bg: pal.bg,
+          border: pal.border,
+          accent: pal.accent,
+        });
+      }
+
+      for (const z of zones) {
+        const list = [...z.list].sort((a, b) => {
+          if (a.type === 'artifact') return -1;
+          if (b.type === 'artifact') return 1;
+          if (a.isMaster) return -1;
+          if (b.isMaster) return 1;
+          return a.y - b.y || a.x - b.x;
+        });
+        const subCols = list.length >= 5 ? 2 : 1;
+        const subGap = 24;
+        const subW = new Array<number>(subCols).fill(300);
+        list.forEach((n, idx) => {
+          const sc = idx % subCols;
+          subW[sc] = Math.max(subW[sc], getRealSize(n).w);
+        });
+        const subY = new Array<number>(subCols).fill(startY + padTop);
+        const subX: number[] = [];
+        let sx = curX + padX;
+        for (let sc = 0; sc < subCols; sc++) {
+          subX.push(sx);
+          sx += subW[sc] + subGap;
+        }
+        list.forEach((n, idx) => {
+          const sz = getRealSize(n);
+          let bestSc = idx % subCols;
+          if (subCols > 1) bestSc = subY[0] <= subY[1] ? 0 : 1;
+          posMap.set(n.id, { x: subX[bestSc], y: subY[bestSc] });
+          subY[bestSc] += sz.h + rowGap;
+        });
+        const secW = subW.reduce((a, b) => a + b, 0) + (subCols - 1) * subGap + padX * 2;
+        const secH = Math.max(...subY) - rowGap - startY + padBot;
+        nextSections.push({
+          id: z.id,
+          label: z.label,
+          count: list.length,
+          x: curX,
+          y: startY,
+          w: secW,
+          h: secH,
+          bg: z.bg,
+          border: z.border,
+          accent: z.accent,
+        });
+        maxX = Math.max(maxX, curX + secW);
+        maxY = Math.max(maxY, startY + secH);
+        curX += secW + colGap;
+      }
+      setStageSections(nextSections);
+    } else if (!isSubset && mode === 'stage') {
       // 5 clean Figma-style left-to-right design workflow swimlane columns!
       const STAGE_DEFS = CANVAS_STAGE_DEFS;
       const padX = 22;
@@ -3235,9 +3402,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           const itemMap = new Map(finished.items.map((it) => [it.id, it]));
           // Check if dropped into a different stage swimlane so future manual "整理" preserves it
           const liveSections = stageSectionsRef.current;
-          const stageUpdates = new Map<string, CanvasStageKey>();
+          const stageUpdates = new Map<string, string>();
           let lastLabel = '';
           let lastTitle = '';
+          const validStageIds = new Set<string>(CANVAS_STAGE_DEFS.map((d) => d.key));
           const nextNodes = nodesRef.current.map((n) => {
             const it = itemMap.get(n.id);
             if (!it) return n;
@@ -3247,11 +3415,23 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             if (liveSections.length > 0) {
               const cx = nx + n.width / 2;
               const hit = liveSections.find((s) => cx >= s.x - 10 && cx <= s.x + s.w + 10 && ny >= s.y - 40);
-              if (hit && resolveNodeStageKey(n) !== hit.id) {
-                stageUpdates.set(n.id, hit.id);
-                lastLabel = hit.label;
-                lastTitle = n.title;
-                movedNode.customStage = hit.id;
+              if (hit) {
+                if (hit.id === 'zone_public' && !n.inPublicZone) {
+                  movedNode.inPublicZone = true;
+                  stageUpdates.set(n.id, hit.id);
+                  lastLabel = hit.label;
+                  lastTitle = n.title;
+                } else if (hit.id.startsWith('zone_author_') && n.inPublicZone) {
+                  movedNode.inPublicZone = false;
+                  stageUpdates.set(n.id, hit.id);
+                  lastLabel = hit.label;
+                  lastTitle = n.title;
+                } else if (validStageIds.has(hit.id) && resolveNodeStageKey(n) !== hit.id) {
+                  stageUpdates.set(n.id, hit.id);
+                  lastLabel = hit.label;
+                  lastTitle = n.title;
+                  movedNode.customStage = hit.id as CanvasStageKey;
+                }
               }
             }
             return movedNode;
@@ -4088,8 +4268,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           );
         })()}
 
-        {/* Subtle top-left quick stats & hint pill */}
-        <div data-canvas-ui="true" className="absolute top-3 left-3.5 z-20 flex items-center gap-2 pointer-events-none">
+        {/* Subtle top-left quick stats & multi-person focus filter bar */}
+        <div data-canvas-ui="true" className="absolute top-3 left-3.5 z-20 flex flex-col items-start gap-1.5 pointer-events-none">
           <div className="pointer-events-auto inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/90 backdrop-blur-md border border-black/[0.07] shadow-xs text-[11px] text-[#545956]">
             <span>画布节点 <strong className="text-[#1A1D1C]">{nodes.length}</strong></span>
             {loadingNodeCount > 0 && (
@@ -4146,6 +4326,36 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               滚轮缩放 · 拖拽空白平移 · Shift 拖框多选 · 空格看大图
             </span>
           </div>
+          {!isQuickMode && (taskCollaborators.length > 1 || distinctCardAuthors.length > 1) && (
+            <div className="pointer-events-auto inline-flex items-center gap-1 px-2 py-1 rounded-full bg-white/92 backdrop-blur-md border border-black/[0.07] shadow-xs text-[10.5px]">
+              <span className="text-[#868B87] pl-1 pr-0.5">视角降噪:</span>
+              {[
+                { id: 'all', label: '全部' },
+                { id: 'mine', label: '只看我的' },
+                { id: 'public', label: '公共交付区' },
+                ...distinctCardAuthors
+                  .filter((name) => name !== currentUserName)
+                  .slice(0, 4)
+                  .map((name) => ({ id: name, label: name })),
+              ].map((pill) => {
+                const active = authorFilter === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setAuthorFilter(pill.id)}
+                    className={`px-2 py-0.5 rounded-full font-medium cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[#135B56] text-white'
+                        : 'text-[#545956] hover:bg-black/[0.05]'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Non-Intrusive Auto-Advancing Beginner Workflow Coach Card (dismissible via × or 不再提示) */}
@@ -4319,6 +4529,23 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             </button>
             {openMenu === 'tidy' && (
               <div className="absolute right-0 top-9 w-[225px] rounded-2xl bg-white shadow-2xl border border-black/10 p-1.5 space-y-0.5 z-50">
+                <button
+                  type="button"
+                  onClick={() => handleTidySelectedOrAll(false, 'author')}
+                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#EEF2FF] cursor-pointer"
+                >
+                  <div className="text-xs font-semibold text-[#3730A3]">按协作者分工作区（多人防乱）</div>
+                  <div className="text-[10px] text-[#6E7370]">公共交付区 + 每位设计师专属分区</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleTidySelectedOrAll(false, 'grid', true)}
+                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#F4F3EF] cursor-pointer"
+                >
+                  <div className="text-xs font-semibold text-[#1A1D1C]">仅整理我创建的卡片</div>
+                  <div className="text-[10px] text-[#6E7370]">只排自己的草稿，不打乱同事布局</div>
+                </button>
+                <div className="my-1 border-t border-black/[0.06]" />
                 <button
                   type="button"
                   onClick={() => handleTidySelectedOrAll(false, 'stage')}
@@ -4633,6 +4860,17 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 
             const activeOthersOnNode = otherOnlineCollaborators.filter((c) => c.activeNodeId === node.id);
             const firstOtherCollab = activeOthersOnNode[0];
+            const someoneDraggingThis = activeOthersOnNode.some((c) => c.activity === 'dragging');
+            const cardAuthor = getNodeAuthorName(node);
+            const cardInPublic = isNodeInPublicZone(node);
+            const isDimmedByFilter =
+              authorFilter === 'mine'
+                ? cardAuthor !== currentUserName && node.type !== 'artifact' && node.type !== 'dna'
+                : authorFilter === 'public'
+                  ? !cardInPublic
+                  : authorFilter !== 'all'
+                    ? cardAuthor !== authorFilter && node.type !== 'artifact' && node.type !== 'dna'
+                    : false;
 
             return (
               <div
@@ -4654,11 +4892,13 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   top: node.y,
                   width: node.width,
                   contain: 'layout style',
+                  opacity: isDimmedByFilter ? 0.16 : 1,
+                  filter: isDimmedByFilter ? 'saturate(0.2)' : undefined,
                   ...(firstOtherCollab && !isSel
                     ? { boxShadow: `0 0 0 2px ${firstOtherCollab.color}, 0 10px 28px rgba(0,0,0,0.09)` }
                     : {}),
                 }}
-                className={`absolute pointer-events-auto rounded-2xl bg-white transition-shadow cursor-grab active:cursor-grabbing ${
+                className={`absolute pointer-events-auto rounded-2xl bg-white transition-all cursor-grab active:cursor-grabbing ${
                   node.isMaster
                     ? isSel
                       ? 'ring-2 ring-[#C8A35F] shadow-[0_14px_38px_rgba(200,163,95,0.28)]'
@@ -4674,7 +4914,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     className="absolute -top-6 left-2 z-20 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium text-white shadow-sm pointer-events-none whitespace-nowrap"
                   >
                     <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                    {activeOthersOnNode.map((c) => c.name).join('、')} 正在查看
+                    {activeOthersOnNode.map((c) => c.name).join('、')}
+                    {someoneDraggingThis ? ' 正在拖动编辑' : ' 正在查看'}
                   </div>
                 )}
                 {/* Draggable Card Header */}
@@ -4730,8 +4971,42 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     </button>
                   </div>
 
-                  {/* Quick actions on card header — Delete ALWAYS visible for failed/loading/text/image non-artifact cards! */}
+                  {/* Quick actions on card header — Author badge + Public zone toggle + Delete */}
                   <div className="flex items-center gap-0.5 shrink-0">
+                    {node.type !== 'artifact' && node.type !== 'dna' && (
+                      <span
+                        title={`创建/修改人：${cardAuthor}${cardInPublic ? ' · 已在公共交付区' : ' · 个人草稿区'}`}
+                        style={{ backgroundColor: getAuthorZoneStyle(cardAuthor).accent }}
+                        className="w-4 h-4 rounded-full text-white text-[9px] font-semibold flex items-center justify-center mr-0.5 shrink-0"
+                      >
+                        {cardAuthor.slice(-1)}
+                      </span>
+                    )}
+                    {node.type === 'image' && !node.loading && !reviewOnlyMode && (
+                      <button
+                        type="button"
+                        title={
+                          node.inPublicZone || node.isMaster
+                            ? '已在公共交付区（点击移回个人草稿区）'
+                            : '推入公共交付区（多人按人分区时归入公共区供主管审阅）'
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const nextVal = !node.inPublicZone;
+                          setNodes((prev) =>
+                            prev.map((x) => (x.id === node.id ? { ...x, inPublicZone: nextVal } : x))
+                          );
+                          onNotify(nextVal ? `已将「${node.title}」推入公共交付区` : `已将「${node.title}」移回个人草稿区`);
+                        }}
+                        className={`px-1 py-0.5 rounded text-[9.5px] font-medium cursor-pointer transition-colors ${
+                          node.inPublicZone || node.isMaster
+                            ? 'bg-[#FEF3C7] text-[#B45309]'
+                            : 'text-[#8C877E] hover:bg-black/5 hover:text-[#135B56]'
+                        }`}
+                      >
+                        {node.inPublicZone || node.isMaster ? '公共区' : '推公共'}
+                      </button>
+                    )}
                     {node.imageUrl && !node.loading && (
                       <>
                         <button

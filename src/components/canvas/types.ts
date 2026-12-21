@@ -110,6 +110,8 @@ export interface CanvasNode {
   /** Collaborative sync metadata for conflict-safe multi-designer canvas merge */
   updatedAt?: number;
   updatedBy?: string;
+  /** Explicitly promoted by designer from personal workspace into shared public delivery zone */
+  inPublicZone?: boolean;
   pins?: CanvasReviewPin[];
   dna?: ArtifactDnaData;
   narrative?: NarrativeCardData;
