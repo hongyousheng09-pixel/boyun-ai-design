@@ -330,10 +330,11 @@ function validateActiveAssignees(rawIds, fallbackId) {
   return { assigneeIds: validIds, primaryId: validIds[0] };
 }
 
-// Live collaborative canvas presence (in-memory, auto-pruned by TTL)
+// Live collaborative canvas presence + real-time SSE broadcast (即时设计 / Figma style multiplayer cursors)
 const COLLAB_COLORS = ['#0D5C54', '#2563EB', '#7C3AED', '#D97706', '#DB2777', '#059669'];
 const CANVAS_PRESENCE_TTL_MS = 18_000;
 const canvasPresenceByTask = new Map();
+const canvasSseClientsByTask = new Map();
 
 function pickCollabColor(userId) {
   const str = String(userId || '');
@@ -342,24 +343,10 @@ function pickCollabColor(userId) {
   return COLLAB_COLORS[h % COLLAB_COLORS.length];
 }
 
-function touchCanvasPresence(taskId, user, activeNodeId) {
+function getActiveCollaborators(taskId) {
   const now = Date.now();
-  let room = canvasPresenceByTask.get(taskId);
-  if (!room) {
-    room = new Map();
-    canvasPresenceByTask.set(taskId, room);
-  }
-  if (user?.id) {
-    room.set(user.id, {
-      userId: user.id,
-      name: user.name || '设计师',
-      avatarInitials: user.avatar_initials || user.avatarInitials || (user.name || '设').slice(-2),
-      role: user.role || 'designer',
-      color: pickCollabColor(user.id),
-      activeNodeId: typeof activeNodeId === 'string' ? activeNodeId.slice(0, 80) : '',
-      lastSeen: now,
-    });
-  }
+  const room = canvasPresenceByTask.get(taskId);
+  if (!room) return [];
   const active = [];
   for (const [uid, entry] of room.entries()) {
     if (now - entry.lastSeen > CANVAS_PRESENCE_TTL_MS) {
@@ -371,6 +358,66 @@ function touchCanvasPresence(taskId, user, activeNodeId) {
   if (room.size === 0) canvasPresenceByTask.delete(taskId);
   active.sort((a, b) => a.userId.localeCompare(b.userId));
   return active;
+}
+
+function broadcastCanvasEvent(taskId, eventName, payload, excludeUserId = '') {
+  const clients = canvasSseClientsByTask.get(taskId);
+  if (!clients || clients.size === 0) return;
+  const chunk = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const client of clients) {
+    if (excludeUserId && client.userId === excludeUserId) continue;
+    try {
+      client.res.write(chunk);
+    } catch {
+      clients.delete(client);
+    }
+  }
+  if (clients.size === 0) canvasSseClientsByTask.delete(taskId);
+}
+
+function touchCanvasPresence(taskId, user, patch = {}) {
+  const now = Date.now();
+  let room = canvasPresenceByTask.get(taskId);
+  if (!room) {
+    room = new Map();
+    canvasPresenceByTask.set(taskId, room);
+  }
+  if (user?.id) {
+    const prev = room.get(user.id) || {};
+    const opts = typeof patch === 'string' ? { activeNodeId: patch } : patch || {};
+    const hasCursorX = typeof opts.cursorX === 'number' && Number.isFinite(opts.cursorX);
+    const hasCursorY = typeof opts.cursorY === 'number' && Number.isFinite(opts.cursorY);
+    const nextActiveNodeId =
+      typeof opts.activeNodeId === 'string'
+        ? opts.activeNodeId.slice(0, 80)
+        : prev.activeNodeId || '';
+    const nextActivity =
+      opts.activity === 'dragging' || opts.activity === 'moving' || opts.activity === 'idle'
+        ? opts.activity
+        : prev.activity || 'idle';
+    room.set(user.id, {
+      userId: user.id,
+      name: user.name || '设计师',
+      avatarInitials: user.avatar_initials || user.avatarInitials || (user.name || '设').slice(-2),
+      role: user.role || 'designer',
+      color: pickCollabColor(user.id),
+      activeNodeId: nextActiveNodeId,
+      cursorX: hasCursorX ? Math.round(opts.cursorX) : prev.cursorX,
+      cursorY: hasCursorY ? Math.round(opts.cursorY) : prev.cursorY,
+      activity: nextActivity,
+      cursorUpdatedAt: hasCursorX && hasCursorY ? now : prev.cursorUpdatedAt,
+      lastSeen: now,
+    });
+  }
+  return getActiveCollaborators(taskId);
+}
+
+function removeCanvasPresence(taskId, userId) {
+  const room = canvasPresenceByTask.get(taskId);
+  if (!room || !userId) return getActiveCollaborators(taskId);
+  room.delete(userId);
+  if (room.size === 0) canvasPresenceByTask.delete(taskId);
+  return getActiveCollaborators(taskId);
 }
 
 function mergeNodePins(existingPins, incomingPins) {
@@ -1129,6 +1176,12 @@ app.put('/api/tasks/:id/canvas', requireAuth, (req, res) => {
     savedAt,
     req.params.id
   );
+  broadcastCanvasEvent(
+    req.params.id,
+    'canvas_updated',
+    { updatedAt: savedAt, updatedBy: req.user.name || '设计师', userId: req.user.id },
+    req.user.id
+  );
   res.json({
     ok: true,
     savedAt,
@@ -1136,6 +1189,86 @@ app.put('/api/tasks/:id/canvas', requireAuth, (req, res) => {
     graph: mergedFromOthers ? mergedGraph : undefined,
     collaborators,
   });
+});
+
+// Real-time SSE stream for multiplayer cursors & instant canvas sync (即时设计 / Figma style)
+app.get('/api/tasks/:id/canvas/stream', requireAuth, (req, res) => {
+  const existing = db
+    .prepare('SELECT id, assignee_id, payload_json FROM tasks WHERE id = ? AND deleted_at IS NULL')
+    .get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '项目不存在' });
+  const accessErr = assertTaskAccess(req, existing);
+  if (accessErr) return res.status(403).json({ error: accessErr });
+
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  res.flushHeaders?.();
+
+  const taskId = req.params.id;
+  let clients = canvasSseClientsByTask.get(taskId);
+  if (!clients) {
+    clients = new Set();
+    canvasSseClientsByTask.set(taskId, clients);
+  }
+  const clientEntry = { userId: req.user.id, res };
+  clients.add(clientEntry);
+
+  const collaborators = touchCanvasPresence(taskId, req.user, {});
+  res.write(`event: presence\ndata: ${JSON.stringify({ collaborators })}\n\n`);
+  broadcastCanvasEvent(taskId, 'presence', { collaborators }, req.user.id);
+
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(heartbeat);
+    }
+  }, 15_000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    const set = canvasSseClientsByTask.get(taskId);
+    if (set) {
+      set.delete(clientEntry);
+      if (set.size === 0) canvasSseClientsByTask.delete(taskId);
+    }
+    const stillConnected = set && Array.from(set).some((c) => c.userId === req.user.id);
+    if (!stillConnected) {
+      const remaining = removeCanvasPresence(taskId, req.user.id);
+      broadcastCanvasEvent(taskId, 'presence', { collaborators: remaining });
+    }
+  });
+});
+
+// High-frequency pointer/cursor presence update (~100ms throttled from client)
+app.post('/api/tasks/:id/presence', requireAuth, (req, res) => {
+  const existing = db
+    .prepare('SELECT id, assignee_id, payload_json FROM tasks WHERE id = ? AND deleted_at IS NULL')
+    .get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '项目不存在' });
+  const accessErr = assertTaskAccess(req, existing);
+  if (accessErr) return res.status(403).json({ error: accessErr });
+
+  const body = req.body || {};
+  const collaborators = touchCanvasPresence(req.params.id, req.user, {
+    cursorX: typeof body.cursorX === 'number' ? body.cursorX : undefined,
+    cursorY: typeof body.cursorY === 'number' ? body.cursorY : undefined,
+    activeNodeId: typeof body.activeNodeId === 'string' ? body.activeNodeId : undefined,
+    activity: body.activity,
+  });
+  broadcastCanvasEvent(req.params.id, 'presence', { collaborators }, req.user.id);
+  res.json({ ok: true, collaborators });
+});
+
+// Clean immediate leave when user exits canvas or closes browser tab
+app.delete('/api/tasks/:id/presence', requireAuth, (req, res) => {
+  const remaining = removeCanvasPresence(req.params.id, req.user.id);
+  broadcastCanvasEvent(req.params.id, 'presence', { collaborators: remaining });
+  res.json({ ok: true });
 });
 
 app.get('/api/tasks/:id/snapshots', requireAuth, (req, res) => {

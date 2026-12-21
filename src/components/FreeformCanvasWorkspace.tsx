@@ -33,6 +33,7 @@ import {
   MapPin,
   Maximize2,
   Minus,
+  MousePointer2,
   Package,
   Palette,
   Paperclip,
@@ -292,6 +293,15 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const tombstonesRef = useRef<Record<string, number>>({});
   const nodeVersionsRef = useRef<Map<string, { sig: string; updatedAt: number; updatedBy?: string }>>(new Map());
   const [onlineCollaborators, setOnlineCollaborators] = useState<CanvasCollaborator[]>([]);
+  const [showCollabCursors, setShowCollabCursors] = useState<boolean>(true);
+  const [followingUserId, setFollowingUserId] = useState<string | null>(null);
+  const lastCursorSendRef = useRef<{ ts: number; x: number; y: number; activity: string; nodeId: string }>({
+    ts: 0,
+    x: NaN,
+    y: NaN,
+    activity: 'idle',
+    nodeId: '',
+  });
   const dragDepthRef = useRef<number>(0);
 
   const computeNodeSignature = (n: CanvasNode) =>
@@ -821,11 +831,11 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     };
   }, [task.id, isQuickMode, storageKey, recordNodeVersionsFromRemote]);
 
-  // Real-time Multi-Designer Same-Canvas Live Sync & Presence Polling (every 3s while tab visible)
+  // Real-time Multi-Designer Same-Canvas Live Sync: SSE (instant cursors + graph updates) + 3s fallback poll
   useEffect(() => {
     if (isQuickMode || !task.id || cloudHydratedTaskRef.current !== task.id) return;
     let active = true;
-    const poll = () => {
+    const pullRemoteCanvas = () => {
       if (!active || document.visibilityState !== 'visible') return;
       void api
         .getTaskCanvas(task.id, {
@@ -891,12 +901,81 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         });
     };
 
-    const timer = window.setInterval(poll, 3000);
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource(api.getCanvasStreamUrl(task.id), { withCredentials: true });
+      es.addEventListener('presence', (ev) => {
+        if (!active) return;
+        try {
+          const data = JSON.parse((ev as MessageEvent).data);
+          if (Array.isArray(data?.collaborators)) {
+            setOnlineCollaborators(data.collaborators);
+          }
+        } catch {
+          // ignore malformed event
+        }
+      });
+      es.addEventListener('canvas_updated', () => {
+        if (!active) return;
+        pullRemoteCanvas();
+      });
+    } catch {
+      // Fallback polling below handles environments without EventSource
+    }
+
+    const handleBeforeUnload = () => {
+      void api.leaveCanvasPresence(task.id).catch(() => {});
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    const timer = window.setInterval(pullRemoteCanvas, 3000);
     return () => {
       active = false;
       window.clearInterval(timer);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      es?.close();
+      void api.leaveCanvasPresence(task.id).catch(() => {});
     };
   }, [task.id, isQuickMode, cloudHydrateTick, storageKey, currentUserName, onNotify, recordNodeVersionsFromRemote]);
+
+  // Immediately broadcast active selected card changes so teammates see selection highlight at once
+  useEffect(() => {
+    if (isQuickMode || !task.id || cloudHydratedTaskRef.current !== task.id) return;
+    const nodeId = selectedIds[0] || '';
+    if (lastCursorSendRef.current.nodeId === nodeId) return;
+    lastCursorSendRef.current.nodeId = nodeId;
+    void api.updateCanvasPresence(task.id, { activeNodeId: nodeId }).catch(() => {});
+  }, [selectedIds, task.id, isQuickMode, cloudHydrateTick]);
+
+  // Follow Mode (即时设计 / Figma style): smoothly pan viewport to followed collaborator's cursor or active card
+  const focusOnCollaborator = useCallback((collab: CanvasCollaborator) => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    let targetX = typeof collab.cursorX === 'number' ? collab.cursorX : NaN;
+    let targetY = typeof collab.cursorY === 'number' ? collab.cursorY : NaN;
+    if (!Number.isFinite(targetX) || !Number.isFinite(targetY)) {
+      const activeNode = nodesRef.current.find((n) => n.id === collab.activeNodeId);
+      if (!activeNode) return;
+      targetX = activeNode.x + activeNode.width / 2;
+      targetY = activeNode.y + 180;
+    }
+    const z = zoomRef.current;
+    const nextPanX = Math.round(vp.clientWidth / 2 - targetX * z);
+    const nextPanY = Math.round(vp.clientHeight / 2 - targetY * z);
+    if (Math.abs(nextPanX - panRef.current.x) < 4 && Math.abs(nextPanY - panRef.current.y) < 4) return;
+    panRef.current = { x: nextPanX, y: nextPanY };
+    setPan({ x: nextPanX, y: nextPanY });
+  }, []);
+
+  useEffect(() => {
+    if (!followingUserId) return;
+    const target = otherOnlineCollaborators.find((c) => c.userId === followingUserId);
+    if (!target) {
+      setFollowingUserId(null);
+      return;
+    }
+    if (nodeDragRef.current || panDragRef.current) return;
+    focusOnCollaborator(target);
+  }, [followingUserId, otherOnlineCollaborators, focusOnCollaborator]);
 
   // Debounced SQLite cloud canvas sync (1200ms, conflict-safe per-node merge & tombstones)
   useEffect(() => {
@@ -3313,6 +3392,37 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isQuickMode || !task.id || cloudHydratedTaskRef.current !== task.id) return;
+    const vp = viewportRef.current;
+    if (!vp) return;
+    const now = Date.now();
+    const last = lastCursorSendRef.current;
+    const activity: 'moving' | 'dragging' = nodeDragRef.current ? 'dragging' : 'moving';
+    if (now - last.ts < 110 && last.activity === activity) return;
+    const rect = vp.getBoundingClientRect();
+    const worldX = Math.round((e.clientX - rect.left - panRef.current.x) / zoomRef.current);
+    const worldY = Math.round((e.clientY - rect.top - panRef.current.y) / zoomRef.current);
+    if (
+      last.activity === activity &&
+      Math.abs(worldX - last.x) < 4 &&
+      Math.abs(worldY - last.y) < 4 &&
+      now - last.ts < 2500
+    ) {
+      return;
+    }
+    const activeNodeId = selectedIdsRef.current[0] || '';
+    lastCursorSendRef.current = { ts: now, x: worldX, y: worldY, activity, nodeId: activeNodeId };
+    void api
+      .updateCanvasPresence(task.id, {
+        cursorX: worldX,
+        cursorY: worldY,
+        activeNodeId,
+        activity,
+      })
+      .catch(() => {});
+  };
+
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
     if (target?.closest('[data-canvas-ui]')) return;
@@ -3322,6 +3432,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     if (e.button !== 0 && !isMiddle) return;
 
     e.preventDefault();
+    if (followingUserId) setFollowingUserId(null);
     setOpenMenu('none');
     setShowExportMenu(false);
     setActivePinPopover(null);
@@ -3568,43 +3679,80 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         {/* Right Clean Utility Strip (collaborators + actions) */}
         <div className="flex items-center gap-1.5 shrink-0">
           {!isQuickMode && (onlineCollaborators.length > 0 || taskCollaborators.length > 1) && (
-            <div
-              title={
-                `项目协作设计师：${taskCollaborators.map((m, i) => `${m.name}${i === 0 ? '（主负责）' : ''}`).join('、') || assignee.name}` +
-                (onlineCollaborators.length > 0
-                  ? `\n当前在线：${onlineCollaborators.map((c) => c.name).join('、')}`
-                  : '')
-              }
-              className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F4F8F7] border border-[#135B56]/18 text-[11px] text-[#135B56]"
-            >
-              <div className="flex items-center -space-x-1.5">
+            <div className="hidden lg:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#F4F8F7] border border-[#135B56]/18 text-[11px] text-[#135B56]">
+              <div className="flex items-center -space-x-1">
                 {(onlineCollaborators.length > 0
-                  ? onlineCollaborators.slice(0, 4).map((c) => ({
+                  ? onlineCollaborators.slice(0, 5).map((c) => ({
                       id: c.userId,
+                      name: c.name,
                       initials: c.avatarInitials,
                       color: c.color,
                       online: true,
+                      isSelf: c.userId === currentUserId,
+                      collab: c,
                     }))
-                  : taskCollaborators.slice(0, 4).map((m, idx) => ({
+                  : taskCollaborators.slice(0, 5).map((m, idx) => ({
                       id: m.id,
+                      name: m.name,
                       initials: m.avatarInitials,
                       color: idx === 0 ? '#1A201F' : '#135B56',
                       online: false,
+                      isSelf: m.id === currentUserId,
+                      collab: null as CanvasCollaborator | null,
                     }))
-                ).map((item) => (
-                  <span
-                    key={item.id}
-                    style={{ backgroundColor: item.color }}
-                    className="relative w-5 h-5 rounded-full text-white text-[9.5px] font-semibold flex items-center justify-center ring-2 ring-white"
-                  >
-                    {item.initials.slice(0, 1)}
-                    {item.online && (
-                      <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 ring-1 ring-white" />
-                    )}
-                  </span>
-                ))}
+                ).map((item) => {
+                  const isFollowing = followingUserId === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      disabled={!item.online || item.isSelf}
+                      onClick={() => {
+                        if (!item.collab || item.isSelf) return;
+                        if (isFollowing) {
+                          setFollowingUserId(null);
+                          onNotify(`已退出跟随「${item.name}」的视角`);
+                        } else {
+                          setFollowingUserId(item.id);
+                          focusOnCollaborator(item.collab);
+                          onNotify(`正在跟随「${item.name}」的画布视角（拖拽空白处自动退出）`);
+                        }
+                      }}
+                      title={
+                        item.isSelf
+                          ? `${item.name}（本人 · 当前在线）`
+                          : item.online
+                            ? isFollowing
+                              ? `正在跟随「${item.name}」的视角（点击退出）`
+                              : `${item.name} 在线 · 点击定位并跟随 TA 的视角`
+                            : `${item.name}（项目协作者 · 当前离线）`
+                      }
+                      style={{ backgroundColor: item.color }}
+                      className={`relative w-5 h-5 rounded-full text-white text-[9.5px] font-semibold flex items-center justify-center transition-transform ${
+                        isFollowing
+                          ? 'ring-2 ring-offset-1 ring-[#135B56] scale-110 z-10 cursor-pointer'
+                          : item.online && !item.isSelf
+                            ? 'ring-2 ring-white hover:scale-110 hover:z-10 cursor-pointer'
+                            : 'ring-2 ring-white cursor-default'
+                      }`}
+                    >
+                      {item.initials.slice(0, 1)}
+                      {item.online && (
+                        <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 ring-1 ring-white" />
+                      )}
+                    </button>
+                  );
+                })}
               </div>
-              <span className="font-medium whitespace-nowrap inline-flex items-center gap-1">
+              <span
+                title={
+                  `项目协作者：${taskCollaborators.map((m, i) => `${m.name}${i === 0 ? '（主负责）' : ''}`).join('、') || assignee.name}` +
+                  (onlineCollaborators.length > 0
+                    ? `\n当前在线：${onlineCollaborators.map((c) => c.name).join('、')}（点击同事头像可跟随视角）`
+                    : '')
+                }
+                className="font-medium whitespace-nowrap inline-flex items-center gap-1 pl-0.5"
+              >
                 {otherOnlineCollaborators.length > 0 ? (
                   <>
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
@@ -3619,6 +3767,18 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   </>
                 )}
               </span>
+              <button
+                type="button"
+                onClick={() => setShowCollabCursors((v) => !v)}
+                title={showCollabCursors ? '隐藏协作者实时鼠标光标' : '显示协作者实时鼠标光标'}
+                className={`ml-0.5 p-1 rounded-md transition-colors cursor-pointer ${
+                  showCollabCursors
+                    ? 'bg-[#135B56]/12 text-[#135B56] hover:bg-[#135B56]/20'
+                    : 'text-[#8C877E] hover:bg-black/[0.05]'
+                }`}
+              >
+                <MousePointer2 className="w-3 h-3" />
+              </button>
             </div>
           )}
           {isStrictReviewer ? (
@@ -3790,6 +3950,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       <div
         ref={viewportRef}
         onPointerDown={handleCanvasPointerDown}
+        onPointerMove={handleCanvasPointerMove}
         className={`flex-1 min-h-0 relative overflow-hidden touch-none ${
           isDraggingCanvas ? 'cursor-grabbing' : pinMode ? 'cursor-crosshair' : 'cursor-grab'
         }`}
@@ -3800,6 +3961,34 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           backgroundPosition: `${pan.x}px ${pan.y}px`,
         }}
       >
+        {/* Follow Teammate Viewport Banner (即时设计 / Figma style) */}
+        {followingUserId && (() => {
+          const followed = otherOnlineCollaborators.find((c) => c.userId === followingUserId);
+          if (!followed) return null;
+          return (
+            <div
+              data-canvas-ui="true"
+              style={{ borderColor: followed.color, backgroundColor: `${followed.color}14` }}
+              className="absolute top-3 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-2 px-3 py-1.5 rounded-full backdrop-blur-md border shadow-sm text-[11.5px] font-medium"
+            >
+              <span
+                style={{ backgroundColor: followed.color }}
+                className="w-2 h-2 rounded-full animate-pulse"
+              />
+              <span style={{ color: followed.color }}>
+                正在跟随「{followed.name}」的视角
+              </span>
+              <button
+                type="button"
+                onClick={() => setFollowingUserId(null)}
+                className="px-2 py-0.5 rounded-full bg-white/90 text-[#1A1D1C] text-[10.5px] hover:bg-white cursor-pointer border border-black/10"
+              >
+                退出跟随
+              </button>
+            </div>
+          );
+        })()}
+
         {/* Subtle top-left quick stats & hint pill */}
         <div data-canvas-ui="true" className="absolute top-3 left-3.5 z-20 flex items-center gap-2 pointer-events-none">
           <div className="pointer-events-auto inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/90 backdrop-blur-md border border-black/[0.07] shadow-xs text-[11px] text-[#545956]">
@@ -5125,6 +5314,68 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               </div>
             );
           })}
+
+          {/* 即时设计 / Figma Style Multiplayer Live Cursors (world-space anchored, inverse-scaled for crisp constant size) */}
+          {showCollabCursors &&
+            !isQuickMode &&
+            otherOnlineCollaborators.map((collab) => {
+              if (typeof collab.cursorX !== 'number' || typeof collab.cursorY !== 'number') return null;
+              const isIdle = collab.cursorUpdatedAt ? Date.now() - collab.cursorUpdatedAt > 12_000 : false;
+              const activityTag =
+                collab.activity === 'dragging'
+                  ? '拖拽中'
+                  : collab.role === 'reviewer'
+                    ? '审阅'
+                    : '';
+              return (
+                <div
+                  key={`cursor-${collab.userId}`}
+                  data-collab-cursor={collab.userId}
+                  style={{
+                    transform: `translate3d(${collab.cursorX}px, ${collab.cursorY}px, 0)`,
+                    transition: 'transform 140ms cubic-bezier(0.22, 1, 0.36, 1), opacity 300ms ease',
+                    opacity: isIdle ? 0.45 : 1,
+                  }}
+                  className="absolute top-0 left-0 z-50 pointer-events-none select-none will-change-transform"
+                >
+                  <div
+                    style={{
+                      transform: `scale(${1 / zoom})`,
+                      transformOrigin: '0 0',
+                    }}
+                  >
+                    {/* Crisp Vector Arrow Cursor (tip anchored cleanly at 0,0) */}
+                    <svg
+                      width="20"
+                      height="20"
+                      viewBox="0 0 20 20"
+                      fill="none"
+                      className="drop-shadow-[0_2px_4px_rgba(0,0,0,0.28)]"
+                    >
+                      <path
+                        d="M2.5 2L17 8.4L10.4 10.6L8.2 17.2L2.5 2Z"
+                        fill={collab.color}
+                        stroke="#FFFFFF"
+                        strokeWidth="1.6"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    {/* Floating Colored Name Tag Pill */}
+                    <div
+                      style={{ backgroundColor: collab.color }}
+                      className="absolute top-[15px] left-[13px] inline-flex items-center gap-1 px-2 py-0.5 rounded-full rounded-tl-[4px] text-white text-[11px] font-semibold tracking-wide whitespace-nowrap shadow-[0_3px_10px_rgba(0,0,0,0.2)] ring-1 ring-white/80"
+                    >
+                      <span>{collab.name}</span>
+                      {activityTag && (
+                        <span className="text-[9.5px] font-normal px-1 py-0.2 rounded-full bg-white/20">
+                          {activityTag}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
         </div>
 
         {/* ==================== FLOATING CONTEXT ACTION BAR (LOVART / FIGMA MAGIC) ==================== */}

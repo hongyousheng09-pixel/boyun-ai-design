@@ -272,6 +272,32 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  updateCanvasPresence: (
+    taskId: string,
+    payload: {
+      cursorX?: number;
+      cursorY?: number;
+      activeNodeId?: string;
+      activity?: 'idle' | 'moving' | 'dragging';
+    }
+  ) =>
+    apiFetch<{
+      ok: boolean;
+      collaborators: import('./types').CanvasCollaborator[];
+    }>(`/api/tasks/${encodeURIComponent(taskId)}/presence`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  leaveCanvasPresence: (taskId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/tasks/${encodeURIComponent(taskId)}/presence`, {
+      method: 'DELETE',
+      keepalive: true,
+    }),
+
+  getCanvasStreamUrl: (taskId: string) =>
+    `/api/tasks/${encodeURIComponent(taskId)}/canvas/stream`,
+
   getTaskSnapshots: (taskId: string) =>
     apiFetch<{
       snapshots: {

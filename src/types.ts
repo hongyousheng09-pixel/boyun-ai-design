@@ -318,5 +318,11 @@ export interface CanvasCollaborator {
   role: UserRole;
   color: string;
   activeNodeId?: string;
+  /** World-space canvas pointer coordinates (px) */
+  cursorX?: number;
+  cursorY?: number;
+  /** Current teammate gesture state on canvas */
+  activity?: 'idle' | 'moving' | 'dragging';
+  cursorUpdatedAt?: number;
   lastSeen: number;
 }
