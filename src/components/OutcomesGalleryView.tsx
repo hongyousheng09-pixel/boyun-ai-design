@@ -26,8 +26,10 @@ export interface OutcomeItem {
   dynasty: string;
   category: string;
   assigneeId: string;
+  assigneeIds: string[];
   designerName: string;
   group: string;
+  groups: string[];
   stageLabel: '文物原图' | '白描线稿' | '概念方案' | '三视图/深化' | '包装图' | '历史版本';
   stageKey: 'artifact' | 'lineart' | 'concept' | 'deepen' | 'packaging' | 'version';
   title: string;
@@ -77,14 +79,21 @@ export const OutcomesGalleryView: React.FC<OutcomesGalleryViewProps> = ({
     const out: OutcomeItem[] = [];
     const getDesigner = (id: string) => designers.find((d) => d.id === id);
     for (const t of tasks) {
-      const d = getDesigner(t.assigneeId);
-      const designerName = d?.name || '设计师';
+      const taskAssigneeIds = Array.from(
+        new Set((Array.isArray(t.assigneeIds) && t.assigneeIds.length > 0 ? t.assigneeIds : [t.assigneeId]).filter(Boolean))
+      );
+      const members = taskAssigneeIds
+        .map((id) => getDesigner(id))
+        .filter((m): m is PilotDesigner => Boolean(m));
+      const d = members[0] || getDesigner(t.assigneeId);
+      const designerName = members.length > 1 ? members.map((m) => m.name).join('、') : d?.name || '设计师';
       const group = d?.group || '设计部';
+      const memberGroups = Array.from(new Set(members.map((m) => m.group).filter(Boolean)));
       const seen = new Set<string>();
-      const pushUnique = (item: OutcomeItem) => {
+      const pushUnique = (item: Omit<OutcomeItem, 'assigneeIds' | 'groups'>) => {
         if (!item.image || seen.has(`${item.stageKey}:${item.image}`)) return;
         seen.add(`${item.stageKey}:${item.image}`);
-        out.push(item);
+        out.push({ ...item, assigneeIds: taskAssigneeIds, groups: memberGroups.length > 0 ? memberGroups : [group] });
       };
       if (t.artifactImage) {
         pushUnique({
@@ -213,8 +222,8 @@ export const OutcomesGalleryView: React.FC<OutcomesGalleryViewProps> = ({
   const filtered = useMemo(() => {
     return allItems.filter((it) => {
       if (taskFilter !== 'all' && it.taskId !== taskFilter) return false;
-      if (canSeeAll && groupFilter !== 'all' && it.group !== groupFilter) return false;
-      if (canSeeAll && designerFilter !== 'all' && it.assigneeId !== designerFilter) return false;
+      if (canSeeAll && groupFilter !== 'all' && !it.groups.includes(groupFilter)) return false;
+      if (canSeeAll && designerFilter !== 'all' && !it.assigneeIds.includes(designerFilter)) return false;
       if (stageFilter !== 'all' && it.stageKey !== stageFilter) return false;
       if (onlyMaster && !it.isMaster) return false;
       if (search.trim()) {

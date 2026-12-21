@@ -102,6 +102,9 @@ export interface CanvasNode {
   loading?: boolean;
   loadingText?: string;
   errorText?: string;
+  /** Collaborative sync metadata for conflict-safe multi-designer canvas merge */
+  updatedAt?: number;
+  updatedBy?: string;
   pins?: CanvasReviewPin[];
   dna?: ArtifactDnaData;
   narrative?: NarrativeCardData;

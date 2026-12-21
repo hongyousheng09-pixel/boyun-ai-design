@@ -251,6 +251,8 @@ export interface DesignTask {
   proofingSpec?: ProofingSpec;
   sampleRecords?: SampleRecord[];
   assigneeId: string;
+  /** Multiple assigned designers who can enter and collaborate on the same project canvas (assigneeId = assigneeIds[0]) */
+  assigneeIds?: string[];
   dispatchedBy: string;
   dispatchedAt: string;
   dueDate: string;
@@ -307,4 +309,14 @@ export interface KnowledgeAsset {
   createdAt: string;
   reuseCount: number;
   recommended?: boolean;
+}
+
+export interface CanvasCollaborator {
+  userId: string;
+  name: string;
+  avatarInitials: string;
+  role: UserRole;
+  color: string;
+  activeNodeId?: string;
+  lastSeen: number;
 }

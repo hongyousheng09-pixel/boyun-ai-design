@@ -51,12 +51,14 @@ import {
   Type,
   Undo2,
   Upload,
+  Users,
   Wand2,
   X,
 } from 'lucide-react';
 import { api } from '../api';
 import type {
   AIModelConfig,
+  CanvasCollaborator,
   ConceptVariant,
   DesignStage,
   DesignTask,
@@ -117,6 +119,7 @@ interface FreeformCanvasWorkspaceProps {
   models: AIModelConfig[];
   routingRules: StageRoutingRule[];
   assignee: PilotDesigner;
+  designers?: PilotDesigner[];
   currentUserId?: string;
   currentUserName: string;
   currentUserRole?: UserRole;
@@ -199,6 +202,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   onClearExternalToolRequest,
   models,
   routingRules,
+  assignee,
+  designers = [],
   currentUserId,
   currentUserName,
   currentUserRole,
@@ -284,13 +289,81 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   taskRef.current = task;
   const isMountedRef = useRef<boolean>(true);
   const deletedNodeIdsRef = useRef<Set<string>>(new Set());
+  const tombstonesRef = useRef<Record<string, number>>({});
+  const nodeVersionsRef = useRef<Map<string, { sig: string; updatedAt: number; updatedBy?: string }>>(new Map());
+  const [onlineCollaborators, setOnlineCollaborators] = useState<CanvasCollaborator[]>([]);
   const dragDepthRef = useRef<number>(0);
 
-  // Supervisor & dedicated Company Reviewer read-only review protection
+  const computeNodeSignature = (n: CanvasNode) =>
+    JSON.stringify({
+      t: n.type,
+      r: n.role,
+      ti: n.title,
+      b: n.badge,
+      x: Math.round(n.x),
+      y: Math.round(n.y),
+      w: Math.round(n.width),
+      img: n.imageUrl || '',
+      svg: n.svgUrl || '',
+      p: n.prompt || '',
+      m: Boolean(n.isMaster),
+      fa: Boolean(n.isFinalApproved),
+      cs: n.customStage || '',
+      pins: n.pins || [],
+      dna: n.dna || null,
+      nar: n.narrative || null,
+      prf: n.proofing || null,
+    });
+
+  const recordNodeVersionsFromRemote = useCallback((list: CanvasNode[], fallbackTs: number) => {
+    const map = nodeVersionsRef.current;
+    for (const n of list) {
+      if (!n?.id || n.loading) continue;
+      map.set(n.id, {
+        sig: computeNodeSignature(n),
+        updatedAt: Number(n.updatedAt || fallbackTs || Date.now()),
+        updatedBy: n.updatedBy,
+      });
+    }
+  }, []);
+
+  const markNodesDeleted = useCallback((ids: Iterable<string>) => {
+    const now = Date.now();
+    for (const id of ids) {
+      if (!id) continue;
+      deletedNodeIdsRef.current.add(id);
+      tombstonesRef.current[id] = now;
+    }
+  }, []);
+
+  // Multi-assignee team & Supervisor / Reviewer read-only review protection
+  const taskAssigneeIds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          (Array.isArray(task.assigneeIds) && task.assigneeIds.length > 0
+            ? task.assigneeIds
+            : [task.assigneeId]
+          ).filter(Boolean)
+        )
+      ),
+    [task.assigneeId, task.assigneeIds]
+  );
+  const taskCollaborators = useMemo(
+    () =>
+      taskAssigneeIds
+        .map((id) => designers.find((d) => d.id === id))
+        .filter((d): d is PilotDesigner => Boolean(d)),
+    [taskAssigneeIds, designers]
+  );
+  const otherOnlineCollaborators = useMemo(
+    () => onlineCollaborators.filter((c) => c.userId !== currentUserId),
+    [onlineCollaborators, currentUserId]
+  );
   const isStrictReviewer = currentUserRole === 'reviewer';
   const isReviewingOthers =
     isStrictReviewer ||
-    (currentUserRole === 'lead' && !isQuickMode && Boolean(currentUserId) && task.assigneeId !== currentUserId);
+    (currentUserRole === 'lead' && !isQuickMode && Boolean(currentUserId && !taskAssigneeIds.includes(currentUserId)));
   const [reviewOnlyMode, setReviewOnlyMode] = useState<boolean>(isReviewingOthers);
   useEffect(() => {
     setReviewOnlyMode(isStrictReviewer || isReviewingOthers);
@@ -341,6 +414,11 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     if (!prevEntry) return;
     const currentSnap = cloneGraphForHistory(nodesRef.current, edgesRef.current);
     redoStackRef.current = [...redoStackRef.current.slice(-39), { label: prevEntry.label, ...currentSnap }];
+    // If undo restores previously deleted cards, clear their tombstones so cloud sync keeps them
+    for (const n of prevEntry.nodes) {
+      deletedNodeIdsRef.current.delete(n.id);
+      delete tombstonesRef.current[n.id];
+    }
     nodesRef.current = prevEntry.nodes;
     edgesRef.current = prevEntry.edges;
     setNodes(prevEntry.nodes);
@@ -373,6 +451,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     const master = initialGraph.nodes.find((n) => n.isMaster);
     return [master?.id || initialGraph.nodes[0]?.id || ''].filter(Boolean);
   });
+  const selectedIdsRef = useRef<string[]>(selectedIds);
+  selectedIdsRef.current = selectedIds;
 
   // Infinite Canvas Viewport (pan + zoom) with refs for silky 60fps window-level drag & cursor-centered wheel zoom
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 40, y: 24 });
@@ -666,9 +746,12 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     lastSyncedPinsSigRef.current = calcPinsSig(nodesRef.current);
 
     void api
-      .getTaskCanvas(task.id)
+      .getTaskCanvas(task.id, { activeNodeId: selectedIdsRef.current[0] || '' })
       .then((res) => {
         if (cancelled) return;
+        if (Array.isArray(res.collaborators)) {
+          setOnlineCollaborators(res.collaborators);
+        }
         const serverNodes = Array.isArray(res.graph?.nodes) ? (res.graph!.nodes as CanvasNode[]) : [];
         const serverEdges = Array.isArray(res.graph?.edges) ? (res.graph!.edges as CanvasEdge[]) : [];
         const serverSections = Array.isArray(res.graph?.stageSections)
@@ -698,6 +781,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           skipNextCloudSaveRef.current = extraNodes.length === 0;
           localSavedAtRef.current = res.updatedAt;
           lastSyncedPinsSigRef.current = calcPinsSig(mergedNodes);
+          recordNodeVersionsFromRemote(cleanedNodes, res.updatedAt);
           nodesRef.current = mergedNodes;
           setNodes(mergedNodes);
           setEdges(mergedEdges);
@@ -717,8 +801,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         } else if (res.updatedAt > 0 && res.updatedAt >= localTs) {
           skipNextCloudSaveRef.current = true;
           localSavedAtRef.current = res.updatedAt;
+          recordNodeVersionsFromRemote(nodesRef.current, res.updatedAt);
           setCloudSyncState('saved');
         } else {
+          recordNodeVersionsFromRemote(nodesRef.current, localTs || Date.now());
           skipNextCloudSaveRef.current = false;
         }
         cloudHydratedTaskRef.current = task.id;
@@ -733,9 +819,86 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     return () => {
       cancelled = true;
     };
-  }, [task.id, isQuickMode, storageKey]);
+  }, [task.id, isQuickMode, storageKey, recordNodeVersionsFromRemote]);
 
-  // Debounced SQLite cloud canvas sync (1200ms, skips drag/loading, preserves cross-device layout & text cards)
+  // Real-time Multi-Designer Same-Canvas Live Sync & Presence Polling (every 3s while tab visible)
+  useEffect(() => {
+    if (isQuickMode || !task.id || cloudHydratedTaskRef.current !== task.id) return;
+    let active = true;
+    const poll = () => {
+      if (!active || document.visibilityState !== 'visible') return;
+      void api
+        .getTaskCanvas(task.id, {
+          since: localSavedAtRef.current,
+          activeNodeId: selectedIdsRef.current[0] || '',
+        })
+        .then((res) => {
+          if (!active) return;
+          if (Array.isArray(res.collaborators)) {
+            setOnlineCollaborators(res.collaborators);
+          }
+          if (
+            res.unchanged ||
+            !res.graph ||
+            !Array.isArray(res.graph.nodes) ||
+            res.updatedAt <= localSavedAtRef.current
+          ) {
+            return;
+          }
+          // Avoid disrupting active local drag; next tick will reconcile smoothly
+          if (nodeDragRef.current || panDragRef.current) return;
+
+          const remoteNodes = (res.graph.nodes as CanvasNode[]).map((n) => ({
+            ...n,
+            loading: false,
+            loadingText: undefined,
+          }));
+          const remoteEdges = Array.isArray(res.graph.edges) ? (res.graph.edges as CanvasEdge[]) : [];
+          const remoteSections = Array.isArray(res.graph.stageSections)
+            ? (res.graph.stageSections as typeof stageSections)
+            : null;
+          const remoteIdSet = new Set(remoteNodes.map((n) => n.id));
+          // Preserve any in-flight local loading placeholder cards
+          const localInFlight = nodesRef.current.filter((n) => n.loading && !remoteIdSet.has(n.id));
+          const reconciledNodes = [...remoteNodes, ...localInFlight];
+
+          recordNodeVersionsFromRemote(remoteNodes, res.updatedAt);
+          skipNextCloudSaveRef.current = true;
+          localSavedAtRef.current = res.updatedAt;
+          lastSyncedPinsSigRef.current = reconciledNodes
+            .map((n) => `${n.id}:${(n.pins || []).map((p) => `${p.id}:${p.resolved ? 1 : 0}:${p.content}`).join(',')}`)
+            .join('|');
+          nodesRef.current = reconciledNodes;
+          edgesRef.current = remoteEdges;
+          setNodes(reconciledNodes);
+          setEdges(remoteEdges);
+          if (remoteSections) setStageSections(remoteSections);
+          setCloudSyncState('saved');
+          try {
+            localStorage.setItem(
+              storageKey,
+              JSON.stringify({ nodes: remoteNodes, edges: remoteEdges, savedAt: res.updatedAt })
+            );
+          } catch {
+            // ignore
+          }
+          if (res.updatedBy && res.updatedBy !== currentUserName) {
+            onNotify(`协作者「${res.updatedBy}」更新了画布，已自动同步`);
+          }
+        })
+        .catch(() => {
+          // silent transient network hiccup; retries on next tick
+        });
+    };
+
+    const timer = window.setInterval(poll, 3000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [task.id, isQuickMode, cloudHydrateTick, storageKey, currentUserName, onNotify, recordNodeVersionsFromRemote]);
+
+  // Debounced SQLite cloud canvas sync (1200ms, conflict-safe per-node merge & tombstones)
   useEffect(() => {
     if (isQuickMode || !task.id || cloudHydratedTaskRef.current !== task.id) return;
     if (skipNextCloudSaveRef.current) {
@@ -752,26 +915,63 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       if (nodeDragRef.current || panDragRef.current) return;
       if (nodesRef.current.some((n) => n.loading)) return;
       const safeUrl = (u?: string) => (u && u.startsWith('data:') && u.length > 180000 ? '' : u);
-      const cleanNodes = nodesRef.current.map((n) => ({
-        ...n,
-        imageUrl: safeUrl(n.imageUrl),
-        svgUrl: safeUrl(n.svgUrl),
-        beforeUrl: safeUrl(n.beforeUrl),
-        loading: false,
-        loadingText: undefined,
-      }));
       const savedAt = Date.now();
+      const versionMap = nodeVersionsRef.current;
+      const cleanNodes = nodesRef.current.map((n) => {
+        const cleaned: CanvasNode = {
+          ...n,
+          imageUrl: safeUrl(n.imageUrl),
+          svgUrl: safeUrl(n.svgUrl),
+          beforeUrl: safeUrl(n.beforeUrl),
+          loading: false,
+          loadingText: undefined,
+        };
+        const sig = computeNodeSignature(cleaned);
+        const prevVer = versionMap.get(cleaned.id);
+        if (!prevVer || prevVer.sig !== sig) {
+          cleaned.updatedAt = savedAt;
+          cleaned.updatedBy = currentUserName;
+          versionMap.set(cleaned.id, { sig, updatedAt: savedAt, updatedBy: currentUserName });
+        } else {
+          cleaned.updatedAt = prevVer.updatedAt;
+          cleaned.updatedBy = prevVer.updatedBy || cleaned.updatedBy;
+        }
+        return cleaned;
+      });
       setCloudSyncState('saving');
       void api
         .saveTaskCanvas(task.id, {
           nodes: cleanNodes,
           edges,
           stageSections: stageSectionsRef.current,
+          tombstones: tombstonesRef.current,
+          activeNodeId: selectedIdsRef.current[0] || '',
           savedAt,
         })
         .then((res) => {
           localSavedAtRef.current = res.savedAt || savedAt;
           lastSyncedPinsSigRef.current = pinsSig;
+          if (Array.isArray(res.collaborators)) {
+            setOnlineCollaborators(res.collaborators);
+          }
+          if (res.mergedFromOthers && res.graph && Array.isArray(res.graph.nodes)) {
+            const mergedNodes = (res.graph.nodes as CanvasNode[]).map((n) => ({
+              ...n,
+              loading: false,
+              loadingText: undefined,
+            }));
+            const mergedEdges = Array.isArray(res.graph.edges) ? (res.graph.edges as CanvasEdge[]) : edges;
+            const mergedIdSet = new Set(mergedNodes.map((n) => n.id));
+            const localInFlight = nodesRef.current.filter((n) => n.loading && !mergedIdSet.has(n.id));
+            const finalNodes = [...mergedNodes, ...localInFlight];
+            recordNodeVersionsFromRemote(mergedNodes, res.savedAt || savedAt);
+            skipNextCloudSaveRef.current = true;
+            nodesRef.current = finalNodes;
+            edgesRef.current = mergedEdges;
+            setNodes(finalNodes);
+            setEdges(mergedEdges);
+            onNotify('已自动合并协作者的新改动，未覆盖彼此画布内容');
+          }
           setCloudSyncState('saved');
           try {
             localStorage.setItem(
@@ -787,7 +987,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         });
     }, 1200);
     return () => window.clearTimeout(timer);
-  }, [nodes, edges, stageSections, task.id, isQuickMode, reviewOnlyMode, cloudHydrateTick, storageKey]);
+  }, [nodes, edges, stageSections, task.id, isQuickMode, reviewOnlyMode, cloudHydrateTick, storageKey, currentUserName, onNotify, recordNodeVersionsFromRemote]);
 
   // Handle reused knowledge banner -> drop finished image + original reference image + fill prompt!
   useEffect(() => {
@@ -3035,7 +3235,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         if (removable.size === 0) return;
         e.preventDefault();
         pushUndoSnapshot('删除卡片');
-        removable.forEach((id) => deletedNodeIdsRef.current.add(id));
+        markNodesDeleted(removable);
         setNodes((prev) => prev.filter((n) => !removable.has(n.id)));
         setEdges((prev) => prev.filter((ed) => !removable.has(ed.from) && !removable.has(ed.to)));
         setSelectedIds((prev) => prev.filter((id) => !removable.has(id)));
@@ -3365,8 +3565,62 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           </div>
         </div>
 
-        {/* Right Clean Utility Strip (4 actions only) */}
+        {/* Right Clean Utility Strip (collaborators + actions) */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {!isQuickMode && (onlineCollaborators.length > 0 || taskCollaborators.length > 1) && (
+            <div
+              title={
+                `项目协作设计师：${taskCollaborators.map((m, i) => `${m.name}${i === 0 ? '（主负责）' : ''}`).join('、') || assignee.name}` +
+                (onlineCollaborators.length > 0
+                  ? `\n当前在线：${onlineCollaborators.map((c) => c.name).join('、')}`
+                  : '')
+              }
+              className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#F4F8F7] border border-[#135B56]/18 text-[11px] text-[#135B56]"
+            >
+              <div className="flex items-center -space-x-1.5">
+                {(onlineCollaborators.length > 0
+                  ? onlineCollaborators.slice(0, 4).map((c) => ({
+                      id: c.userId,
+                      initials: c.avatarInitials,
+                      color: c.color,
+                      online: true,
+                    }))
+                  : taskCollaborators.slice(0, 4).map((m, idx) => ({
+                      id: m.id,
+                      initials: m.avatarInitials,
+                      color: idx === 0 ? '#1A201F' : '#135B56',
+                      online: false,
+                    }))
+                ).map((item) => (
+                  <span
+                    key={item.id}
+                    style={{ backgroundColor: item.color }}
+                    className="relative w-5 h-5 rounded-full text-white text-[9.5px] font-semibold flex items-center justify-center ring-2 ring-white"
+                  >
+                    {item.initials.slice(0, 1)}
+                    {item.online && (
+                      <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 ring-1 ring-white" />
+                    )}
+                  </span>
+                ))}
+              </div>
+              <span className="font-medium whitespace-nowrap inline-flex items-center gap-1">
+                {otherOnlineCollaborators.length > 0 ? (
+                  <>
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    {onlineCollaborators.length}人实时协作中
+                  </>
+                ) : (
+                  <>
+                    <Users className="w-3 h-3" />
+                    {taskCollaborators.length > 1
+                      ? `${taskCollaborators.length}人协作 · ${onlineCollaborators.length || 1}人在线`
+                      : '画布在线'}
+                  </>
+                )}
+              </span>
+            </div>
+          )}
           {isStrictReviewer ? (
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#FEF3C7] text-[#B45309] border border-[#F59E0B]/40">
               <Lock className="w-3 h-3" />
@@ -4089,6 +4343,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               };
             };
 
+            const activeOthersOnNode = otherOnlineCollaborators.filter((c) => c.activeNodeId === node.id);
+            const firstOtherCollab = activeOthersOnNode[0];
+
             return (
               <div
                 key={node.id}
@@ -4109,6 +4366,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   top: node.y,
                   width: node.width,
                   contain: 'layout style',
+                  ...(firstOtherCollab && !isSel
+                    ? { boxShadow: `0 0 0 2px ${firstOtherCollab.color}, 0 10px 28px rgba(0,0,0,0.09)` }
+                    : {}),
                 }}
                 className={`absolute pointer-events-auto rounded-2xl bg-white transition-shadow cursor-grab active:cursor-grabbing ${
                   node.isMaster
@@ -4120,6 +4380,15 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       : 'ring-1 ring-black/[0.08] shadow-[0_6px_22px_rgba(26,29,28,0.07)] hover:ring-black/20'
                 }`}
               >
+                {activeOthersOnNode.length > 0 && (
+                  <div
+                    style={{ backgroundColor: firstOtherCollab.color }}
+                    className="absolute -top-6 left-2 z-20 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium text-white shadow-sm pointer-events-none whitespace-nowrap"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                    {activeOthersOnNode.map((c) => c.name).join('、')} 正在查看
+                  </div>
+                )}
                 {/* Draggable Card Header */}
                 <div
                   onPointerDown={startDragNode}
@@ -4217,7 +4486,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         onClick={(e) => {
                           e.stopPropagation();
                           pushUndoSnapshot(`删除「${node.title}」`);
-                          deletedNodeIdsRef.current.add(node.id);
+                          markNodesDeleted([node.id]);
                           setNodes((prev) => prev.filter((x) => x.id !== node.id));
                           setEdges((prev) => prev.filter((ed) => ed.from !== node.id && ed.to !== node.id));
                           setSelectedIds((prev) => prev.filter((id) => id !== node.id));

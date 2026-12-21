@@ -189,10 +189,10 @@ export const api = {
       body: JSON.stringify(task),
     }),
 
-  reassignTask: (taskId: string, assigneeId: string) =>
+  reassignTask: (taskId: string, assigneeIds: string[]) =>
     apiFetch<{ task: DesignTask }>(`/api/tasks/${encodeURIComponent(taskId)}/reassign`, {
       method: 'POST',
-      body: JSON.stringify({ assigneeId }),
+      body: JSON.stringify({ assigneeIds, assigneeId: assigneeIds[0] }),
     }),
 
   deleteTask: (taskId: string) =>
@@ -224,22 +224,50 @@ export const api = {
       method: 'DELETE',
     }),
 
-  getTaskCanvas: (taskId: string) =>
-    apiFetch<{
+  getTaskCanvas: (taskId: string, opts?: { since?: number; activeNodeId?: string }) => {
+    const sp = new URLSearchParams();
+    if (opts?.since && opts.since > 0) sp.set('since', String(opts.since));
+    if (opts?.activeNodeId) sp.set('activeNodeId', opts.activeNodeId);
+    const qs = sp.toString();
+    return apiFetch<{
+      unchanged?: boolean;
       graph: {
         nodes: unknown[];
         edges: unknown[];
         stageSections?: unknown[];
         savedAt?: number;
+        updatedBy?: string;
       } | null;
       updatedAt: number;
-    }>(`/api/tasks/${encodeURIComponent(taskId)}/canvas`),
+      updatedBy?: string;
+      collaborators?: import('./types').CanvasCollaborator[];
+    }>(`/api/tasks/${encodeURIComponent(taskId)}/canvas${qs ? `?${qs}` : ''}`);
+  },
 
   saveTaskCanvas: (
     taskId: string,
-    payload: { nodes: unknown[]; edges: unknown[]; stageSections?: unknown[]; savedAt: number }
+    payload: {
+      nodes: unknown[];
+      edges: unknown[];
+      stageSections?: unknown[];
+      tombstones?: Record<string, number>;
+      activeNodeId?: string;
+      savedAt: number;
+    }
   ) =>
-    apiFetch<{ ok: boolean; savedAt: number }>(`/api/tasks/${encodeURIComponent(taskId)}/canvas`, {
+    apiFetch<{
+      ok: boolean;
+      savedAt: number;
+      mergedFromOthers?: boolean;
+      graph?: {
+        nodes: unknown[];
+        edges: unknown[];
+        stageSections?: unknown[];
+        savedAt?: number;
+        updatedBy?: string;
+      };
+      collaborators?: import('./types').CanvasCollaborator[];
+    }>(`/api/tasks/${encodeURIComponent(taskId)}/canvas`, {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),

@@ -197,17 +197,42 @@ export function App() {
   const handleCreateTask = (newTask: DesignTask) => {
     setTasks((prev) => [newTask, ...prev]);
     api.createTask(newTask).catch((err) => notify(`保存失败：${err.message}`));
-    const designer = designers.find((d) => d.id === newTask.assigneeId);
-    notify(`已建档入库并派发给 ${designer?.name ?? '设计师'}：${newTask.title}`);
+    const ids = newTask.assigneeIds && newTask.assigneeIds.length > 0 ? newTask.assigneeIds : [newTask.assigneeId];
+    const names = ids
+      .map((id) => designers.find((d) => d.id === id)?.name)
+      .filter(Boolean)
+      .join('、');
+    notify(
+      ids.length > 1
+        ? `已建档入库并分配给 ${names}（${ids.length} 人协作同一画布）：${newTask.title}`
+        : `已建档入库并派发给 ${names || '设计师'}：${newTask.title}`
+    );
   };
 
-  const handleReassignTask = (taskId: string, newDesignerId: string) => {
-    const designer = designers.find((d) => d.id === newDesignerId);
+  const handleReassignTask = (taskId: string, newAssigneeIds: string[]) => {
+    const cleanIds = Array.from(new Set(newAssigneeIds.filter(Boolean)));
+    if (cleanIds.length === 0) return;
+    const primaryId = cleanIds[0];
+    const names = cleanIds
+      .map((id) => designers.find((d) => d.id === id)?.name)
+      .filter(Boolean)
+      .join('、');
     setTasks((prev) =>
-      prev.map((t) => (t.id === taskId ? { ...t, assigneeId: newDesignerId } : t))
+      prev.map((t) => (t.id === taskId ? { ...t, assigneeId: primaryId, assigneeIds: cleanIds } : t))
     );
-    api.reassignTask(taskId, newDesignerId).catch((err) => notify(`转派失败：${err.message}`));
-    notify(`任务已转派给 ${designer?.name}（${designer?.group}）`);
+    api
+      .reassignTask(taskId, cleanIds)
+      .then((res) => {
+        if (res?.task) {
+          setTasks((prev) => prev.map((t) => (t.id === res.task.id ? res.task : t)));
+        }
+      })
+      .catch((err) => notify(`调整协作名单失败：${err.message}`));
+    notify(
+      cleanIds.length > 1
+        ? `已设为 ${names}（${cleanIds.length} 人共同进入同一画布协作）`
+        : `任务已指派给 ${names || '设计师'}`
+    );
   };
 
   const handleUpdateTaskStatus = (taskId: string, status: TaskStatus) => {
@@ -332,17 +357,19 @@ export function App() {
   const currentDesigner = currentUser ?? designers[0];
 
   // Role-based visibility isolation:
-  // Lead sees all projects; Designer only sees projects assigned to themselves
+  // Lead & reviewer see all projects; Designer sees any project they own or co-design (in assigneeIds)
+  const isAssignedToCurrent = (t: DesignTask) =>
+    t.assigneeId === currentDesignerId || (t.assigneeIds || []).includes(currentDesignerId);
   const visibleTasks =
     role === 'lead' || role === 'reviewer'
       ? tasks
-      : tasks.filter((t) => t.assigneeId === currentDesignerId);
+      : tasks.filter(isAssignedToCurrent);
 
   // Knowledge Base role-based isolation:
   // Lead sees all enterprise/department/restricted assets;
   // Designer sees enterprise + own department + restricted assets of museums they are assigned to + own personal drafts
   const myMuseums = new Set(
-    tasks.filter((t) => t.assigneeId === currentDesignerId).map((t) => t.museum)
+    tasks.filter(isAssignedToCurrent).map((t) => t.museum)
   );
   const visibleKnowledge =
     role === 'lead'

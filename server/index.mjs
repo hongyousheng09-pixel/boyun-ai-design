@@ -265,10 +265,239 @@ function getFullMetrics() {
 const VALID_TASK_STATUSES = new Set(['pending', 'in_progress', 'completed']);
 const VALID_TASK_STAGES = new Set(['lineart', 'concept', 'deepen', 'archive']);
 
+// Multi-designer task assignment helpers (backwards-compatible with legacy single assignee_id)
+function getTaskAssigneeIds(taskRowOrObj) {
+  if (!taskRowOrObj) return [];
+  let obj = taskRowOrObj;
+  if (typeof taskRowOrObj.payload_json === 'string') {
+    try {
+      obj = JSON.parse(taskRowOrObj.payload_json);
+    } catch {
+      obj = {};
+    }
+  }
+  const raw = Array.isArray(obj?.assigneeIds) ? obj.assigneeIds : [];
+  const out = [];
+  const seen = new Set();
+  for (const id of raw) {
+    if (typeof id === 'string' && id.trim() && !seen.has(id.trim())) {
+      seen.add(id.trim());
+      out.push(id.trim());
+    }
+  }
+  const primary = obj?.assigneeId || taskRowOrObj.assignee_id;
+  if (typeof primary === 'string' && primary.trim() && !seen.has(primary.trim())) {
+    out.unshift(primary.trim());
+  }
+  return out;
+}
+
+function normalizeTaskAssignees(taskObj, fallbackAssigneeId = '') {
+  if (!taskObj || typeof taskObj !== 'object') return taskObj;
+  const ids = getTaskAssigneeIds({ ...taskObj, assignee_id: taskObj.assigneeId || fallbackAssigneeId });
+  const primary = ids[0] || taskObj.assigneeId || fallbackAssigneeId || '';
+  return {
+    ...taskObj,
+    assigneeId: primary,
+    assigneeIds: ids.length > 0 ? ids : primary ? [primary] : [],
+  };
+}
+
+function isUserAssignedToTask(userId, taskRowOrObj) {
+  if (!userId || !taskRowOrObj) return false;
+  if (taskRowOrObj.assignee_id === userId) return true;
+  return getTaskAssigneeIds(taskRowOrObj).includes(userId);
+}
+
+function validateActiveAssignees(rawIds, fallbackId) {
+  const candidates =
+    Array.isArray(rawIds) && rawIds.length > 0 ? rawIds : fallbackId ? [fallbackId] : [];
+  const unique = [];
+  for (const id of candidates) {
+    if (typeof id === 'string' && id.trim() && !unique.includes(id.trim())) {
+      unique.push(id.trim());
+    }
+  }
+  if (unique.length === 0) return { error: '请至少选择一名负责设计师' };
+  const validIds = [];
+  for (const id of unique.slice(0, 12)) {
+    const u = db.prepare('SELECT id, status FROM users WHERE id = ?').get(id);
+    if (!u || u.status !== 'active') {
+      return { error: '所选负责设计师不存在或已被停用' };
+    }
+    validIds.push(u.id);
+  }
+  return { assigneeIds: validIds, primaryId: validIds[0] };
+}
+
+// Live collaborative canvas presence (in-memory, auto-pruned by TTL)
+const COLLAB_COLORS = ['#0D5C54', '#2563EB', '#7C3AED', '#D97706', '#DB2777', '#059669'];
+const CANVAS_PRESENCE_TTL_MS = 18_000;
+const canvasPresenceByTask = new Map();
+
+function pickCollabColor(userId) {
+  const str = String(userId || '');
+  let h = 0;
+  for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0;
+  return COLLAB_COLORS[h % COLLAB_COLORS.length];
+}
+
+function touchCanvasPresence(taskId, user, activeNodeId) {
+  const now = Date.now();
+  let room = canvasPresenceByTask.get(taskId);
+  if (!room) {
+    room = new Map();
+    canvasPresenceByTask.set(taskId, room);
+  }
+  if (user?.id) {
+    room.set(user.id, {
+      userId: user.id,
+      name: user.name || '设计师',
+      avatarInitials: user.avatar_initials || user.avatarInitials || (user.name || '设').slice(-2),
+      role: user.role || 'designer',
+      color: pickCollabColor(user.id),
+      activeNodeId: typeof activeNodeId === 'string' ? activeNodeId.slice(0, 80) : '',
+      lastSeen: now,
+    });
+  }
+  const active = [];
+  for (const [uid, entry] of room.entries()) {
+    if (now - entry.lastSeen > CANVAS_PRESENCE_TTL_MS) {
+      room.delete(uid);
+    } else {
+      active.push(entry);
+    }
+  }
+  if (room.size === 0) canvasPresenceByTask.delete(taskId);
+  active.sort((a, b) => a.userId.localeCompare(b.userId));
+  return active;
+}
+
+function mergeNodePins(existingPins, incomingPins) {
+  const ex = Array.isArray(existingPins) ? existingPins : [];
+  const inc = Array.isArray(incomingPins) ? incomingPins : [];
+  if (ex.length === 0 && inc.length === 0) return undefined;
+  const map = new Map();
+  for (const p of ex) {
+    if (p && typeof p.id === 'string') map.set(p.id, p);
+  }
+  for (const p of inc) {
+    if (p && typeof p.id === 'string') map.set(p.id, p);
+  }
+  return Array.from(map.values()).slice(0, 60);
+}
+
+function mergeCanvasGraphs(existingGraph, incomingNodes, incomingEdges, incomingSections, incomingTombstones, savedAt, userName) {
+  const exNodes = Array.isArray(existingGraph?.nodes) ? existingGraph.nodes : [];
+  const exEdges = Array.isArray(existingGraph?.edges) ? existingGraph.edges : [];
+  const exSections = Array.isArray(existingGraph?.stageSections) ? existingGraph.stageSections : [];
+  const exSavedAt = Number(existingGraph?.savedAt || 0);
+  const exTombstones =
+    existingGraph?.tombstones && typeof existingGraph.tombstones === 'object' ? existingGraph.tombstones : {};
+
+  // Merge tombstones (keep max deletion timestamp per nodeId, capped to latest 120)
+  const rawTombstones = { ...exTombstones };
+  if (incomingTombstones && typeof incomingTombstones === 'object') {
+    for (const [id, ts] of Object.entries(incomingTombstones)) {
+      const n = Number(ts) || 0;
+      if (id && n > (Number(rawTombstones[id]) || 0)) {
+        rawTombstones[id] = n;
+      }
+    }
+  }
+  const mergedTombstones = Object.fromEntries(
+    Object.entries(rawTombstones)
+      .sort((a, b) => Number(b[1]) - Number(a[1]))
+      .slice(0, 120)
+  );
+
+  const exMap = new Map(exNodes.filter((n) => n && typeof n.id === 'string').map((n) => [n.id, n]));
+  const incMap = new Map(incomingNodes.filter((n) => n && typeof n.id === 'string').map((n) => [n.id, n]));
+
+  const orderedIds = [];
+  const seen = new Set();
+  for (const n of incomingNodes) {
+    if (n && typeof n.id === 'string' && !seen.has(n.id)) {
+      seen.add(n.id);
+      orderedIds.push(n.id);
+    }
+  }
+  for (const n of exNodes) {
+    if (n && typeof n.id === 'string' && !seen.has(n.id)) {
+      seen.add(n.id);
+      orderedIds.push(n.id);
+    }
+  }
+
+  let mergedFromOthers = false;
+  const mergedNodes = [];
+  for (const id of orderedIds) {
+    if (mergedNodes.length >= 120) break;
+    const deletedAt = Number(mergedTombstones[id] || 0);
+    const ex = exMap.get(id);
+    const inc = incMap.get(id);
+    if (ex && inc) {
+      const exTs = Number(ex.updatedAt || exSavedAt || 0);
+      const incTs = Number(inc.updatedAt || savedAt || 0);
+      if (deletedAt > Math.max(exTs, incTs)) {
+        mergedFromOthers = true;
+        continue;
+      }
+      const winner = exTs > incTs ? ex : inc;
+      if (exTs > incTs) mergedFromOthers = true;
+      const mergedPins = mergeNodePins(ex.pins, inc.pins);
+      mergedNodes.push({
+        ...winner,
+        updatedAt: Math.max(exTs, incTs),
+        ...(mergedPins ? { pins: mergedPins } : {}),
+      });
+    } else if (inc) {
+      const incTs = Number(inc.updatedAt || savedAt || 0);
+      if (deletedAt > incTs) {
+        mergedFromOthers = true;
+        continue;
+      }
+      mergedNodes.push({ ...inc, updatedAt: incTs, updatedBy: inc.updatedBy || userName });
+    } else if (ex) {
+      const exTs = Number(ex.updatedAt || exSavedAt || 0);
+      if (deletedAt > exTs) {
+        continue;
+      }
+      // Teammate created this node while current user didn't have it yet
+      mergedFromOthers = true;
+      mergedNodes.push({ ...ex, updatedAt: exTs });
+    }
+  }
+
+  const aliveIds = new Set(mergedNodes.map((n) => n.id));
+  const edgeMap = new Map();
+  for (const e of [...exEdges, ...incomingEdges]) {
+    if (!e || typeof e.from !== 'string' || typeof e.to !== 'string') continue;
+    if (!aliveIds.has(e.from) || !aliveIds.has(e.to)) continue;
+    const key = e.id || `${e.from}->${e.to}`;
+    edgeMap.set(key, e);
+  }
+  const mergedEdges = Array.from(edgeMap.values()).slice(0, 240);
+  const stageSections = incomingSections.length > 0 ? incomingSections.slice(0, 12) : exSections.slice(0, 12);
+
+  return {
+    graph: {
+      nodes: mergedNodes,
+      edges: mergedEdges,
+      stageSections,
+      tombstones: mergedTombstones,
+      savedAt,
+      updatedBy: userName,
+    },
+    mergedFromOthers,
+  };
+}
+
 function getMyMuseums(userId) {
-  const rows = db.prepare('SELECT payload_json FROM tasks WHERE assignee_id = ? AND deleted_at IS NULL').all(userId);
+  const rows = db.prepare('SELECT assignee_id, payload_json FROM tasks WHERE deleted_at IS NULL').all();
   const set = new Set();
   for (const r of rows) {
+    if (!isUserAssignedToTask(userId, r)) continue;
     try {
       const t = JSON.parse(r.payload_json);
       if (t.museum) set.add(t.museum);
@@ -296,7 +525,7 @@ function assertTaskAccess(req, taskRow, allowReviewerRead = true) {
   if (!taskRow) return null;
   if (req.user.role === 'lead') return null;
   if (allowReviewerRead && req.user.role === 'reviewer') return null;
-  if (taskRow.assignee_id !== req.user.id) {
+  if (!isUserAssignedToTask(req.user.id, taskRow)) {
     return '无权限访问或修改他人负责的项目';
   }
   return null;
@@ -534,14 +763,13 @@ app.get('/api/bootstrap', requireAuth, (req, res) => {
   const canViewAllTasks = isLead || req.user.role === 'reviewer';
   const groupRows = db.prepare('SELECT name FROM groups ORDER BY rowid ASC').all();
   const userRows = db.prepare('SELECT * FROM users ORDER BY rowid ASC').all();
-  const taskRows = canViewAllTasks
-    ? db.prepare('SELECT payload_json FROM tasks WHERE deleted_at IS NULL ORDER BY updated_at DESC, rowid ASC').all()
-    : db
-        .prepare(
-          'SELECT payload_json FROM tasks WHERE assignee_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC, rowid ASC'
-        )
-        .all(req.user.id);
-  const parsedTasks = taskRows.map((r) => JSON.parse(r.payload_json));
+  const allActiveTaskRows = db
+    .prepare('SELECT assignee_id, status, payload_json FROM tasks WHERE deleted_at IS NULL ORDER BY updated_at DESC, rowid ASC')
+    .all();
+  const visibleTaskRows = canViewAllTasks
+    ? allActiveTaskRows
+    : allActiveTaskRows.filter((r) => isUserAssignedToTask(req.user.id, r));
+  const parsedTasks = visibleTaskRows.map((r) => normalizeTaskAssignees(JSON.parse(r.payload_json), r.assignee_id));
   const myMuseums = new Set(parsedTasks.map((t) => t.museum));
 
   const kbRows = db.prepare('SELECT payload_json FROM knowledge_assets ORDER BY rowid DESC').all();
@@ -554,15 +782,17 @@ app.get('/api/bootstrap', requireAuth, (req, res) => {
         .prepare('SELECT * FROM ai_call_logs WHERE user_id = ? ORDER BY rowid DESC LIMIT 30')
         .all(req.user.id);
 
-  // Compute real live stats per employee directly from SQLite tasks & knowledge_assets
-  const allTaskRows = db.prepare('SELECT assignee_id, status FROM tasks WHERE deleted_at IS NULL').all();
+  // Compute real live stats per employee directly from SQLite tasks & knowledge_assets (counting multi-assignee collaborations)
   const activeCountByUser = new Map();
   const completedCountByUser = new Map();
-  for (const tr of allTaskRows) {
-    if (tr.status === 'completed') {
-      completedCountByUser.set(tr.assignee_id, (completedCountByUser.get(tr.assignee_id) || 0) + 1);
-    } else {
-      activeCountByUser.set(tr.assignee_id, (activeCountByUser.get(tr.assignee_id) || 0) + 1);
+  for (const tr of allActiveTaskRows) {
+    const ids = getTaskAssigneeIds(tr);
+    for (const uid of ids) {
+      if (tr.status === 'completed') {
+        completedCountByUser.set(uid, (completedCountByUser.get(uid) || 0) + 1);
+      } else {
+        activeCountByUser.set(uid, (activeCountByUser.get(uid) || 0) + 1);
+      }
     }
   }
   const kbCountByAuthor = new Map();
@@ -735,13 +965,14 @@ function inferSnapshotAction(prevPayload, nextBody) {
 
 // ==================== TASKS CRUD (WITH RBAC, RECYCLE BIN & SNAPSHOTS) ====================
 app.get('/api/tasks', requireAuth, (req, res) => {
+  const allRows = db
+    .prepare('SELECT assignee_id, payload_json FROM tasks WHERE deleted_at IS NULL ORDER BY updated_at DESC, rowid ASC')
+    .all();
   const rows =
     req.user.role === 'lead' || req.user.role === 'reviewer'
-      ? db.prepare('SELECT payload_json FROM tasks WHERE deleted_at IS NULL ORDER BY updated_at DESC, rowid ASC').all()
-      : db
-          .prepare('SELECT payload_json FROM tasks WHERE assignee_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC, rowid ASC')
-          .all(req.user.id);
-  res.json({ tasks: rows.map((r) => JSON.parse(r.payload_json)) });
+      ? allRows
+      : allRows.filter((r) => isUserAssignedToTask(req.user.id, r));
+  res.json({ tasks: rows.map((r) => normalizeTaskAssignees(JSON.parse(r.payload_json), r.assignee_id)) });
 });
 
 // Recycle Bin: list soft-deleted projects (Lead only)
@@ -784,39 +1015,59 @@ app.delete('/api/tasks/:id/permanent', requireAuth, requireLead, (req, res) => {
 });
 
 // List automatic version snapshots for a task
-// Cross-device Freeform Canvas Graph Sync (nodes, edges, stageSections, proofing/narrative text cards)
+// Cross-device & Multi-Designer Real-Time Freeform Canvas Graph Sync
 app.get('/api/tasks/:id/canvas', requireAuth, (req, res) => {
-  const existing = db.prepare('SELECT id, assignee_id, canvas_graph_json, canvas_updated_at FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
+  const existing = db
+    .prepare('SELECT id, assignee_id, payload_json, canvas_graph_json, canvas_updated_at FROM tasks WHERE id = ? AND deleted_at IS NULL')
+    .get(req.params.id);
   if (!existing) return res.status(404).json({ error: '项目不存在' });
   const accessErr = assertTaskAccess(req, existing);
   if (accessErr) return res.status(403).json({ error: accessErr });
+
+  const activeNodeId = typeof req.query.activeNodeId === 'string' ? req.query.activeNodeId : '';
+  const collaborators = touchCanvasPresence(req.params.id, req.user, activeNodeId);
+  const updatedAt = Number(existing.canvas_updated_at || 0);
+  const since = Number(req.query.since || 0);
+
+  if (since > 0 && updatedAt <= since) {
+    return res.json({ unchanged: true, graph: null, updatedAt, collaborators });
+  }
   if (!existing.canvas_graph_json) {
-    return res.json({ graph: null, updatedAt: 0 });
+    return res.json({ unchanged: false, graph: null, updatedAt: 0, collaborators });
   }
   try {
+    const parsed = JSON.parse(existing.canvas_graph_json);
     return res.json({
-      graph: JSON.parse(existing.canvas_graph_json),
-      updatedAt: Number(existing.canvas_updated_at || 0),
+      unchanged: false,
+      graph: parsed,
+      updatedAt,
+      updatedBy: parsed?.updatedBy || '',
+      collaborators,
     });
   } catch {
-    return res.json({ graph: null, updatedAt: 0 });
+    return res.json({ unchanged: false, graph: null, updatedAt: 0, collaborators });
   }
 });
 
 app.put('/api/tasks/:id/canvas', requireAuth, (req, res) => {
-  const existing = db.prepare('SELECT id, assignee_id, canvas_graph_json, canvas_updated_at FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
+  const existing = db
+    .prepare('SELECT id, assignee_id, payload_json, canvas_graph_json, canvas_updated_at FROM tasks WHERE id = ? AND deleted_at IS NULL')
+    .get(req.params.id);
   if (!existing) return res.status(404).json({ error: '项目不存在' });
   const accessErr = assertTaskAccess(req, existing);
   if (accessErr) return res.status(403).json({ error: accessErr });
 
   const body = req.body || {};
   const rawNodes = Array.isArray(body.nodes) ? body.nodes : [];
-  const savedAt = Number(body.savedAt) || Date.now();
+  const activeNodeId = typeof body.activeNodeId === 'string' ? body.activeNodeId : '';
+  const collaborators = touchCanvasPresence(req.params.id, req.user, activeNodeId);
+  const prevUpdatedAt = Number(existing.canvas_updated_at || 0);
+  const savedAt = Math.max(Number(body.savedAt) || Date.now(), prevUpdatedAt + 1);
 
   // Reviewers may ONLY update pins on existing nodes; layout/images/prompts/edges remain untouched!
   if (req.user.role === 'reviewer') {
     if (!existing.canvas_graph_json) {
-      return res.json({ ok: true, savedAt: existing.canvas_updated_at || savedAt });
+      return res.json({ ok: true, savedAt: prevUpdatedAt || savedAt, collaborators });
     }
     try {
       const currentGraph = JSON.parse(existing.canvas_graph_json);
@@ -825,16 +1076,18 @@ app.put('/api/tasks/:id/canvas', requireAuth, (req, res) => {
           .filter((n) => n && typeof n.id === 'string' && Array.isArray(n.pins))
           .map((n) => [n.id, n.pins.slice(0, 60)])
       );
-      const mergedNodes = (Array.isArray(currentGraph.nodes) ? currentGraph.nodes : []).map((n) =>
-        incomingPinsById.has(n.id) ? { ...n, pins: incomingPinsById.get(n.id) } : n
-      );
-      const nextPayload = JSON.stringify({ ...currentGraph, nodes: mergedNodes, savedAt });
+      const mergedNodes = (Array.isArray(currentGraph.nodes) ? currentGraph.nodes : []).map((n) => {
+        if (!incomingPinsById.has(n.id)) return n;
+        const mergedPins = mergeNodePins(n.pins, incomingPinsById.get(n.id));
+        return { ...n, ...(mergedPins ? { pins: mergedPins } : {}) };
+      });
+      const nextGraph = { ...currentGraph, nodes: mergedNodes, savedAt, updatedBy: req.user.name };
       db.prepare("UPDATE tasks SET canvas_graph_json = ?, canvas_updated_at = ?, updated_at = datetime('now', 'localtime') WHERE id = ?").run(
-        nextPayload,
+        JSON.stringify(nextGraph),
         savedAt,
         req.params.id
       );
-      return res.json({ ok: true, savedAt });
+      return res.json({ ok: true, savedAt, graph: nextGraph, collaborators });
     } catch {
       return res.status(500).json({ error: '审核批注同步失败' });
     }
@@ -851,24 +1104,44 @@ app.put('/api/tasks/:id/canvas', requireAuth, (req, res) => {
     loading: false,
     loadingText: undefined,
   }));
-  const payload = JSON.stringify({
-    nodes: cleanNodes,
-    edges: rawEdges.slice(0, 240),
-    stageSections: rawSections.slice(0, 12),
+
+  let existingGraph = null;
+  if (existing.canvas_graph_json) {
+    try {
+      existingGraph = JSON.parse(existing.canvas_graph_json);
+    } catch {
+      existingGraph = null;
+    }
+  }
+
+  const { graph: mergedGraph, mergedFromOthers } = mergeCanvasGraphs(
+    existingGraph,
+    cleanNodes,
+    rawEdges.slice(0, 240),
+    rawSections.slice(0, 12),
+    body.tombstones,
     savedAt,
-  });
+    req.user.name || '设计师'
+  );
+
   db.prepare("UPDATE tasks SET canvas_graph_json = ?, canvas_updated_at = ?, updated_at = datetime('now', 'localtime') WHERE id = ?").run(
-    payload,
+    JSON.stringify(mergedGraph),
     savedAt,
     req.params.id
   );
-  res.json({ ok: true, savedAt });
+  res.json({
+    ok: true,
+    savedAt,
+    mergedFromOthers,
+    graph: mergedFromOthers ? mergedGraph : undefined,
+    collaborators,
+  });
 });
 
 app.get('/api/tasks/:id/snapshots', requireAuth, (req, res) => {
   const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '项目不存在' });
-  if (req.user.role !== 'lead' && req.user.role !== 'reviewer' && existing.assignee_id !== req.user.id) {
+  if (req.user.role !== 'lead' && req.user.role !== 'reviewer' && !isUserAssignedToTask(req.user.id, existing)) {
     return res.status(403).json({ error: '无权限查看他人项目快照' });
   }
   const rows = db
@@ -892,7 +1165,7 @@ app.get('/api/tasks/:id/snapshots', requireAuth, (req, res) => {
 app.post('/api/tasks/:id/snapshots', requireAuth, requireNonReviewer, (req, res) => {
   const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '项目不存在' });
-  if (req.user.role !== 'lead' && existing.assignee_id !== req.user.id) {
+  if (req.user.role !== 'lead' && !isUserAssignedToTask(req.user.id, existing)) {
     return res.status(403).json({ error: '无权限为他人项目保存快照' });
   }
   const label = String(req.body?.actionLabel || '手动保存画布快照').trim().slice(0, 60) || '手动保存画布快照';
@@ -909,7 +1182,7 @@ app.post('/api/tasks/:id/snapshots', requireAuth, requireNonReviewer, (req, res)
 app.post('/api/tasks/:id/snapshots/:snapId/rollback', requireAuth, requireNonReviewer, (req, res) => {
   const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '项目不存在' });
-  if (req.user.role !== 'lead' && existing.assignee_id !== req.user.id) {
+  if (req.user.role !== 'lead' && !isUserAssignedToTask(req.user.id, existing)) {
     return res.status(403).json({ error: '无权限回滚他人项目' });
   }
   const snap = db
@@ -921,12 +1194,15 @@ app.post('/api/tasks/:id/snapshots/:snapId/rollback', requireAuth, requireNonRev
   saveTaskSnapshot(req.params.id, req.user, '回滚前自动安全备份', currentPayload, existing.canvas_graph_json || '');
 
   const restoredPayload = JSON.parse(snap.payload_json);
-  const nextTask = {
-    ...restoredPayload,
-    id: req.params.id,
-    _rev: Number(currentPayload._rev || 0) + 1,
-    _lastUpdatedBy: req.user.id,
-  };
+  const nextTask = normalizeTaskAssignees(
+    {
+      ...restoredPayload,
+      id: req.params.id,
+      _rev: Number(currentPayload._rev || 0) + 1,
+      _lastUpdatedBy: req.user.id,
+    },
+    existing.assignee_id
+  );
   const nextStatus = VALID_TASK_STATUSES.has(nextTask.status) ? nextTask.status : existing.status;
   const nextStage = VALID_TASK_STAGES.has(nextTask.stage) ? nextTask.stage : existing.stage;
   let restoredCanvasGraph = null;
@@ -963,12 +1239,19 @@ app.post('/api/tasks', requireAuth, requireNonReviewer, (req, res) => {
   if (!task?.id || !task?.title) {
     return res.status(400).json({ error: '缺少必要项目字段' });
   }
-  // Designers can self-initiate their own projects (strictly assigned to themselves); only leads can dispatch to others.
-  const effectiveAssigneeId =
-    req.user?.role === 'lead' ? task.assigneeId : req.user.id;
-  const assignee = db.prepare('SELECT id, status FROM users WHERE id = ?').get(effectiveAssigneeId);
-  if (!assignee || assignee.status !== 'active') {
-    return res.status(400).json({ error: '所选负责设计师不存在或已被停用' });
+  // Leads can dispatch to multiple designers; designers self-initiating always stay primary owner and can optionally invite collaborators.
+  const requestedIds = Array.isArray(task.assigneeIds) && task.assigneeIds.length > 0
+    ? task.assigneeIds
+    : task.assigneeId
+      ? [task.assigneeId]
+      : [];
+  const rawAssigneeIds =
+    req.user?.role === 'lead'
+      ? requestedIds
+      : [req.user.id, ...requestedIds.filter((id) => id && id !== req.user.id)];
+  const checked = validateActiveAssignees(rawAssigneeIds, req.user.id);
+  if (checked.error) {
+    return res.status(400).json({ error: checked.error });
   }
   const status = VALID_TASK_STATUSES.has(task.status) ? task.status : 'in_progress';
   const stage = VALID_TASK_STAGES.has(task.stage) ? task.stage : 'lineart';
@@ -976,7 +1259,14 @@ app.post('/api/tasks', requireAuth, requireNonReviewer, (req, res) => {
   if (exists) {
     return res.status(409).json({ error: '项目编号已存在，请刷新后重试' });
   }
-  const cleanTask = { ...task, assigneeId: effectiveAssigneeId, status, stage, _rev: 1 };
+  const cleanTask = {
+    ...task,
+    assigneeId: checked.primaryId,
+    assigneeIds: checked.assigneeIds,
+    status,
+    stage,
+    _rev: 1,
+  };
   db.prepare(
     `INSERT INTO tasks (id, assignee_id, status, stage, payload_json, updated_at)
      VALUES (?, ?, ?, ?, ?, datetime('now', 'localtime'))`
@@ -987,10 +1277,10 @@ app.post('/api/tasks', requireAuth, requireNonReviewer, (req, res) => {
 app.put('/api/tasks/:id', requireAuth, requireNonReviewer, (req, res) => {
   const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '项目不存在或已移入回收站' });
-  if (req.user.role !== 'lead' && existing.assignee_id !== req.user.id) {
+  if (req.user.role !== 'lead' && !isUserAssignedToTask(req.user.id, existing)) {
     return res.status(403).json({ error: '无权限修改他人负责的项目' });
   }
-  const prevPayload = JSON.parse(existing.payload_json);
+  const prevPayload = normalizeTaskAssignees(JSON.parse(existing.payload_json), existing.assignee_id);
   const currentRev = Number(prevPayload._rev || 0);
   const isDifferentUser =
     prevPayload._lastUpdatedBy && prevPayload._lastUpdatedBy !== req.user.id;
@@ -1000,14 +1290,24 @@ app.put('/api/tasks/:id', requireAuth, requireNonReviewer, (req, res) => {
       latestTask: prevPayload,
     });
   }
-  const lockedAssigneeId =
-    req.user.role === 'lead' ? req.body.assigneeId || existing.assignee_id : existing.assignee_id;
-  if (lockedAssigneeId !== existing.assignee_id) {
-    const assignee = db.prepare('SELECT id, status FROM users WHERE id = ?').get(lockedAssigneeId);
-    if (!assignee || assignee.status !== 'active') {
-      return res.status(400).json({ error: '目标设计师不存在或已被停用' });
+
+  let nextAssigneeIds = prevPayload.assigneeIds || [existing.assignee_id];
+  let lockedAssigneeId = existing.assignee_id;
+  if (req.user.role === 'lead') {
+    const incomingIds =
+      Array.isArray(req.body?.assigneeIds) && req.body.assigneeIds.length > 0
+        ? req.body.assigneeIds
+        : req.body?.assigneeId
+          ? [req.body.assigneeId]
+          : nextAssigneeIds;
+    const checked = validateActiveAssignees(incomingIds, existing.assignee_id);
+    if (checked.error) {
+      return res.status(400).json({ error: checked.error });
     }
+    nextAssigneeIds = checked.assigneeIds;
+    lockedAssigneeId = checked.primaryId;
   }
+
   const nextStatus = VALID_TASK_STATUSES.has(req.body?.status) ? req.body.status : existing.status;
   const nextStage = VALID_TASK_STAGES.has(req.body?.stage) ? req.body.stage : existing.stage;
   const task = {
@@ -1015,6 +1315,7 @@ app.put('/api/tasks/:id', requireAuth, requireNonReviewer, (req, res) => {
     ...req.body,
     id: req.params.id,
     assigneeId: lockedAssigneeId,
+    assigneeIds: nextAssigneeIds,
     status: nextStatus,
     stage: nextStage,
     _rev: currentRev + 1,
@@ -1035,18 +1336,23 @@ app.put('/api/tasks/:id', requireAuth, requireNonReviewer, (req, res) => {
 });
 
 app.post('/api/tasks/:id/reassign', requireAuth, requireLead, (req, res) => {
-  const { assigneeId } = req.body || {};
+  const { assigneeId, assigneeIds } = req.body || {};
   const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '项目不存在或已移入回收站' });
-  const assignee = db.prepare('SELECT id, status FROM users WHERE id = ?').get(assigneeId);
-  if (!assignee || assignee.status !== 'active') {
-    return res.status(400).json({ error: '目标设计师不存在或已被停用' });
+  const checked = validateActiveAssignees(assigneeIds, assigneeId);
+  if (checked.error) {
+    return res.status(400).json({ error: checked.error });
   }
   const prevPayload = JSON.parse(existing.payload_json);
-  const task = { ...prevPayload, assigneeId, _rev: Number(prevPayload._rev || 0) + 1 };
+  const task = {
+    ...prevPayload,
+    assigneeId: checked.primaryId,
+    assigneeIds: checked.assigneeIds,
+    _rev: Number(prevPayload._rev || 0) + 1,
+  };
   db.prepare(
     `UPDATE tasks SET assignee_id = ?, payload_json = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`
-  ).run(assigneeId, JSON.stringify(task), req.params.id);
+  ).run(checked.primaryId, JSON.stringify(task), req.params.id);
   res.json({ task });
 });
 
@@ -1475,11 +1781,10 @@ app.post('/api/employees/:id/toggle-status', requireAuth, requireLead, (req, res
 
 app.delete('/api/employees/:id', requireAuth, requireLead, (req, res) => {
   if (req.params.id === req.user.id) return res.status(400).json({ error: '不能删除当前登录账号' });
-  const ownedTasks = db
-    .prepare('SELECT COUNT(*) AS cnt FROM tasks WHERE assignee_id = ? AND deleted_at IS NULL')
-    .get(req.params.id).cnt;
+  const allRows = db.prepare('SELECT assignee_id, payload_json FROM tasks WHERE deleted_at IS NULL').all();
+  const ownedTasks = allRows.filter((r) => isUserAssignedToTask(req.params.id, r)).length;
   if (ownedTasks > 0) {
-    return res.status(409).json({ error: `该员工名下仍有 ${ownedTasks} 个设计项目，请先转派后再删除` });
+    return res.status(409).json({ error: `该员工名下或参与协作的项目仍有 ${ownedTasks} 个，请先调整分配后再删除` });
   }
   db.prepare('DELETE FROM users WHERE id = ?').run(req.params.id);
   res.json({ ok: true });

@@ -18,6 +18,8 @@ import {
   Loader2,
   RotateCcw,
   MessageSquare,
+  Users,
+  Check,
 } from 'lucide-react';
 import type { DesignStage, DesignTask, KnowledgeAsset, PilotDesigner, TaskStatus, UserRole } from '../types';
 import { ImageLightbox } from './ImageLightbox';
@@ -37,7 +39,7 @@ interface TaskDispatchViewProps {
   onClearInitialDesignerFilter?: () => void;
   onOpenInWorkbench: (taskId: string, stage?: DesignStage) => void;
   onCreateTask: (newTask: DesignTask) => void;
-  onReassignTask: (taskId: string, newDesignerId: string) => void;
+  onReassignTask: (taskId: string, newAssigneeIds: string[]) => void;
   onUpdateTaskStatus: (taskId: string, status: TaskStatus) => void;
   onUpdateTask: (updated: DesignTask) => void;
   onDeleteTask: (taskId: string) => void;
@@ -158,6 +160,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
   const [showCreateDrawer, setShowCreateDrawer] = useState<boolean>(false);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [reassigningTaskId, setReassigningTaskId] = useState<string | null>(null);
+  const [reassignDraftIds, setReassignDraftIds] = useState<string[]>([]);
   const [confirmDeleteTaskId, setConfirmDeleteTaskId] = useState<string | null>(null);
   const [meetingNotesFile, setMeetingNotesFile] = useState<string>('');
   const [meetingNotesUrl, setMeetingNotesUrl] = useState<string>('');
@@ -339,7 +342,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
   const [materials, setMaterials] = useState('仿古镀金锌合金、半透冷珐琅');
   const [constraints, setConstraints] = useState('外径 68mm，保留核心纹样比例；需输出 Ai 矢量线稿与 PS 分层稿');
   const [brief, setBrief] = useState('');
-  const [assigneeId, setAssigneeId] = useState(defaultAssigneeId);
+  const [assigneeIds, setAssigneeIds] = useState<string[]>([defaultAssigneeId]);
   const [priority, setPriority] = useState<'高' | '中' | '普通'>('高');
   const [authScope, setAuthScope] = useState<'project_only' | 'enterprise_shared'>('project_only');
   const [dueDate, setDueDate] = useState('2026-12-22');
@@ -349,16 +352,33 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
   const isReviewer = currentRole === 'reviewer';
   const canSeeAll = isLead || isReviewer;
   const getDesigner = (id: string) => designers.find((d) => d.id === id) ?? designers[0];
+  const getTaskAssigneeIds = (t: DesignTask): string[] => {
+    const raw = Array.isArray(t.assigneeIds) && t.assigneeIds.length > 0 ? t.assigneeIds : [t.assigneeId];
+    return Array.from(new Set(raw.filter(Boolean)));
+  };
+  const toggleFormAssignee = (id: string) => {
+    setAssigneeIds((prev) => {
+      if (prev.includes(id)) {
+        // Non-lead creator always remains primary owner; keep at least 1 assignee
+        if (!isLead && id === currentDesignerId) return prev;
+        if (prev.length <= 1) return prev;
+        return prev.filter((x) => x !== id);
+      }
+      return [...prev, id];
+    });
+  };
   const allGroups = Array.from(new Set([...groups, ...designers.map((d) => d.group)]));
 
   const filteredTasks = tasks.filter((t) => {
+    const taskIds = getTaskAssigneeIds(t);
     if (statusFilter !== 'all' && t.status !== statusFilter) return false;
-    if (onlyMine && t.assigneeId !== currentDesignerId) return false;
-    if (canSeeAll && !onlyMine && designerFilter !== 'all' && t.assigneeId !== designerFilter) return false;
-    if (canSeeAll && groupFilter !== 'all' && getDesigner(t.assigneeId).group !== groupFilter) return false;
+    if (onlyMine && !taskIds.includes(currentDesignerId)) return false;
+    if (canSeeAll && !onlyMine && designerFilter !== 'all' && !taskIds.includes(designerFilter)) return false;
+    if (canSeeAll && groupFilter !== 'all' && !taskIds.some((id) => getDesigner(id)?.group === groupFilter)) return false;
     if (searchText.trim()) {
       const q = searchText.trim().toLowerCase();
-      if (!`${t.title} ${t.museum} ${t.artifactName} ${t.code} ${t.category}`.toLowerCase().includes(q)) {
+      const memberNames = taskIds.map((id) => getDesigner(id)?.name || '').join(' ');
+      if (!`${t.title} ${t.museum} ${t.artifactName} ${t.code} ${t.category} ${memberNames}`.toLowerCase().includes(q)) {
         return false;
       }
     }
@@ -373,7 +393,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
     setMaterials('仿古镀金锌合金、半透冷珐琅');
     setConstraints('外径 68mm，保留核心纹样比例；需输出 Ai 矢量线稿与 PS 分层稿');
     setBrief('');
-    setAssigneeId(isLead ? defaultAssigneeId : currentDesignerId || defaultAssigneeId);
+    setAssigneeIds([isLead ? defaultAssigneeId : currentDesignerId || defaultAssigneeId]);
     setPriority('高');
     setAuthScope('project_only');
     setDueDate('2026-12-22');
@@ -402,7 +422,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
     setMaterials(t.materials.join('、'));
     setConstraints(t.constraints);
     setBrief(t.brief);
-    setAssigneeId(t.assigneeId);
+    setAssigneeIds(getTaskAssigneeIds(t));
     setPriority(t.priority);
     setAuthScope(t.authScope);
     setDueDate(t.dueDate);
@@ -416,6 +436,9 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
 
   const handleDispatchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const resolvedAssigneeIds =
+      assigneeIds.length > 0 ? assigneeIds : [isLead ? defaultAssigneeId : currentDesignerId || defaultAssigneeId];
+    const primaryAssigneeId = resolvedAssigneeIds[0];
     if (editingTaskId) {
       const target = tasks.find((t) => t.id === editingTaskId);
       if (target) {
@@ -426,7 +449,8 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
           materials: materials.split(/[、,，]/).map((s) => s.trim()).filter(Boolean),
           constraints,
           brief: brief.trim() || target.brief,
-          assigneeId,
+          assigneeId: primaryAssigneeId,
+          assigneeIds: resolvedAssigneeIds,
           priority,
           authScope,
           dueDate,
@@ -467,7 +491,8 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
         `基于「${finalArtifactName}」提取核心器型与装饰纹样，结合 ${materials} 完成线稿、概念方案与多视角深化出图。`,
       meetingNotesFile: meetingNotesFile || undefined,
       meetingNotesUrl: meetingNotesUrl || undefined,
-      assigneeId,
+      assigneeId: primaryAssigneeId,
+      assigneeIds: resolvedAssigneeIds,
       dispatchedBy: currentUserName,
       dispatchedAt: '刚刚',
       dueDate,
@@ -752,7 +777,11 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
       {/* Museum Gallery Project Cards */}
       <div className="grid grid-cols-1 xl:grid-cols-2 min-[1920px]:grid-cols-3 gap-6">
         {filteredTasks.map((task) => {
-          const assignee = getDesigner(task.assigneeId);
+          const taskAssigneeIds = getTaskAssigneeIds(task);
+          const assignedMembers = taskAssigneeIds
+            .map((id) => designers.find((d) => d.id === id))
+            .filter((d): d is PilotDesigner => Boolean(d));
+          const membersList = assignedMembers.length > 0 ? assignedMembers : [getDesigner(task.assigneeId)];
           const stageInfo = STAGE_META[task.stage];
 
           return (
@@ -904,92 +933,186 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
 
               {/* Clean Quiet Footer */}
               <div className="px-6 py-3.5 bg-[#FAF8F4]/90 border-t border-[#1C1917]/[0.055] flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="w-6 h-6 rounded-full bg-gradient-to-br from-[#2B3533] to-[#1A201F] text-[#FAF8F4] text-[11px] font-medium flex items-center justify-center ring-1 ring-[#D4B475]/30">
-                      {assignee.avatarInitials}
+                <div className="flex items-center gap-3 text-xs min-w-0">
+                  <div
+                    className="flex items-center gap-2 min-w-0"
+                    title={`参与设计师：${membersList.map((m, idx) => `${m.name}${idx === 0 ? '（主负责）' : '（协作）'}`).join('、')}`}
+                  >
+                    <div className="flex items-center -space-x-1.5 shrink-0">
+                      {membersList.slice(0, 3).map((m, idx) => (
+                        <span
+                          key={m.id}
+                          className={`w-6 h-6 rounded-full text-[#FAF8F4] text-[10.5px] font-medium flex items-center justify-center ring-2 ring-[#FAF8F4] ${
+                            idx === 0
+                              ? 'bg-gradient-to-br from-[#2B3533] to-[#1A201F]'
+                              : idx === 1
+                                ? 'bg-[#135B56]'
+                                : 'bg-[#7C5A2C]'
+                          }`}
+                        >
+                          {m.avatarInitials}
+                        </span>
+                      ))}
+                      {membersList.length > 3 && (
+                        <span className="w-6 h-6 rounded-full bg-[#E6E2D9] text-[#545956] text-[10px] font-semibold flex items-center justify-center ring-2 ring-[#FAF8F4]">
+                          +{membersList.length - 3}
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-medium text-[#1A1816] truncate">
+                      {membersList.length <= 2
+                        ? membersList.map((m) => m.name).join('、')
+                        : `${membersList[0].name}、${membersList[1].name} 等 ${membersList.length} 人`}
                     </span>
-                    <span className="font-medium text-[#1A1816]">{assignee.name}</span>
+                    {membersList.length > 1 && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-[#E9F3F1] text-[#135B56] shrink-0">
+                        <Users className="w-2.5 h-2.5" />
+                        {membersList.length}人同画布
+                      </span>
+                    )}
                   </div>
 
-                  <span className="text-[#8E9390] hidden sm:inline-flex items-center gap-1 text-[11px] font-mono">
+                  <span className="text-[#8E9390] hidden sm:inline-flex items-center gap-1 text-[11px] font-mono shrink-0">
                     <Clock className="w-3 h-3" /> {task.dueDate}
                   </span>
 
-                  {!isReviewer && isLead &&
-                    (reassigningTaskId === task.id ? (
-                      <StudioSelect
-                        size="sm"
-                        defaultOpen
-                        value={task.assigneeId}
-                        onClose={() => setReassigningTaskId(null)}
-                        onChange={(val) => {
-                          onReassignTask(task.id, val);
-                          setReassigningTaskId(null);
+                  {!isReviewer && isLead && (
+                    <div className="inline-flex items-center gap-2.5 opacity-70 group-hover:opacity-100 transition-opacity shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (reassigningTaskId === task.id) {
+                            setReassigningTaskId(null);
+                          } else {
+                            setReassigningTaskId(task.id);
+                            setReassignDraftIds(taskAssigneeIds);
+                          }
                         }}
-                        className="w-[148px]"
-                        options={assignableDesigners.map((d) => ({
-                          value: d.id,
-                          label: d.name,
-                          sublabel: d.group,
-                          avatar: d.avatarInitials,
-                        }))}
-                      />
-                    ) : (
-                      <div className="inline-flex items-center gap-2.5 opacity-60 group-hover:opacity-100 transition-opacity">
-                        <button
-                          onClick={() => setReassigningTaskId(task.id)}
-                          className="inline-flex items-center gap-1 text-[11px] text-[#656A67] hover:text-[#1A1D1C] transition-colors cursor-pointer"
-                        >
-                          <UserRoundPen className="w-3.5 h-3.5" /> 转派
-                        </button>
-                        <button
-                          title="修改项目信息"
-                          onClick={() => openEditModal(task)}
-                          className="text-[#8E9390] hover:text-[#135B56] transition-colors cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        {confirmDeleteTaskId === task.id ? (
-                          <span className="inline-flex items-center gap-1.5 text-[11px] whitespace-nowrap">
-                            <button
-                              onClick={() => {
-                                onDeleteTask(task.id);
-                                setConfirmDeleteTaskId(null);
-                                window.setTimeout(() => void loadTrashedTasks(), 350);
-                              }}
-                              className="text-[#B91C1C] font-medium hover:underline cursor-pointer"
-                            >
-                              移入回收站
-                            </button>
-                            <button
-                              onClick={() => setConfirmDeleteTaskId(null)}
-                              className="text-[#8E9390] hover:text-[#1A1D1C] cursor-pointer"
-                            >
-                              取消
-                            </button>
-                          </span>
-                        ) : (
+                        className={`inline-flex items-center gap-1 text-[11px] transition-colors cursor-pointer ${
+                          reassigningTaskId === task.id
+                            ? 'text-[#135B56] font-semibold'
+                            : 'text-[#656A67] hover:text-[#1A1D1C]'
+                        }`}
+                      >
+                        <UserRoundPen className="w-3.5 h-3.5" /> 协作分配
+                      </button>
+                      <button
+                        title="修改项目信息"
+                        onClick={() => openEditModal(task)}
+                        className="text-[#8E9390] hover:text-[#135B56] transition-colors cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      {confirmDeleteTaskId === task.id ? (
+                        <span className="inline-flex items-center gap-1.5 text-[11px] whitespace-nowrap">
                           <button
-                            title="移入回收站（误删可随时恢复）"
-                            onClick={() => setConfirmDeleteTaskId(task.id)}
-                            className="text-[#8E9390] hover:text-[#B91C1C] transition-colors cursor-pointer"
+                            onClick={() => {
+                              onDeleteTask(task.id);
+                              setConfirmDeleteTaskId(null);
+                              window.setTimeout(() => void loadTrashedTasks(), 350);
+                            }}
+                            className="text-[#B91C1C] font-medium hover:underline cursor-pointer"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            移入回收站
                           </button>
-                        )}
-                      </div>
-                    ))}
+                          <button
+                            onClick={() => setConfirmDeleteTaskId(null)}
+                            className="text-[#8E9390] hover:text-[#1A1D1C] cursor-pointer"
+                          >
+                            取消
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          title="移入回收站（误删可随时恢复）"
+                          onClick={() => setConfirmDeleteTaskId(task.id)}
+                          className="text-[#8E9390] hover:text-[#B91C1C] transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <button
                   onClick={() => onOpenInWorkbench(task.id)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[#135B56] hover:bg-[#E9F3F1] px-3.5 py-1.5 rounded-xl transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#135B56] hover:bg-[#E9F3F1] px-3.5 py-1.5 rounded-xl transition-colors cursor-pointer shrink-0"
                 >
                   {isReviewer ? '进入只读审阅' : task.status === 'pending' ? '开始设计' : '进入工作台'}
                   <ArrowUpRight className="w-3.5 h-3.5" />
                 </button>
               </div>
+
+              {/* Inline Multi-Designer Collaborator Picker Panel (Lead Only) */}
+              {!isReviewer && isLead && reassigningTaskId === task.id && (
+                <div className="px-6 py-3.5 bg-[#F4F8F7] border-t border-[#135B56]/15 space-y-2.5">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-medium text-[#135B56] inline-flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5" />
+                      多选设计师进入同一画布协作（已选 {reassignDraftIds.length} 人，首位为主负责）
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setReassigningTaskId(null)}
+                        className="px-2.5 py-1 rounded-lg text-[#656A67] hover:bg-black/[0.05] cursor-pointer"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        disabled={reassignDraftIds.length === 0}
+                        onClick={() => {
+                          onReassignTask(task.id, reassignDraftIds);
+                          setReassigningTaskId(null);
+                        }}
+                        className="px-3 py-1 rounded-lg bg-[#135B56] text-white font-medium hover:bg-[#0E4A45] disabled:opacity-40 cursor-pointer"
+                      >
+                        保存协作名单
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {assignableDesigners.map((d) => {
+                      const idx = reassignDraftIds.indexOf(d.id);
+                      const checked = idx >= 0;
+                      return (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => {
+                            setReassignDraftIds((prev) => {
+                              if (prev.includes(d.id)) {
+                                if (prev.length <= 1) return prev;
+                                return prev.filter((x) => x !== d.id);
+                              }
+                              return [...prev, d.id];
+                            });
+                          }}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] border transition-all cursor-pointer ${
+                            checked
+                              ? 'bg-[#135B56] text-white border-[#135B56] shadow-xs'
+                              : 'bg-white text-[#4A4F4D] border-black/[0.09] hover:border-[#135B56]/40'
+                          }`}
+                        >
+                          <span
+                            className={`w-4 h-4 rounded-full text-[9.5px] font-semibold flex items-center justify-center ${
+                              checked ? 'bg-white/20 text-white' : 'bg-[#EAE6DD] text-[#2B3533]'
+                            }`}
+                          >
+                            {checked ? <Check className="w-2.5 h-2.5" /> : d.avatarInitials.slice(0, 1)}
+                          </span>
+                          <span className="font-medium">{d.name}</span>
+                          <span className={`text-[10px] ${checked ? 'text-white/80' : 'text-[#8E9390]'}`}>
+                            {idx === 0 ? '主负责' : checked ? '协作' : d.group}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           );
         })}
@@ -1480,50 +1603,73 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                   )}
                 </div>
 
-                <div className="grid grid-cols-3 gap-3 pt-2 border-t border-black/[0.06]">
+                <div className="pt-2.5 border-t border-black/[0.06] space-y-3">
                   <div>
-                    <label className="block text-xs font-medium text-[#111318] mb-1.5">
-                      {isLead ? '指派设计师' : '负责设计师'}
-                    </label>
-                    {isLead ? (
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-xs font-medium text-[#111318] inline-flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5 text-[#135B56]" />
+                        {isLead ? '指派负责与协作设计师（可多选，共同进入同一画布）' : '协作设计师（可勾选同事共同进入画布）'}
+                      </label>
+                      <span className="text-[11px] text-[#135B56] font-medium">
+                        已选 {assigneeIds.length} 人
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 p-2.5 rounded-xl border border-black/[0.08] bg-[#FAF9F6]">
+                      {assignableDesigners.map((d) => {
+                        const idx = assigneeIds.indexOf(d.id);
+                        const checked = idx >= 0;
+                        const lockedSelf = !isLead && d.id === currentDesignerId;
+                        return (
+                          <button
+                            key={d.id}
+                            type="button"
+                            disabled={lockedSelf}
+                            onClick={() => toggleFormAssignee(d.id)}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] border transition-all ${
+                              checked
+                                ? 'bg-[#135B56] text-white border-[#135B56] shadow-xs'
+                                : 'bg-white text-[#4A4F4D] border-black/[0.09] hover:border-[#135B56]/40'
+                            } ${lockedSelf ? 'opacity-90 cursor-default' : 'cursor-pointer'}`}
+                          >
+                            <span
+                              className={`w-4 h-4 rounded-full text-[9.5px] font-semibold flex items-center justify-center ${
+                                checked ? 'bg-white/20 text-white' : 'bg-[#EAE6DD] text-[#2B3533]'
+                              }`}
+                            >
+                              {checked ? <Check className="w-2.5 h-2.5" /> : d.avatarInitials.slice(0, 1)}
+                            </span>
+                            <span className="font-medium">{d.name}</span>
+                            <span className={`text-[10px] ${checked ? 'text-white/80' : 'text-[#8E9390]'}`}>
+                              {idx === 0 ? '主负责' : checked ? '协作' : d.group}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-[#111318] mb-1.5">优先级</label>
                       <StudioSelect
-                        value={assigneeId}
-                        onChange={(val) => setAssigneeId(val)}
+                        value={priority}
+                        onChange={(val) => setPriority(val as '高' | '中' | '普通')}
                         className="w-full"
-                        options={assignableDesigners.map((d) => ({
-                          value: d.id,
-                          label: d.name,
-                          sublabel: d.group,
-                          avatar: d.avatarInitials,
-                        }))}
+                        options={[
+                          { value: '高', label: '高优先级' },
+                          { value: '中', label: '中优先级' },
+                          { value: '普通', label: '普通' },
+                        ]}
                       />
-                    ) : (
-                      <div className="h-[38px] px-3 rounded-xl border border-black/[0.08] bg-[#F5F5F4] text-xs text-[#57534E] flex items-center">
-                        {getDesigner(currentDesignerId || assigneeId).name}（本人自建）
-                      </div>
-                    )}
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[#111318] mb-1.5">优先级</label>
-                    <StudioSelect
-                      value={priority}
-                      onChange={(val) => setPriority(val as '高' | '中' | '普通')}
-                      className="w-full"
-                      options={[
-                        { value: '高', label: '高优先级' },
-                        { value: '中', label: '中优先级' },
-                        { value: '普通', label: '普通' },
-                      ]}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-[#111318] mb-1.5">交付日期</label>
-                    <input
-                      type="date"
-                      value={dueDate}
-                      onChange={(e) => setDueDate(e.target.value)}
-                      className="w-full px-2.5 py-2 rounded-xl border border-black/[0.1] text-xs bg-white"
-                    />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-[#111318] mb-1.5">交付日期</label>
+                      <input
+                        type="date"
+                        value={dueDate}
+                        onChange={(e) => setDueDate(e.target.value)}
+                        className="w-full px-2.5 py-2 rounded-xl border border-black/[0.1] text-xs bg-white"
+                      />
+                    </div>
                   </div>
                 </div>
               </form>
