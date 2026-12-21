@@ -345,7 +345,13 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-6">
               {tasks.map((t) => {
-                const owner = designers.find((d) => d.id === t.assigneeId) ?? designers[0];
+                const taskIds = Array.from(
+                  new Set((Array.isArray(t.assigneeIds) && t.assigneeIds.length > 0 ? t.assigneeIds : [t.assigneeId]).filter(Boolean))
+                );
+                const members = taskIds
+                  .map((id) => designers.find((d) => d.id === id))
+                  .filter((d): d is PilotDesigner => Boolean(d));
+                const owner = members[0] ?? designers[0];
                 const master = t.concepts.find((c) => c.id === t.consistency.masterConceptId) || t.concepts.find((c) => c.isMaster) || t.concepts[0];
                 const cover = master?.image || t.artifactImage;
                 return (
@@ -394,11 +400,31 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                         className="flex items-center justify-between pt-3 border-t border-[#1C1917]/[0.06] text-[11px]"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <span className="flex items-center gap-2 text-[#5C5954] font-medium">
-                          <span className="w-6 h-6 rounded-full bg-gradient-to-br from-[#2B3533] to-[#1A201F] text-[#FAF8F4] text-[10px] font-semibold flex items-center justify-center ring-1 ring-[#D4B475]/30">
-                            {owner?.avatarInitials || '设'}
+                        <span
+                          className="flex items-center gap-2 text-[#5C5954] font-medium min-w-0"
+                          title={`参与设计师：${members.map((m) => m.name).join('、') || owner?.name || '设计师'}`}
+                        >
+                          <span className="flex items-center -space-x-1.5 shrink-0">
+                            {(members.length > 0 ? members : [owner]).slice(0, 3).map((m, idx) => (
+                              <span
+                                key={m?.id || idx}
+                                className={`w-6 h-6 rounded-full text-[#FAF8F4] text-[10px] font-semibold flex items-center justify-center ring-2 ring-white ${
+                                  idx === 0
+                                    ? 'bg-gradient-to-br from-[#2B3533] to-[#1A201F]'
+                                    : idx === 1
+                                      ? 'bg-[#135B56]'
+                                      : 'bg-[#7C5A2C]'
+                                }`}
+                              >
+                                {m?.avatarInitials || '设'}
+                              </span>
+                            ))}
                           </span>
-                          {owner?.name || '设计师'}
+                          <span className="truncate">
+                            {members.length > 1
+                              ? `${members[0].name}等${members.length}人协作`
+                              : owner?.name || '设计师'}
+                          </span>
                         </span>
                         <div className="flex items-center gap-1 bg-[#F5F3EE] p-0.5 rounded-lg">
                           {STAGES.map((st) => (
@@ -443,6 +469,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       models={models}
       routingRules={routingRules}
       assignee={assignee}
+      designers={designers}
       currentUserId={currentUserId}
       currentUserName={currentUserName || assignee.name}
       currentUserRole={currentUserRole}

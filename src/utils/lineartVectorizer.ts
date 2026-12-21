@@ -1,7 +1,7 @@
 import { writePsd, type Layer, type Psd } from 'ag-psd';
 
 export interface LineartProcessOptions {
-  /** Luminance threshold (80..235): darker pixels become ink */
+  /** Luminance threshold (80..235): darker pixels become ink (or edge sensitivity in edge mode) */
   threshold: number;
   /** Minimum connected pixel count to keep (removes speckles & pinholes) */
   speckleSize: number;
@@ -13,6 +13,8 @@ export interface LineartProcessOptions {
   inkColor?: string;
   /** Max pixel dimension for processing */
   maxSize?: number;
+  /** 'auto' auto-detects color photos and uses Sobel edge extraction instead of naive dark-fill thresholding */
+  mode?: 'auto' | 'ink' | 'edge';
 }
 
 export interface LineartProcessResult {
@@ -23,6 +25,10 @@ export interface LineartProcessResult {
   svgString: string;
   pathCount: number;
   anchorCount: number;
+  /** True when the input image looks like a full-color / shaded photograph rather than B&W lineart */
+  detectedPhoto: boolean;
+  /** Actual extraction mode applied */
+  effectiveMode: 'ink' | 'edge';
 }
 
 type Pt = { x: number; y: number };
@@ -353,16 +359,75 @@ export async function processLineartForExport(
   wctx.drawImage(img, 0, 0, w, h);
   const srcData = wctx.getImageData(0, 0, w, h).data;
 
-  // Luminance buffer + initial binary ink mask
-  const luma = new Float32Array(w * h);
-  let mask: Uint8Array<ArrayBuffer> = new Uint8Array(w * h);
+  // Luminance buffer + auto-detect whether source is a shaded/color photo vs. clean B&W lineart
+  const totalPx = w * h;
+  const luma = new Float32Array(totalPx);
+  let coloredCount = 0;
+  let midtoneCount = 0;
+  const sampleStep = Math.max(1, Math.floor(totalPx / 16000));
+  let sampled = 0;
+
+  for (let i = 0; i < totalPx; i++) {
+    const p = i * 4;
+    const r = srcData[p];
+    const g = srcData[p + 1];
+    const b = srcData[p + 2];
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    luma[i] = lum;
+    if (i % sampleStep === 0) {
+      sampled++;
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+      if (chroma > 22) coloredCount++;
+      if (lum > 110 && lum < 232) midtoneCount++;
+    }
+  }
+
+  const detectedPhoto =
+    sampled > 0 && (coloredCount / sampled > 0.08 || midtoneCount / sampled > 0.45);
+  const effectiveMode: 'ink' | 'edge' =
+    options.mode === 'ink'
+      ? 'ink'
+      : options.mode === 'edge' || detectedPhoto
+        ? 'edge'
+        : 'ink';
+
+  let mask: Uint8Array<ArrayBuffer> = new Uint8Array(totalPx);
   const thr = options.threshold;
 
-  for (let i = 0; i < w * h; i++) {
-    const p = i * 4;
-    const lum = 0.299 * srcData[p] + 0.587 * srcData[p + 1] + 0.114 * srcData[p + 2];
-    luma[i] = lum;
-    mask[i] = lum < thr ? 1 : 0;
+  if (effectiveMode === 'edge') {
+    // 3x3 Gaussian blur to suppress sensor grain & soft shadows, then Sobel edge magnitude
+    const blurred = new Float32Array(totalPx);
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const i = row + x;
+        blurred[i] =
+          (luma[i - w - 1] + 2 * luma[i - w] + luma[i - w + 1] +
+            2 * luma[i - 1] + 4 * luma[i] + 2 * luma[i + 1] +
+            luma[i + w - 1] + 2 * luma[i + w] + luma[i + w + 1]) / 16;
+      }
+    }
+    // Map threshold slider (85..235) inversely to edge cutoff: higher slider = more delicate detail lines
+    const edgeCut = Math.max(18, Math.round((255 - thr) * 0.72));
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const i = row + x;
+        const gx =
+          -blurred[i - w - 1] + blurred[i - w + 1] -
+          2 * blurred[i - 1] + 2 * blurred[i + 1] -
+          blurred[i + w - 1] + blurred[i + w + 1];
+        const gy =
+          -blurred[i - w - 1] - 2 * blurred[i - w] - blurred[i - w + 1] +
+          blurred[i + w - 1] + 2 * blurred[i + w] + blurred[i + w + 1];
+        const mag = Math.hypot(gx, gy) * 0.25;
+        mask[i] = mag >= edgeCut ? 1 : 0;
+      }
+    }
+  } else {
+    for (let i = 0; i < totalPx; i++) {
+      mask[i] = luma[i] < thr ? 1 : 0;
+    }
   }
 
   // Remove isolated dust speckles & tiny white pinholes
@@ -448,6 +513,8 @@ export async function processLineartForExport(
     svgString,
     pathCount: subpaths.length,
     anchorCount,
+    detectedPhoto,
+    effectiveMode,
   };
 }
 

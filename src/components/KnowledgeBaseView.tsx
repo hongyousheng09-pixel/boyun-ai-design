@@ -268,7 +268,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
         .then((res) => {
           if (cancelled) return;
           setServerFiltered(res.assets);
-          if (currentRole === 'lead') onPendingCount(res.pendingCount);
+          if (currentRole === 'lead') onPendingCount(res.pendingCount ?? 0);
         })
         .catch(() => {
           if (!cancelled) setServerFiltered(null);

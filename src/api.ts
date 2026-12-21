@@ -57,7 +57,7 @@ async function apiFetch<T = unknown>(
     if (res.status === 401 && !url.includes('/api/auth/login')) {
       clearAuthToken();
     }
-    throw Object.assign(new Error(data?.error || `请求失败（HTTP ${res.status}）`), { status: res.status });
+    throw new Error(data?.error || `请求失败（HTTP ${res.status}）`);
   }
   return data as T;
 }
@@ -121,7 +121,7 @@ export interface BootstrapResponse {
   tasks: DesignTask[];
   knowledge: KnowledgeAsset[];
   totalKnowledgeCount: number;
-  pendingCount: number;
+  pendingCount?: number;
   models: AIModelConfig[];
   routingRules?: import('./types').StageRoutingRule[];
   callLogs: AiCallLogRecord[];
@@ -190,10 +190,10 @@ export const api = {
       body: JSON.stringify(task),
     }),
 
-  reassignTask: (taskId: string, assigneeId: string, collaboratorIds: string[]) =>
+  reassignTask: (taskId: string, assigneeIds: string[]) =>
     apiFetch<{ task: DesignTask }>(`/api/tasks/${encodeURIComponent(taskId)}/reassign`, {
       method: 'POST',
-      body: JSON.stringify({ assigneeId, collaboratorIds }),
+      body: JSON.stringify({ assigneeIds, assigneeId: assigneeIds[0] }),
     }),
 
   deleteTask: (taskId: string) =>
@@ -225,25 +225,129 @@ export const api = {
       method: 'DELETE',
     }),
 
-  getTaskCanvas: (taskId: string) =>
-    apiFetch<{
+  getTaskCanvas: (taskId: string, opts?: { since?: number; activeNodeId?: string }) => {
+    const sp = new URLSearchParams();
+    if (opts?.since && opts.since > 0) sp.set('since', String(opts.since));
+    if (opts?.activeNodeId) sp.set('activeNodeId', opts.activeNodeId);
+    const qs = sp.toString();
+    return apiFetch<{
+      unchanged?: boolean;
       graph: {
         nodes: unknown[];
         edges: unknown[];
         stageSections?: unknown[];
         savedAt?: number;
+        updatedBy?: string;
       } | null;
       updatedAt: number;
-    }>(`/api/tasks/${encodeURIComponent(taskId)}/canvas`),
+      updatedBy?: string;
+      collaborators?: import('./types').CanvasCollaborator[];
+    }>(`/api/tasks/${encodeURIComponent(taskId)}/canvas${qs ? `?${qs}` : ''}`);
+  },
 
   saveTaskCanvas: (
     taskId: string,
-    payload: { nodes: unknown[]; edges: unknown[]; stageSections?: unknown[]; canvasUpdatedAt: number }
+    payload: {
+      nodes: unknown[];
+      edges: unknown[];
+      stageSections?: unknown[];
+      tombstones?: Record<string, number>;
+      activeNodeId?: string;
+      savedAt: number;
+    }
   ) =>
-    apiFetch<{ ok: boolean; savedAt: number }>(`/api/tasks/${encodeURIComponent(taskId)}/canvas`, {
+    apiFetch<{
+      ok: boolean;
+      savedAt: number;
+      mergedFromOthers?: boolean;
+      graph?: {
+        nodes: unknown[];
+        edges: unknown[];
+        stageSections?: unknown[];
+        savedAt?: number;
+        updatedBy?: string;
+      };
+      collaborators?: import('./types').CanvasCollaborator[];
+    }>(`/api/tasks/${encodeURIComponent(taskId)}/canvas`, {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+
+  updateCanvasPresence: (
+    taskId: string,
+    payload: {
+      cursorX?: number;
+      cursorY?: number;
+      activeNodeId?: string;
+      activity?: 'idle' | 'moving' | 'dragging';
+    }
+  ) =>
+    apiFetch<{
+      ok: boolean;
+      collaborators: import('./types').CanvasCollaborator[];
+    }>(`/api/tasks/${encodeURIComponent(taskId)}/presence`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  leaveCanvasPresence: (taskId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/tasks/${encodeURIComponent(taskId)}/presence`, {
+      method: 'DELETE',
+      keepalive: true,
+    }),
+
+  getCanvasStreamUrl: (taskId: string) =>
+    `/api/tasks/${encodeURIComponent(taskId)}/canvas/stream`,
+
+  // Notifications, Deadlined Annotations & Designer-to-Lead Reverse Feedback
+  getNotifications: () =>
+    apiFetch<{
+      inbox: import('./types').WorkspaceNotification[];
+      sent: import('./types').WorkspaceNotification[];
+      unreadCount: number;
+    }>('/api/notifications'),
+
+  createNotification: (payload: {
+    taskId: string;
+    taskTitle?: string;
+    kind: import('./types').NotificationKind;
+    category?: string;
+    content: string;
+    dueAt?: string;
+    priority?: '高' | '普通';
+    nodeId?: string;
+    pinId?: string;
+    recipientIds?: string[];
+  }) =>
+    apiFetch<{
+      ok: boolean;
+      created: import('./types').WorkspaceNotification[];
+      recipientCount: number;
+    }>('/api/notifications', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  markNotificationRead: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/notifications/${encodeURIComponent(id)}/read`, {
+      method: 'PATCH',
+    }),
+
+  markAllNotificationsRead: () =>
+    apiFetch<{ ok: boolean }>('/api/notifications/read-all', {
+      method: 'POST',
+    }),
+
+  replyNotification: (id: string, payload: { replyText: string; resolve?: boolean }) =>
+    apiFetch<{ ok: boolean; notification: import('./types').WorkspaceNotification }>(
+      `/api/notifications/${encodeURIComponent(id)}/reply`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  getNotificationStreamUrl: () => '/api/notifications/stream',
 
   getTaskSnapshots: (taskId: string) =>
     apiFetch<{
@@ -271,7 +375,7 @@ export const api = {
     apiFetch<{
       task: DesignTask;
       canvasGraph?: { nodes: unknown[]; edges: unknown[]; stageSections?: unknown[]; savedAt?: number } | null;
-      canvasUpdatedAt: number;
+      canvasUpdatedAt?: number;
     }>(`/api/tasks/${encodeURIComponent(taskId)}/snapshots/${snapId}/rollback`, { method: 'POST' }),
 
   clearSampleData: () =>
@@ -282,13 +386,13 @@ export const api = {
   // Knowledge
   searchKnowledge: (params?: {
     q?: string;
-    review?: string;
     type?: string;
     museum?: string;
     category?: string;
     dynasty?: string;
     scope?: string;
     tag?: string;
+    review?: string;
   }) => {
     const sp = new URLSearchParams();
     if (params) {
@@ -297,7 +401,7 @@ export const api = {
       }
     }
     const qs = sp.toString();
-    return apiFetch<{ assets: KnowledgeAsset[]; totalCount: number; matchedCount: number; pendingCount: number }>(
+    return apiFetch<{ assets: KnowledgeAsset[]; totalCount: number; matchedCount: number; pendingCount?: number }>(
       `/api/knowledge${qs ? `?${qs}` : ''}`
     );
   },
@@ -315,7 +419,7 @@ export const api = {
     }),
 
   approveKnowledge: (id: string) =>
-    apiFetch<{ asset: KnowledgeAsset; pendingCount: number }>(`/api/knowledge/${encodeURIComponent(id)}/approve`, {
+    apiFetch<{ asset: KnowledgeAsset; pendingCount?: number }>(`/api/knowledge/${encodeURIComponent(id)}/approve`, {
       method: 'POST',
     }),
 

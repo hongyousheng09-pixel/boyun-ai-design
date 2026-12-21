@@ -136,6 +136,31 @@ db.exec(`
     value_json TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
+
+  CREATE TABLE IF NOT EXISTS notifications (
+    id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    task_title TEXT NOT NULL DEFAULT '',
+    recipient_id TEXT NOT NULL,
+    sender_id TEXT NOT NULL,
+    sender_name TEXT NOT NULL,
+    sender_role TEXT NOT NULL DEFAULT 'designer',
+    kind TEXT NOT NULL DEFAULT 'pin_comment',
+    category TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL,
+    due_at TEXT DEFAULT '',
+    priority TEXT NOT NULL DEFAULT '普通',
+    node_id TEXT DEFAULT '',
+    pin_id TEXT DEFAULT '',
+    is_read INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'open',
+    reply_text TEXT DEFAULT '',
+    replied_by TEXT DEFAULT '',
+    replied_at TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_notifications_recipient ON notifications(recipient_id, is_read, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_notifications_sender ON notifications(sender_id, created_at DESC);
 `);
 
 function seedIfEmpty() {

@@ -50,6 +50,11 @@ export interface CanvasReviewPin {
   stage: '公司初审' | '公司二审' | '博物馆初审' | '博物馆终审';
   author: string;
   content: string;
+  /** Optional deadline for addressing this annotation (e.g. '2026-12-22 18:00') */
+  dueAt?: string;
+  priority?: '高' | '普通';
+  /** Designer reply / reverse feedback back to supervisor */
+  replies?: { id: string; author: string; role?: string; content: string; createdAt: string }[];
   resolved: boolean;
   createdAt: string;
 }
@@ -104,6 +109,11 @@ export interface CanvasNode {
   loading?: boolean;
   loadingText?: string;
   errorText?: string;
+  /** Collaborative sync metadata for conflict-safe multi-designer canvas merge */
+  updatedAt?: number;
+  updatedBy?: string;
+  /** Explicitly promoted by designer from personal workspace into shared public delivery zone */
+  inPublicZone?: boolean;
   pins?: CanvasReviewPin[];
   dna?: ArtifactDnaData;
   narrative?: NarrativeCardData;

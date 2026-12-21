@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import {
   FolderKanban,
   Wand2,
@@ -12,6 +12,7 @@ import {
   KeyRound,
   X,
   Loader2,
+  Bell,
 } from 'lucide-react';
 import type {
   AIModelConfig,
@@ -24,11 +25,12 @@ import type {
   StageRoutingRule,
   TaskStatus,
   UserRole,
+  WorkspaceNotification,
 } from './types';
-import { isTaskMember } from './types';
 import { api, clearAuthToken, getAuthToken, type AiCallLogRecord, type RuntimeMetrics } from './api';
 import { LoginView } from './components/LoginView';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { NotificationCenter } from './components/NotificationCenter';
 
 const TaskDispatchView = lazy(() =>
   import('./components/TaskDispatchView').then((m) => ({ default: m.TaskDispatchView }))
@@ -101,12 +103,65 @@ export function App() {
   }, [activeTab, workbenchViewMode, activeStage, activeTaskId]);
 
   const [knowledge, setKnowledge] = useState<KnowledgeAsset[]>([]);
-  const [pendingCount, setPendingCount] = useState(0);
   const [totalKnowledgeCount, setTotalKnowledgeCount] = useState<number>(0);
+  const [pendingCount, setPendingCount] = useState(0);
   const [models, setModels] = useState<AIModelConfig[]>([]);
   const [routingRules, setRoutingRules] = useState<StageRoutingRule[]>([]);
   const [callLogs, setCallLogs] = useState<AiCallLogRecord[]>([]);
   const [runtimeMetrics, setRuntimeMetrics] = useState<RuntimeMetrics | undefined>(undefined);
+  const [notifInbox, setNotifInbox] = useState<WorkspaceNotification[]>([]);
+  const [notifSent, setNotifSent] = useState<WorkspaceNotification[]>([]);
+  const [notifUnreadCount, setNotifUnreadCount] = useState<number>(0);
+  const [notifDrawerOpen, setNotifDrawerOpen] = useState<boolean>(false);
+  const [popupQueue, setPopupQueue] = useState<WorkspaceNotification[]>([]);
+
+  const refreshNotifications = async (popUnreadOnInitial = false) => {
+    try {
+      const res = await api.getNotifications();
+      setNotifInbox(res.inbox || []);
+      setNotifSent(res.sent || []);
+      setNotifUnreadCount(res.unreadCount || 0);
+      if (popUnreadOnInitial) {
+        const urgentUnread = (res.inbox || [])
+          .filter((n) => !n.isRead && (n.priority === '高' || Boolean(n.dueAt) || n.kind === 'designer_feedback'))
+          .slice(0, 2);
+        if (urgentUnread.length > 0) {
+          setPopupQueue(urgentUnread);
+        }
+      }
+    } catch {
+      // silent
+    }
+  };
+
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    void refreshNotifications(true);
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource(api.getNotificationStreamUrl(), { withCredentials: true });
+      es.addEventListener('notification', (ev) => {
+        try {
+          const item = JSON.parse((ev as MessageEvent).data) as WorkspaceNotification;
+          if (!item?.id) return;
+          setNotifInbox((prev) => [item, ...prev.filter((x) => x.id !== item.id)]);
+          setNotifUnreadCount((c) => c + 1);
+          setPopupQueue((prev) => [item, ...prev.filter((x) => x.id !== item.id)].slice(0, 3));
+        } catch {
+          // ignore
+        }
+      });
+    } catch {
+      // fallback polling below
+    }
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshNotifications(false);
+    }, 15000);
+    return () => {
+      es?.close();
+      window.clearInterval(timer);
+    };
+  }, [currentUser?.id]);
 
   const loadWorkspaceFromServer = async () => {
     const data = await api.bootstrap();
@@ -115,8 +170,8 @@ export function App() {
     setDesigners(data.employees);
     setTasks(data.tasks);
     setKnowledge(data.knowledge);
-    setPendingCount(data.pendingCount);
     setTotalKnowledgeCount(data.totalKnowledgeCount);
+    setPendingCount(data.pendingCount ?? 0);
     setModels(data.models);
     if (data.routingRules) setRoutingRules(data.routingRules);
     setCallLogs(data.callLogs || []);
@@ -200,18 +255,42 @@ export function App() {
   const handleCreateTask = (newTask: DesignTask) => {
     setTasks((prev) => [newTask, ...prev]);
     api.createTask(newTask).catch((err) => notify(`保存失败：${err.message}`));
-    const designer = designers.find((d) => d.id === newTask.assigneeId);
-    notify(`已建档入库并派发给 ${designer?.name ?? '设计师'}：${newTask.title}`);
+    const ids = newTask.assigneeIds && newTask.assigneeIds.length > 0 ? newTask.assigneeIds : [newTask.assigneeId];
+    const names = ids
+      .map((id) => designers.find((d) => d.id === id)?.name)
+      .filter(Boolean)
+      .join('、');
+    notify(
+      ids.length > 1
+        ? `已建档入库并分配给 ${names}（${ids.length} 人协作同一画布）：${newTask.title}`
+        : `已建档入库并派发给 ${names || '设计师'}：${newTask.title}`
+    );
   };
 
-  const handleReassignTask = async (taskId: string, assigneeId: string, collaboratorIds: string[]) => {
-    try {
-      const { task } = await api.reassignTask(taskId, assigneeId, collaboratorIds);
-      setTasks((prev) => prev.map((t) => t.id === taskId ? task : t));
-      notify('已更新项目负责人和协作者');
-    } catch (err) {
-      notify(err instanceof Error ? err.message : '项目转派失败');
-    }
+  const handleReassignTask = (taskId: string, newAssigneeIds: string[]) => {
+    const cleanIds = Array.from(new Set(newAssigneeIds.filter(Boolean)));
+    if (cleanIds.length === 0) return;
+    const primaryId = cleanIds[0];
+    const names = cleanIds
+      .map((id) => designers.find((d) => d.id === id)?.name)
+      .filter(Boolean)
+      .join('、');
+    setTasks((prev) =>
+      prev.map((t) => (t.id === taskId ? { ...t, assigneeId: primaryId, assigneeIds: cleanIds } : t))
+    );
+    api
+      .reassignTask(taskId, cleanIds)
+      .then((res) => {
+        if (res?.task) {
+          setTasks((prev) => prev.map((t) => (t.id === res.task.id ? res.task : t)));
+        }
+      })
+      .catch((err) => notify(`调整协作名单失败：${err.message}`));
+    notify(
+      cleanIds.length > 1
+        ? `已设为 ${names}（${cleanIds.length} 人共同进入同一画布协作）`
+        : `任务已指派给 ${names || '设计师'}`
+    );
   };
 
   const handleUpdateTaskStatus = (taskId: string, status: TaskStatus) => {
@@ -335,19 +414,34 @@ export function App() {
   const currentDesignerId = currentUser?.id ?? 'd-00';
   const currentDesigner = currentUser ?? designers[0];
 
-  // Role-based visibility isolation:
-  // Lead sees all projects; Designer only sees projects assigned to themselves
+  // Role & Organizational Group-Level Isolation:
+  // Lead & reviewer see all; Designer sees own/co-assigned projects + same-group shared projects (cross-group isolated!) + public-shared projects
+  const isAssignedToCurrent = (t: DesignTask) =>
+    t.assigneeId === currentDesignerId || (t.assigneeIds || []).includes(currentDesignerId);
+  const getTaskGroup = (t: DesignTask) =>
+    t.ownerGroup || designers.find((d) => d.id === t.assigneeId)?.group || '';
   const visibleTasks =
     role === 'lead' || role === 'reviewer'
       ? tasks
-      : tasks.filter((t) => isTaskMember(t, currentDesignerId));
+      : tasks.filter((t) => {
+          if (isAssignedToCurrent(t)) return true;
+          const scope = t.visibilityScope || (t.authScope === 'enterprise_shared' ? 'public_shared' : 'group_shared');
+          if (scope === 'public_shared') return true;
+          if (scope === 'group_shared') {
+            const g = getTaskGroup(t);
+            return Boolean(g && currentDesigner?.group && g === currentDesigner.group);
+          }
+          return false;
+        });
 
   // Knowledge Base role-based isolation:
   // Lead sees all enterprise/department/restricted assets;
   // Designer sees enterprise + own department + restricted assets of museums they are assigned to + own personal drafts
-  const visibleKnowledge = useMemo(() => {
-    const myMuseums = new Set(tasks.filter((t) => isTaskMember(t, currentDesignerId)).map((t) => t.museum));
-    return role === 'lead'
+  const myMuseums = new Set(
+    tasks.filter(isAssignedToCurrent).map((t) => t.museum)
+  );
+  const visibleKnowledge =
+    role === 'lead'
       ? knowledge
       : role === 'reviewer'
         ? knowledge.filter((k) => k.scope !== 'personal')
@@ -357,7 +451,6 @@ export function App() {
             if (k.scope === 'restricted') return myMuseums.has(k.museum) || k.author === currentDesigner.name;
             return k.author === currentDesigner.name;
           });
-  }, [knowledge, role, tasks, currentDesignerId, currentDesigner]);
 
   const safeActiveTaskId = visibleTasks.some((t) => t.id === activeTaskId)
     ? activeTaskId
@@ -579,6 +672,28 @@ export function App() {
             </span>
           </button>
 
+          {/* Real-Time Annotation & Reverse Feedback Inbox Button */}
+          <button
+            type="button"
+            onClick={() => {
+              setNotifDrawerOpen(true);
+              void refreshNotifications(false);
+            }}
+            className="w-full px-3 py-2 rounded-xl bg-white/85 hover:bg-white border border-[#1A1D1C]/[0.06] hover:border-[#135B56]/30 flex items-center justify-between text-[11px] text-[#545956] hover:text-[#1A1D1C] cursor-pointer transition-all"
+          >
+            <span className="flex items-center gap-1.5 font-medium">
+              <Bell className={`w-3.5 h-3.5 ${notifUnreadCount > 0 ? 'text-[#B91C1C]' : 'text-[#135B56]'}`} />
+              批注提醒与反馈
+            </span>
+            {notifUnreadCount > 0 ? (
+              <span className="px-1.5 py-0.5 rounded-full bg-[#B91C1C] text-white text-[10px] font-semibold leading-none">
+                {notifUnreadCount > 99 ? '99+' : notifUnreadCount}
+              </span>
+            ) : (
+              <span className="text-[10px] text-[#868B87]">无未读</span>
+            )}
+          </button>
+
           {/* Logged-in User Card + Change Password & Logout */}
           <div className="flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl bg-white border border-[#1A1D1C]/[0.06] shadow-[0_1px_3px_rgba(26,29,28,0.03)]">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -778,10 +893,10 @@ export function App() {
             onApproveAsset={async (assetId) => {
               try {
                 const res = await api.approveKnowledge(assetId);
-                setPendingCount(res.pendingCount);
+                setPendingCount(res.pendingCount ?? 0);
                 if (res?.asset) {
                   setKnowledge((prev) => prev.some((k) => k.id === assetId)
-                    ? prev.map((k) => k.id === assetId ? res.asset : k)
+                    ? prev.map((k) => (k.id === assetId ? res.asset : k))
                     : [res.asset, ...prev]);
                 }
                 notify('已确认发布至全员共享知识库');
@@ -1088,6 +1203,39 @@ export function App() {
           </div>
         </div>
       )}
+
+      {/* Global Pop-Up Annotation Reminders & Designer-to-Lead Reverse Feedback Drawer */}
+      <NotificationCenter
+        inbox={notifInbox}
+        sent={notifSent}
+        popupQueue={popupQueue}
+        drawerOpen={notifDrawerOpen}
+        currentRole={role}
+        onCloseDrawer={() => setNotifDrawerOpen(false)}
+        onDismissPopup={(id) => setPopupQueue((prev) => prev.filter((x) => x.id !== id))}
+        onMarkRead={(id) => {
+          setNotifInbox((prev) => prev.map((x) => (x.id === id ? { ...x, isRead: true } : x)));
+          setNotifUnreadCount((c) => Math.max(0, c - 1));
+          void api.markNotificationRead(id).catch(() => {});
+        }}
+        onMarkAllRead={() => {
+          setNotifInbox((prev) => prev.map((x) => ({ ...x, isRead: true })));
+          setNotifUnreadCount(0);
+          setPopupQueue([]);
+          void api.markAllNotificationsRead().catch(() => {});
+        }}
+        onReply={async (id, replyText, resolve) => {
+          const res = await api.replyNotification(id, { replyText, resolve });
+          if (res?.notification) {
+            setNotifInbox((prev) => prev.map((x) => (x.id === id ? res.notification : x)));
+          }
+          void refreshNotifications(false);
+          notify('已发送反馈回复并同步弹出通知对方');
+        }}
+        onJumpToTask={(taskId) => {
+          handleOpenInWorkbench(taskId);
+        }}
+      />
 
       {/* Subtle Floating Toast */}
       {toast && (
