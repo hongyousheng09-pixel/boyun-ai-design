@@ -73,6 +73,8 @@ export interface ProofingCardData {
 }
 
 export interface CanvasNode {
+  authorId?: string;
+  authorName?: string;
   id: string;
   type: CanvasNodeType;
   role: ImageNodeRole;
@@ -316,9 +318,15 @@ export function buildInitialCanvasFromTask(task: DesignTask): {
     edges.push({ id: 'e-art-dna', from: artifactNodeId, to: dnaNodeId, label: '基因解构' });
   }
 
+  const authorForImage = (url: string) => {
+    const concept = task.concepts?.find((c) => c.image === url);
+    return { authorId: concept?.authorId, authorName: concept?.authorName };
+  };
+
   // Hydrate existing lineart
   if (task.lineartImage) {
     nodes.push({
+      ...authorForImage(task.lineartImage),
       id: 'node-lineart',
       type: 'image',
       role: 'lineart',
@@ -350,6 +358,8 @@ export function buildInitialCanvasFromTask(task: DesignTask): {
 
     nodes.push({
       id: nid,
+      authorId: c.authorId,
+      authorName: c.authorName,
       type: 'image',
       role: 'concept',
       title: c.title || `文创方案 #${conceptIdx + 1}`,
@@ -377,6 +387,7 @@ export function buildInitialCanvasFromTask(task: DesignTask): {
   if (task.multiviewImage && !seenUrls.has(task.multiviewImage)) {
     seenUrls.add(task.multiviewImage);
     nodes.push({
+      ...authorForImage(task.multiviewImage),
       id: 'node-multiview',
       type: 'image',
       role: 'multiview',
@@ -395,6 +406,7 @@ export function buildInitialCanvasFromTask(task: DesignTask): {
   if (task.packagingImage && !seenUrls.has(task.packagingImage)) {
     seenUrls.add(task.packagingImage);
     nodes.push({
+      ...authorForImage(task.packagingImage),
       id: 'node-packaging',
       type: 'image',
       role: 'packaging',

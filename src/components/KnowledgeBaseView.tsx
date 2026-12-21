@@ -28,6 +28,8 @@ import { rankItemsByVisualSimilarity, type VisualMatchDetail } from '../utils/vi
 
 interface KnowledgeBaseViewProps {
   assets: KnowledgeAsset[];
+  pendingCount: number;
+  onPendingCount: (count: number) => void;
   totalAssetCount: number;
   currentRole: UserRole;
   currentDesignerName: string;
@@ -36,7 +38,7 @@ interface KnowledgeBaseViewProps {
   onReuseAsset: (asset: KnowledgeAsset) => void;
   onAddExternalAsset: (asset: KnowledgeAsset) => void;
   onUpdateAsset: (updated: KnowledgeAsset) => void;
-  onApproveAsset?: (assetId: string) => void;
+  onApproveAsset?: (assetId: string) => Promise<boolean>;
   onDeleteAsset: (assetId: string) => void;
   onNotify: (msg: string) => void;
 }
@@ -74,6 +76,8 @@ const SCOPE_META: Record<PermissionScope, { label: string; colorClass: string; i
 export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
   assets,
   totalAssetCount,
+  pendingCount,
+  onPendingCount,
   currentRole,
   currentDesignerName,
   currentDesignerGroup,
@@ -85,6 +89,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
   onDeleteAsset,
   onNotify,
 }) => {
+  const [review, setReview] = useState<'all' | 'pending'>('all');
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | KnowledgeType>('all');
   const [museumFilter, setMuseumFilter] = useState<string>('all');
@@ -206,7 +211,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
     }
   };
 
-  const selectedAsset = assets.find((a) => a.id === selectedAssetId) ?? null;
+  const selectedAsset = assets.find((a) => a.id === selectedAssetId) ?? serverFiltered?.find((a) => a.id === selectedAssetId) ?? null;
   const allMuseums = Array.from(new Set(assets.map((a) => a.museum).filter(Boolean)));
   const allCategories = Array.from(new Set(assets.map((a) => a.category).filter(Boolean)));
   const allDynasties = Array.from(new Set(assets.map((a) => a.dynasty).filter((d): d is string => Boolean(d))));
@@ -243,7 +248,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
       dynastyFilter !== 'all' ||
       scopeFilter !== 'all' ||
       tagFilter !== 'all';
-    if (!hasFilter) {
+    if (!hasFilter && currentRole !== 'lead') {
       setServerFiltered(null);
       return;
     }
@@ -251,6 +256,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
     const t = window.setTimeout(() => {
       void api
         .searchKnowledge({
+          review: currentRole === 'lead' ? review : undefined,
           q: query.trim() || undefined,
           type: typeFilter,
           museum: museumFilter,
@@ -260,7 +266,9 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
           tag: tagFilter,
         })
         .then((res) => {
-          if (!cancelled && Array.isArray(res.assets)) setServerFiltered(res.assets);
+          if (cancelled) return;
+          setServerFiltered(res.assets);
+          if (currentRole === 'lead') onPendingCount(res.pendingCount);
         })
         .catch(() => {
           if (!cancelled) setServerFiltered(null);
@@ -270,10 +278,11 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
       cancelled = true;
       window.clearTimeout(t);
     };
-  }, [query, typeFilter, museumFilter, categoryFilter, dynastyFilter, scopeFilter, tagFilter, assets.length]);
+  }, [query, typeFilter, museumFilter, categoryFilter, dynastyFilter, scopeFilter, tagFilter, review, currentRole, assets, onPendingCount]);
 
   const filteredAssets = (serverFiltered ?? assets)
     .filter((a) => {
+      if (review === 'pending' && a.pendingEnterpriseReview !== true) return false;
       if (typeFilter !== 'all' && a.type !== typeFilter) return false;
       if (scopeFilter !== 'all' && a.scope !== scopeFilter) return false;
       if (museumFilter !== 'all' && a.museum !== museumFilter) return false;
@@ -282,7 +291,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
       if (tagFilter !== 'all' && !a.tags.includes(tagFilter)) return false;
       if (query.trim()) {
         const q = query.trim().toLowerCase();
-        const hay = `${a.title} ${a.museum} ${a.dynasty ?? ''} ${a.category} ${a.tags.join(' ')} ${a.designPhilosophy} ${a.prompt ?? ''}`.toLowerCase();
+        const hay = `${a.title} ${a.museum} ${a.dynasty ?? ''} ${a.category} ${a.tags.join(' ')} ${a.designPhilosophy} ${a.prompt ?? ''} ${a.applicableScene ?? ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -661,6 +670,16 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          {currentRole === 'lead' && (
+            <div role="group" aria-label="审核状态" className="inline-flex gap-1 rounded-xl bg-[#EFECE5] p-1">
+              {(['all', 'pending'] as const).map((value) => (
+                <button key={value} type="button" aria-pressed={review === value} onClick={() => setReview(value)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer ${review === value ? 'bg-white text-[#135B56] shadow-sm' : 'text-[#6E6A63]'}`}>
+                  {value === 'all' ? '全部' : `待审核 (${pendingCount})`}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="inline-flex items-center gap-1 bg-[#EFECE5]/90 p-1 rounded-xl">
             {(
               [
@@ -888,7 +907,9 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
               <div className="flex items-center gap-1.5">
                 {currentRole === 'lead' && selectedAsset.pendingEnterpriseReview && onApproveAsset && (
                   <button
-                    onClick={() => onApproveAsset(selectedAsset.id)}
+                    onClick={async () => {
+                      if (await onApproveAsset(selectedAsset.id)) setSelectedAssetId(null);
+                    }}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold cursor-pointer"
                   >
                     <Check className="w-3.5 h-3.5" />

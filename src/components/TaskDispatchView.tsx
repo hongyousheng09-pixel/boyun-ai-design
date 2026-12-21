@@ -20,6 +20,7 @@ import {
   MessageSquare,
 } from 'lucide-react';
 import type { DesignStage, DesignTask, KnowledgeAsset, PilotDesigner, TaskStatus, UserRole } from '../types';
+import { isTaskMember } from '../types';
 import { ImageLightbox } from './ImageLightbox';
 import { StudioSelect } from './StudioSelect';
 import { OutcomesGalleryView } from './OutcomesGalleryView';
@@ -37,7 +38,7 @@ interface TaskDispatchViewProps {
   onClearInitialDesignerFilter?: () => void;
   onOpenInWorkbench: (taskId: string, stage?: DesignStage) => void;
   onCreateTask: (newTask: DesignTask) => void;
-  onReassignTask: (taskId: string, newDesignerId: string) => void;
+  onReassignTask: (taskId: string, assigneeId: string, collaboratorIds: string[]) => void;
   onUpdateTaskStatus: (taskId: string, status: TaskStatus) => void;
   onUpdateTask: (updated: DesignTask) => void;
   onDeleteTask: (taskId: string) => void;
@@ -339,6 +340,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
   const [materials, setMaterials] = useState('仿古镀金锌合金、半透冷珐琅');
   const [constraints, setConstraints] = useState('外径 68mm，保留核心纹样比例；需输出 Ai 矢量线稿与 PS 分层稿');
   const [brief, setBrief] = useState('');
+  const [collaboratorIds, setCollaboratorIds] = useState<string[]>([]);
   const [assigneeId, setAssigneeId] = useState(defaultAssigneeId);
   const [priority, setPriority] = useState<'高' | '中' | '普通'>('高');
   const [authScope, setAuthScope] = useState<'project_only' | 'enterprise_shared'>('project_only');
@@ -353,9 +355,9 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
 
   const filteredTasks = tasks.filter((t) => {
     if (statusFilter !== 'all' && t.status !== statusFilter) return false;
-    if (onlyMine && t.assigneeId !== currentDesignerId) return false;
-    if (canSeeAll && !onlyMine && designerFilter !== 'all' && t.assigneeId !== designerFilter) return false;
-    if (canSeeAll && groupFilter !== 'all' && getDesigner(t.assigneeId).group !== groupFilter) return false;
+    if (onlyMine && !isTaskMember(t, currentDesignerId)) return false;
+    if (canSeeAll && !onlyMine && designerFilter !== 'all' && !isTaskMember(t, designerFilter)) return false;
+    if (canSeeAll && groupFilter !== 'all' && ![t.assigneeId, ...(t.collaboratorIds || [])].some((id) => getDesigner(id).group === groupFilter)) return false;
     if (searchText.trim()) {
       const q = searchText.trim().toLowerCase();
       if (!`${t.title} ${t.museum} ${t.artifactName} ${t.code} ${t.category}`.toLowerCase().includes(q)) {
@@ -373,6 +375,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
     setMaterials('仿古镀金锌合金、半透冷珐琅');
     setConstraints('外径 68mm，保留核心纹样比例；需输出 Ai 矢量线稿与 PS 分层稿');
     setBrief('');
+    setCollaboratorIds([]);
     setAssigneeId(isLead ? defaultAssigneeId : currentDesignerId || defaultAssigneeId);
     setPriority('高');
     setAuthScope('project_only');
@@ -403,6 +406,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
     setConstraints(t.constraints);
     setBrief(t.brief);
     setAssigneeId(t.assigneeId);
+    setCollaboratorIds(t.collaboratorIds || []);
     setPriority(t.priority);
     setAuthScope(t.authScope);
     setDueDate(t.dueDate);
@@ -413,6 +417,43 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
     setCustomMuseumName(t.museum);
     setShowCreateDrawer(true);
   };
+
+  const primarySelector = (
+    <StudioSelect
+      value={assigneeId}
+      onChange={(id) => {
+        setAssigneeId(id);
+        setCollaboratorIds((prev) => prev.filter((other) => other !== id));
+      }}
+      className="w-full"
+      options={assignableDesigners.map((d) => ({
+        value: d.id,
+        label: d.name,
+        sublabel: d.group,
+        avatar: d.avatarInitials,
+      }))}
+    />
+  );
+  const collaboratorOptions = [...new Set([
+    ...assignableDesigners.filter((d) => d.role === 'designer').map((d) => d.id),
+    ...collaboratorIds,
+  ])].filter((id) => id !== assigneeId);
+  const collaboratorName = (id: string) => designers.find((d) => d.id === id)?.name || id;
+  const collaboratorSelector = (
+    <fieldset className="space-y-2">
+      <legend className="text-xs font-medium text-[#111318]">协作设计师（可多选）</legend>
+      <div className="flex flex-wrap gap-2">
+        {collaboratorOptions.map((id) => (
+          <label key={id} className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
+            <input type="checkbox" checked={collaboratorIds.includes(id)}
+              onChange={(e) => setCollaboratorIds(e.target.checked
+                ? [...collaboratorIds, id] : collaboratorIds.filter((other) => other !== id))} />
+            {collaboratorName(id)}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
 
   const handleDispatchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -427,6 +468,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
           constraints,
           brief: brief.trim() || target.brief,
           assigneeId,
+          collaboratorIds,
           priority,
           authScope,
           dueDate,
@@ -468,6 +510,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
       meetingNotesFile: meetingNotesFile || undefined,
       meetingNotesUrl: meetingNotesUrl || undefined,
       assigneeId,
+      collaboratorIds,
       dispatchedBy: currentUserName,
       dispatchedAt: '刚刚',
       dueDate,
@@ -910,6 +953,9 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                       {assignee.avatarInitials}
                     </span>
                     <span className="font-medium text-[#1A1816]">{assignee.name}</span>
+                    {!!task.collaboratorIds?.length && (
+                      <span className="text-[#656A67]">协作 · {task.collaboratorIds.map(collaboratorName).join('、')}</span>
+                    )}
                   </div>
 
                   <span className="text-[#8E9390] hidden sm:inline-flex items-center gap-1 text-[11px] font-mono">
@@ -917,28 +963,14 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                   </span>
 
                   {!isReviewer && isLead &&
-                    (reassigningTaskId === task.id ? (
-                      <StudioSelect
-                        size="sm"
-                        defaultOpen
-                        value={task.assigneeId}
-                        onClose={() => setReassigningTaskId(null)}
-                        onChange={(val) => {
-                          onReassignTask(task.id, val);
-                          setReassigningTaskId(null);
-                        }}
-                        className="w-[148px]"
-                        options={assignableDesigners.map((d) => ({
-                          value: d.id,
-                          label: d.name,
-                          sublabel: d.group,
-                          avatar: d.avatarInitials,
-                        }))}
-                      />
-                    ) : (
+                    (
                       <div className="inline-flex items-center gap-2.5 opacity-60 group-hover:opacity-100 transition-opacity">
                         <button
-                          onClick={() => setReassigningTaskId(task.id)}
+                          onClick={() => {
+                            setAssigneeId(task.assigneeId);
+                            setCollaboratorIds(task.collaboratorIds || []);
+                            setReassigningTaskId(task.id);
+                          }}
                           className="inline-flex items-center gap-1 text-[11px] text-[#656A67] hover:text-[#1A1D1C] transition-colors cursor-pointer"
                         >
                           <UserRoundPen className="w-3.5 h-3.5" /> 转派
@@ -979,7 +1011,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                           </button>
                         )}
                       </div>
-                    ))}
+                    )}
                 </div>
 
                 <button
@@ -1483,20 +1515,10 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                 <div className="grid grid-cols-3 gap-3 pt-2 border-t border-black/[0.06]">
                   <div>
                     <label className="block text-xs font-medium text-[#111318] mb-1.5">
-                      {isLead ? '指派设计师' : '负责设计师'}
+                      {isLead ? '主负责人' : '负责设计师'}
                     </label>
                     {isLead ? (
-                      <StudioSelect
-                        value={assigneeId}
-                        onChange={(val) => setAssigneeId(val)}
-                        className="w-full"
-                        options={assignableDesigners.map((d) => ({
-                          value: d.id,
-                          label: d.name,
-                          sublabel: d.group,
-                          avatar: d.avatarInitials,
-                        }))}
-                      />
+                      primarySelector
                     ) : (
                       <div className="h-[38px] px-3 rounded-xl border border-black/[0.08] bg-[#F5F5F4] text-xs text-[#57534E] flex items-center">
                         {getDesigner(currentDesignerId || assigneeId).name}（本人自建）
@@ -1526,6 +1548,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                     />
                   </div>
                 </div>
+                {isLead && collaboratorSelector}
               </form>
             </div>
 
@@ -1547,6 +1570,23 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
               </button>
             </div>
           </div>
+        </div>
+      )}
+      {isLead && reassigningTaskId && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/25">
+          <section role="dialog" aria-modal="true" aria-labelledby="assignment-title"
+            className="w-[min(92vw,420px)] space-y-4 rounded-xl bg-white p-6 shadow-xl">
+            <h2 id="assignment-title" className="font-semibold">转派项目</h2>
+            <div className="space-y-1 text-xs"><span>主负责人</span>{primarySelector}</div>
+            {collaboratorSelector}
+            <div className="flex justify-end gap-3 text-xs">
+              <button onClick={() => setReassigningTaskId(null)}>取消</button>
+              <button className="rounded-lg bg-[#135B56] px-3 py-2 text-white" onClick={() => {
+                onReassignTask(reassigningTaskId, assigneeId, collaboratorIds);
+                setReassigningTaskId(null);
+              }}>保存指派</button>
+            </div>
+          </section>
         </div>
       )}
       {/* Project Recycle Bin Drawer (Zero Accidental Data Loss!) */}

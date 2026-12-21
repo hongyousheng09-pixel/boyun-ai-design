@@ -85,6 +85,7 @@ import {
   type ProofingCardData,
 } from './canvas/types';
 import { buildZipBlob, triggerBlobDownload, type ZipEntryInput } from '../utils/zipBuilder';
+import { exportSelectedImages } from './canvas/exportSelectedImages';
 
 // Code-split heavy professional engines (Fabric.js, Three.js, Vectorizer/ag-psd, Typography, Video) so initial load stays ultra-fast
 const CanvaLayoutPanel = lazy(() =>
@@ -143,7 +144,7 @@ interface FreeformCanvasWorkspaceProps {
   onNotify: (msg: string) => void;
 }
 
-type OpenMenu = 'none' | 'pattern' | 'material' | 'scene_land' | 'tidy';
+type OpenMenu = 'none' | 'pattern' | 'material' | 'scene_land' | 'tidy' | 'exportSelected';
 type TidyLayoutMode = 'stage' | 'tree' | 'grid';
 type CanvasStageKey = '01_source' | '02_lineart' | '03_concept' | '04_views' | '05_proofing';
 
@@ -214,6 +215,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   onAiCallCompleted,
   onNotify,
 }) => {
+  const nodeAuthor = useMemo(() => ({ authorId: currentUserId, authorName: currentUserName }), [currentUserId, currentUserName]);
   const storageKey = `boyun_freeform_canvas_v1_${task.id}`;
 
   // ==================== PERSISTED FREEFORM CANVAS STATE (MERGES NEW SQLITE ASSETS CLEANLY!) ====================
@@ -262,6 +264,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             }
           }
           return {
+            cachedVersion: Number(parsed.canvasUpdatedAt) || 0,
+            draftBase: parsed.dirty && parsed.editorId === currentUserId ? parsed.canvasUpdatedAt : undefined,
             nodes: [...cachedNodes, ...extraNodes],
             edges: [...cachedEdges, ...extraEdges],
           };
@@ -270,9 +274,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     } catch {
       // fallback to task hydration
     }
-    return freshFromTask;
+    return { ...freshFromTask, cachedVersion: 0, draftBase: undefined };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [storageKey]);
+  }, [storageKey, currentUserId]);
 
   const [nodes, setNodes] = useState<CanvasNode[]>(initialGraph.nodes);
   const [edges, setEdges] = useState<CanvasEdge[]>(initialGraph.edges);
@@ -510,9 +514,12 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     negativePrompt: string;
     seed: string;
   } | null>(null);
-  const [cloudSyncState, setCloudSyncState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [cloudSyncState, setCloudSyncState] = useState<'idle' | 'saving' | 'saved' | 'error' | 'conflict'>('idle');
   const [cloudHydrateTick, setCloudHydrateTick] = useState(0);
-  const localSavedAtRef = useRef<number>(0);
+  const serverVersionRef = useRef(initialGraph.cachedVersion);
+  const saveQueueRef = useRef(Promise.resolve());
+  const conflictRef = useRef(false);
+  const syncedGraphRef = useRef<{ nodes: CanvasNode[]; edges: CanvasEdge[]; sections: typeof stageSections } | null>(null);
   const cloudHydratedTaskRef = useRef<string>('');
   const skipNextCloudSaveRef = useRef<boolean>(false);
   const lastSyncedPinsSigRef = useRef<string>('');
@@ -524,6 +531,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   } | null>(null);
   const marqueeRef = useRef<{ startX: number; startY: number; curX: number; curY: number } | null>(null);
   const [showExportMenu, setShowExportMenu] = useState(false);
+  const [exportingSelection, setExportingSelection] = useState(false);
   const [packingZip, setPackingZip] = useState(false);
   const [archiveDraft, setArchiveDraft] = useState<{
     node: CanvasNode;
@@ -616,6 +624,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 
   // Debounced auto-persist canvas state per project (350ms debounce prevents sync disk-write stutter during drag!)
   useEffect(() => {
+    if (!isQuickMode && cloudHydrateTick === 0) return;
     const timer = window.setTimeout(() => {
       try {
         const safeUrl = (u?: string) => (u && u.startsWith('data:') && u.length > 150000 ? '' : u);
@@ -627,17 +636,17 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           loading: false,
           loadingText: undefined,
         }));
-        const nowTs = Date.now();
-        localStorage.setItem(storageKey, JSON.stringify({ nodes: cleanNodes, edges, savedAt: nowTs }));
-        if (cloudHydratedTaskRef.current === taskRef.current.id) {
-          localSavedAtRef.current = nowTs;
-        }
+        const synced = syncedGraphRef.current;
+        const dirty = nodes !== synced?.nodes || edges !== synced?.edges || stageSections !== synced?.sections;
+        localStorage.setItem(storageKey, JSON.stringify({
+          nodes: cleanNodes, edges, stageSections, dirty, editorId: currentUserId, canvasUpdatedAt: serverVersionRef.current,
+        }));
       } catch {
         // ignore storage quota
       }
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [nodes, edges, storageKey]);
+  }, [nodes, edges, stageSections, storageKey, currentUserId, cloudHydrateTick, task.id, isQuickMode]);
 
   // Cross-device SQLite canvas graph hydration (pull newer server layout/cards when opening a project)
   useEffect(() => {
@@ -648,17 +657,6 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     }
     let cancelled = false;
     cloudHydratedTaskRef.current = '';
-    let localTs = 0;
-    try {
-      const raw = localStorage.getItem(storageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (typeof parsed?.savedAt === 'number') localTs = parsed.savedAt;
-      }
-    } catch {
-      localTs = 0;
-    }
-    localSavedAtRef.current = localTs;
     const calcPinsSig = (list: CanvasNode[]) =>
       list
         .map((n) => `${n.id}:${(n.pins || []).map((p) => `${p.id}:${p.resolved ? 1 : 0}:${p.content}`).join(',')}`)
@@ -674,7 +672,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         const serverSections = Array.isArray(res.graph?.stageSections)
           ? (res.graph!.stageSections as typeof stageSections)
           : null;
-        if (serverNodes.length > 0 && res.updatedAt > localTs) {
+        serverVersionRef.current = res.updatedAt;
+        if (res.graph && initialGraph.draftBase !== res.updatedAt) {
           const cleanedNodes = serverNodes.map((n) => ({ ...n, loading: false, loadingText: undefined }));
           const freshFromTask = buildInitialCanvasFromTask(taskRef.current);
           const seenUrls = new Set(cleanedNodes.map((n) => n.imageUrl).filter(Boolean));
@@ -696,27 +695,13 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           const mergedNodes = [...cleanedNodes, ...extraNodes];
           const mergedEdges = [...serverEdges, ...extraEdges];
           skipNextCloudSaveRef.current = extraNodes.length === 0;
-          localSavedAtRef.current = res.updatedAt;
           lastSyncedPinsSigRef.current = calcPinsSig(mergedNodes);
           nodesRef.current = mergedNodes;
           setNodes(mergedNodes);
           setEdges(mergedEdges);
-          if (serverSections) setStageSections(serverSections);
-          try {
-            localStorage.setItem(
-              storageKey,
-              JSON.stringify({ nodes: mergedNodes, edges: mergedEdges, savedAt: res.updatedAt })
-            );
-            if (serverSections && serverSections.length > 0) {
-              localStorage.setItem(`${storageKey}__sections`, JSON.stringify(serverSections));
-            }
-          } catch {
-            // ignore
-          }
-          setCloudSyncState('saved');
-        } else if (res.updatedAt > 0 && res.updatedAt >= localTs) {
-          skipNextCloudSaveRef.current = true;
-          localSavedAtRef.current = res.updatedAt;
+          const sections = serverSections || [];
+          setStageSections(sections);
+          syncedGraphRef.current = extraNodes.length ? null : { nodes: mergedNodes, edges: mergedEdges, sections };
           setCloudSyncState('saved');
         } else {
           skipNextCloudSaveRef.current = false;
@@ -726,18 +711,18 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       })
       .catch(() => {
         if (cancelled) return;
-        cloudHydratedTaskRef.current = task.id;
-        setCloudSyncState('idle');
+        setCloudSyncState('error');
+        setCloudHydrateTick((t) => t + 1);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [task.id, isQuickMode, storageKey]);
+  }, [task.id, isQuickMode, initialGraph]);
 
   // Debounced SQLite cloud canvas sync (1200ms, skips drag/loading, preserves cross-device layout & text cards)
   useEffect(() => {
-    if (isQuickMode || !task.id || cloudHydratedTaskRef.current !== task.id) return;
+    if (isQuickMode || !task.id || cloudHydratedTaskRef.current !== task.id || conflictRef.current) return;
     if (skipNextCloudSaveRef.current) {
       skipNextCloudSaveRef.current = false;
       return;
@@ -748,55 +733,52 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     if (reviewOnlyMode && pinsSig === lastSyncedPinsSigRef.current) return;
     if (nodes.some((n) => n.loading)) return;
 
+    let superseded = false;
     const timer = window.setTimeout(() => {
-      if (nodeDragRef.current || panDragRef.current) return;
-      if (nodesRef.current.some((n) => n.loading)) return;
-      const safeUrl = (u?: string) => (u && u.startsWith('data:') && u.length > 180000 ? '' : u);
-      const cleanNodes = nodesRef.current.map((n) => ({
-        ...n,
-        imageUrl: safeUrl(n.imageUrl),
-        svgUrl: safeUrl(n.svgUrl),
-        beforeUrl: safeUrl(n.beforeUrl),
-        loading: false,
-        loadingText: undefined,
-      }));
-      const savedAt = Date.now();
-      setCloudSyncState('saving');
-      void api
-        .saveTaskCanvas(task.id, {
-          nodes: cleanNodes,
-          edges,
-          stageSections: stageSectionsRef.current,
-          savedAt,
-        })
-        .then((res) => {
-          localSavedAtRef.current = res.savedAt || savedAt;
+      saveQueueRef.current = saveQueueRef.current.then(async () => {
+        if (superseded || conflictRef.current || nodeDragRef.current || panDragRef.current) return;
+        const safeUrl = (u?: string) => (u?.startsWith('data:') && u.length > 180000 ? '' : u);
+        const cleanNodes = nodes.map((n) => ({
+          ...n, imageUrl: safeUrl(n.imageUrl), svgUrl: safeUrl(n.svgUrl), beforeUrl: safeUrl(n.beforeUrl),
+          loading: false, loadingText: undefined,
+        }));
+        setCloudSyncState('saving');
+        try {
+          const { savedAt } = await api.saveTaskCanvas(task.id, {
+            nodes: cleanNodes, edges, stageSections, canvasUpdatedAt: serverVersionRef.current,
+          });
+          if (!isMountedRef.current) return;
+          serverVersionRef.current = savedAt;
+          syncedGraphRef.current = { nodes, edges, sections: stageSections };
           lastSyncedPinsSigRef.current = pinsSig;
           setCloudSyncState('saved');
-          try {
-            localStorage.setItem(
-              storageKey,
-              JSON.stringify({ nodes: cleanNodes, edges, savedAt: res.savedAt || savedAt })
-            );
-          } catch {
-            // ignore
+          if (!superseded) {
+            try {
+              localStorage.setItem(storageKey, JSON.stringify({ nodes: cleanNodes, edges, stageSections, canvasUpdatedAt: savedAt }));
+            } catch { /* local storage may be full */ }
           }
-        })
-        .catch(() => {
-          setCloudSyncState('error');
-        });
+        } catch (err) {
+          if (!isMountedRef.current) return;
+          conflictRef.current = err instanceof Error && 'status' in err && err.status === 409;
+          setCloudSyncState(conflictRef.current ? 'conflict' : 'error');
+        }
+      });
     }, 1200);
-    return () => window.clearTimeout(timer);
+    return () => {
+      superseded = true;
+      window.clearTimeout(timer);
+    };
   }, [nodes, edges, stageSections, task.id, isQuickMode, reviewOnlyMode, cloudHydrateTick, storageKey]);
 
   // Handle reused knowledge banner -> drop finished image + original reference image + fill prompt!
   useEffect(() => {
-    if (!reusedPromptBanner) return;
+    if (!reusedPromptBanner || (!isQuickMode && cloudHydratedTaskRef.current !== task.id)) return;
     if (reusedPromptBanner.image) {
       const baseId = Date.now();
       const id = `node-ref-${baseId}`;
       const toAdd: CanvasNode[] = [
         {
+          ...nodeAuthor,
           id,
           type: 'image',
           role: 'reference',
@@ -812,6 +794,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       ];
       if (reusedPromptBanner.referenceImage && reusedPromptBanner.referenceImage !== reusedPromptBanner.image) {
         toAdd.push({
+          ...nodeAuthor,
           id: `node-ref-orig-${baseId}`,
           type: 'image',
           role: 'reference',
@@ -836,7 +819,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       setCommandInput(reusedPromptBanner.prompt);
     }
     onClearReusedBanner();
-  }, [reusedPromptBanner, onClearReusedBanner, onNotify]);
+  }, [reusedPromptBanner, onClearReusedBanner, onNotify, isQuickMode, task.id, cloudHydrateTick, nodeAuthor]);
 
   // Open Fabric layout canvas when sidebar shortcut clicked (and immediately consume request so switching projects NEVER re-opens it!)
   useEffect(() => {
@@ -856,6 +839,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     [nodes, selectedIds]
   );
   const primarySelected = selectedNodes[0] || null;
+  const selectedImages = selectedNodes.filter((node) => !node.loading && (node.imageUrl || node.svgUrl));
   const dnaNode = useMemo(() => nodes.find((n) => n.type === 'dna') || null, [nodes]);
   const artifactNode = useMemo(() => nodes.find((n) => n.type === 'artifact') || null, [nodes]);
   const masterNode = useMemo(
@@ -1022,6 +1006,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       if (reviewOnlyMode || !isMountedRef.current) return;
       const curTask = taskRef.current;
       const variant: ConceptVariant = {
+        ...nodeAuthor,
         id: `c-${Date.now()}-${Math.floor(Math.random() * 999)}`,
         title,
         image: imageUrl,
@@ -1058,7 +1043,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       taskRef.current = nextTask;
       onUpdateTask(nextTask);
     },
-    [reviewOnlyMode, selectedModelId, currentUserName, onUpdateTask]
+    [reviewOnlyMode, selectedModelId, currentUserName, nodeAuthor, onUpdateTask]
   );
 
   // ==================== FIT ALL NODES IN VIEWPORT (AUTO-CENTERED WITH REAL DOM HEIGHTS) ====================
@@ -1473,6 +1458,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     const finalPrompt = `${motifClause}${profileClause}${strippedPrompt}。严格禁止在画面中生成任何文字、水印、标签或UI界面框。`;
 
     const placeholder: CanvasNode = {
+      ...nodeAuthor,
       id: nodeId,
       type: 'image',
       role: opts.role,
@@ -1627,6 +1613,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     });
     const nid = `node-edit-${Date.now()}-${Math.floor(Math.random() * 999)}`;
     const placeholder: CanvasNode = {
+      ...nodeAuthor,
       id: nid,
       type: 'image',
       role: 'edited',
@@ -1807,6 +1794,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       });
       const nodeId = `node-lineart-${Date.now()}-${Math.floor(Math.random() * 9999)}`;
       const placeholder: CanvasNode = {
+        ...nodeAuthor,
         id: nodeId,
         type: 'image',
         role: 'lineart',
@@ -2077,6 +2065,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         badge: mode === 'pitch' ? '文化叙事' : '打样工艺单',
       });
       const placeholder: CanvasNode = {
+        ...nodeAuthor,
         id: nodeId,
         type: mode === 'pitch' ? 'narrative' : 'proofing',
         role: 'edited',
@@ -2360,6 +2349,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         lastPlaced = pos;
         const nid = `node-up-${Date.now()}-${i}`;
         const newNode: CanvasNode = {
+          ...nodeAuthor,
           id: nid,
           type: 'image',
           role: asSampleFor ? 'sample' : 'reference',
@@ -2433,6 +2423,22 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     setPendingPinDraft(null);
     setPinMode(false);
     onNotify(`已在该位置扎下「${pinStage}」批注图钉（原图保持未动）`);
+  };
+
+  const handleExportSelected = async (mode: 'zip' | 'individual') => {
+    if (reviewOnlyMode || exportingSelection || !selectedImages.length) return;
+    setOpenMenu('none');
+    setExportingSelection(true);
+    if (mode === 'individual') onNotify('浏览器可能询问是否允许多次下载，请点允许');
+    try {
+      const { exported, skipped } = await exportSelectedImages(selectedImages, task.title, mode);
+      const result = mode === 'zip' ? `已打包 ${exported} 张图片和导出清单` : `已请求下载 ${exported} 张图片和导出清单`;
+      onNotify(skipped.length ? `${result}。已跳过：${skipped.join('、')}` : result);
+    } catch (err) {
+      onNotify(err instanceof Error ? `导出失败：${err.message}` : '导出失败');
+    } finally {
+      setExportingSelection(false);
+    }
   };
 
   // ==================== EXPORT PRINTABLE CURATOR PROPOSAL BOARD & FULL REVIEW ZIP ====================
@@ -3302,11 +3308,15 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       }}
       onDrop={(e) => {
         e.preventDefault();
+        if (!isQuickMode && cloudHydratedTaskRef.current !== task.id) return;
         dragDepthRef.current = 0;
         setIsDragOverFile(false);
         void handleUploadImageFiles(Array.from(e.dataTransfer.files || []));
       }}
     >
+      {!isQuickMode && !cloudHydrateTick && cloudSyncState !== 'error' && (
+        <div className="absolute inset-0 z-[100] grid place-items-center bg-[#F4F3EF]" role="status">正在读取项目画布…</div>
+      )}
       {/* ==================== TOP SLIM FLOATING HEADER ==================== */}
       <header className="h-12 shrink-0 px-3.5 bg-white/95 backdrop-blur-md border-b border-[#1A1D1C]/[0.07] flex items-center justify-between gap-3 z-30">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -3559,6 +3569,11 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 </span>
               </>
             )}
+            {!isQuickMode && (cloudSyncState === 'conflict' || cloudSyncState === 'error') && (
+              <button type="button" role="alert" onClick={() => window.location.reload()} className="text-red-700 underline">
+                {cloudSyncState === 'conflict' ? '画布已被他人更新，请刷新' : '画布同步失败，请刷新重试'}
+              </button>
+            )}
             {!isQuickMode && cloudSyncState === 'saving' && (
               <>
                 <span className="w-px h-3 bg-black/10" />
@@ -3762,6 +3777,29 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             <Expand className="w-3.5 h-3.5" />
             <span>全景</span>
           </button>
+          {!reviewOnlyMode && selectedImages.length > 0 && (
+            <div className="relative">
+              <button type="button" disabled={exportingSelection} aria-expanded={openMenu === 'exportSelected'}
+                onClick={() => setOpenMenu((menu) => menu === 'exportSelected' ? 'none' : 'exportSelected')}
+                className="flex h-7 items-center gap-1 whitespace-nowrap rounded-lg px-2 font-medium text-[#135B56] hover:bg-[#E9F3F1] disabled:opacity-50">
+                {exportingSelection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                导出选中（{selectedImages.length}）
+              </button>
+              {openMenu === 'exportSelected' && (
+                <div className="absolute right-0 top-9 z-50 w-52 rounded-xl border border-black/10 bg-white p-1.5 shadow-xl">
+                  <button type="button" onClick={() => void handleExportSelected('zip')}
+                    className="block w-full rounded-lg px-3 py-2 text-left text-xs font-medium hover:bg-[#E9F3F1]">
+                    合并为 ZIP
+                  </button>
+                  <button type="button" onClick={() => void handleExportSelected('individual')}
+                    className="block w-full rounded-lg px-3 py-2 text-left text-xs font-medium hover:bg-[#E9F3F1]">
+                    逐张下载
+                    <span className="mt-1 block text-[11px] font-normal text-[#6B706D]">将保存到浏览器下载目录</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
           <div className="relative">
             <button
               type="button"
@@ -4154,6 +4192,11 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     >
                       {node.badge}
                     </span>
+                    {node.authorName && (
+                      <span title={`作者：${node.authorName}`} className="max-w-20 truncate rounded bg-stone-100 px-1.5 py-0.5 text-[10px] text-stone-600">
+                        {node.authorName}
+                      </span>
+                    )}
                     <button
                       type="button"
                       title={`${node.title}（点击改名或查看完整提示词）`}
@@ -5607,6 +5650,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             setNodes((prev) => [
               ...prev,
               {
+                ...nodeAuthor,
                 id: nid,
                 type: 'image',
                 role: 'pattern',
@@ -5695,6 +5739,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     setNodes((prev) => [
                       ...prev,
                       {
+                        ...nodeAuthor,
                         id: nid,
                         type: 'image',
                         role: 'edited',
@@ -5825,6 +5870,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             const nid = `node-kb-${baseId}`;
             const toAdd: CanvasNode[] = [
               {
+                ...nodeAuthor,
                 id: nid,
                 type: 'image',
                 role: 'reference',
@@ -5841,6 +5887,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             ];
             if (mode === 'all' && asset.referenceImage && asset.referenceImage !== asset.image) {
               toAdd.push({
+                ...nodeAuthor,
                 id: `node-kb-ref-${baseId}`,
                 type: 'image',
                 role: 'reference',
@@ -5946,19 +5993,20 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           const res = await api.rollbackTaskSnapshot(task.id, s.id);
                           pushUndoSnapshot(`历史回滚至 v${s.rev}`);
                           onUpdateTask(res.task);
-                          if (res.canvasGraph && Array.isArray(res.canvasGraph.nodes) && res.canvasGraph.nodes.length > 0) {
+                          if (res.canvasGraph && Array.isArray(res.canvasGraph.nodes)) {
                             const rNodes = (res.canvasGraph.nodes as CanvasNode[]).map((n) => ({ ...n, loading: false }));
                             const rEdges = Array.isArray(res.canvasGraph.edges) ? (res.canvasGraph.edges as CanvasEdge[]) : [];
                             const rSections = Array.isArray(res.canvasGraph.stageSections)
                               ? (res.canvasGraph.stageSections as typeof stageSections)
                               : [];
                             skipNextCloudSaveRef.current = true;
-                            localSavedAtRef.current = res.canvasUpdatedAt || Date.now();
+                            serverVersionRef.current = res.canvasUpdatedAt;
+                            syncedGraphRef.current = { nodes: rNodes, edges: rEdges, sections: rSections };
                             setNodes(rNodes);
                             setEdges(rEdges);
                             setStageSections(rSections);
                             try {
-                              localStorage.setItem(storageKey, JSON.stringify({ nodes: rNodes, edges: rEdges, savedAt: localSavedAtRef.current }));
+                              localStorage.setItem(storageKey, JSON.stringify({ nodes: rNodes, edges: rEdges, canvasUpdatedAt: serverVersionRef.current }));
                               localStorage.setItem(`${storageKey}__sections`, JSON.stringify(rSections));
                             } catch { /* ignore */ }
                             onNotify('已完整回滚至该历史快照（含画布排布、泳道与文字卡）');
@@ -6069,6 +6117,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               setNodes((prev) => [
                 ...prev,
                 {
+                  ...nodeAuthor,
                   id: nid,
                   type: 'image',
                   role: 'multiview',
@@ -6162,6 +6211,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               setNodes((prev) => [
                 ...prev,
                 {
+                  ...nodeAuthor,
                   id: nid,
                   type: 'image',
                   role: 'lineart',
@@ -6244,6 +6294,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       setNodes((prev) => [
                         ...prev,
                         {
+                          ...nodeAuthor,
                           id: nid,
                           type: 'image',
                           role: 'concept',

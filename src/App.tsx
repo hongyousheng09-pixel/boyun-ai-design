@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   FolderKanban,
   Wand2,
@@ -25,6 +25,7 @@ import type {
   TaskStatus,
   UserRole,
 } from './types';
+import { isTaskMember } from './types';
 import { api, clearAuthToken, getAuthToken, type AiCallLogRecord, type RuntimeMetrics } from './api';
 import { LoginView } from './components/LoginView';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -100,6 +101,7 @@ export function App() {
   }, [activeTab, workbenchViewMode, activeStage, activeTaskId]);
 
   const [knowledge, setKnowledge] = useState<KnowledgeAsset[]>([]);
+  const [pendingCount, setPendingCount] = useState(0);
   const [totalKnowledgeCount, setTotalKnowledgeCount] = useState<number>(0);
   const [models, setModels] = useState<AIModelConfig[]>([]);
   const [routingRules, setRoutingRules] = useState<StageRoutingRule[]>([]);
@@ -113,6 +115,7 @@ export function App() {
     setDesigners(data.employees);
     setTasks(data.tasks);
     setKnowledge(data.knowledge);
+    setPendingCount(data.pendingCount);
     setTotalKnowledgeCount(data.totalKnowledgeCount);
     setModels(data.models);
     if (data.routingRules) setRoutingRules(data.routingRules);
@@ -201,13 +204,14 @@ export function App() {
     notify(`已建档入库并派发给 ${designer?.name ?? '设计师'}：${newTask.title}`);
   };
 
-  const handleReassignTask = (taskId: string, newDesignerId: string) => {
-    const designer = designers.find((d) => d.id === newDesignerId);
-    setTasks((prev) =>
-      prev.map((t) => (t.id === taskId ? { ...t, assigneeId: newDesignerId } : t))
-    );
-    api.reassignTask(taskId, newDesignerId).catch((err) => notify(`转派失败：${err.message}`));
-    notify(`任务已转派给 ${designer?.name}（${designer?.group}）`);
+  const handleReassignTask = async (taskId: string, assigneeId: string, collaboratorIds: string[]) => {
+    try {
+      const { task } = await api.reassignTask(taskId, assigneeId, collaboratorIds);
+      setTasks((prev) => prev.map((t) => t.id === taskId ? task : t));
+      notify('已更新项目负责人和协作者');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '项目转派失败');
+    }
   };
 
   const handleUpdateTaskStatus = (taskId: string, status: TaskStatus) => {
@@ -336,16 +340,14 @@ export function App() {
   const visibleTasks =
     role === 'lead' || role === 'reviewer'
       ? tasks
-      : tasks.filter((t) => t.assigneeId === currentDesignerId);
+      : tasks.filter((t) => isTaskMember(t, currentDesignerId));
 
   // Knowledge Base role-based isolation:
   // Lead sees all enterprise/department/restricted assets;
   // Designer sees enterprise + own department + restricted assets of museums they are assigned to + own personal drafts
-  const myMuseums = new Set(
-    tasks.filter((t) => t.assigneeId === currentDesignerId).map((t) => t.museum)
-  );
-  const visibleKnowledge =
-    role === 'lead'
+  const visibleKnowledge = useMemo(() => {
+    const myMuseums = new Set(tasks.filter((t) => isTaskMember(t, currentDesignerId)).map((t) => t.museum));
+    return role === 'lead'
       ? knowledge
       : role === 'reviewer'
         ? knowledge.filter((k) => k.scope !== 'personal')
@@ -355,6 +357,7 @@ export function App() {
             if (k.scope === 'restricted') return myMuseums.has(k.museum) || k.author === currentDesigner.name;
             return k.author === currentDesigner.name;
           });
+  }, [knowledge, role, tasks, currentDesignerId, currentDesigner]);
 
   const safeActiveTaskId = visibleTasks.some((t) => t.id === activeTaskId)
     ? activeTaskId
@@ -485,6 +488,12 @@ export function App() {
                       {item.icon}
                     </span>
                     {item.label}
+                    {item.id === 'knowledge' && role === 'lead' && pendingCount > 0 && (
+                      <span aria-label={`待审核 ${pendingCount} 条`} title={`待审核 ${pendingCount} 条`}
+                        className="rounded-full bg-red-600 px-1.5 text-[10px] leading-4 text-white">
+                        {pendingCount}
+                      </span>
+                    )}
                   </span>
                   {item.badge !== undefined && (
                     <span
@@ -733,6 +742,8 @@ export function App() {
         {activeTab === 'knowledge' && (
           <KnowledgeBaseView
             assets={visibleKnowledge}
+            pendingCount={pendingCount}
+            onPendingCount={setPendingCount}
             totalAssetCount={totalKnowledgeCount || knowledge.length}
             currentRole={role}
             currentDesignerName={currentDesigner.name}
@@ -767,12 +778,17 @@ export function App() {
             onApproveAsset={async (assetId) => {
               try {
                 const res = await api.approveKnowledge(assetId);
+                setPendingCount(res.pendingCount);
                 if (res?.asset) {
-                  setKnowledge((prev) => prev.map((k) => (k.id === res.asset.id ? res.asset : k)));
+                  setKnowledge((prev) => prev.some((k) => k.id === assetId)
+                    ? prev.map((k) => k.id === assetId ? res.asset : k)
+                    : [res.asset, ...prev]);
                 }
                 notify('已确认发布至全员共享知识库');
+                return true;
               } catch (err) {
                 notify(err instanceof Error ? `批准失败：${err.message}` : '批准失败');
+                return false;
               }
             }}
             onDeleteAsset={(assetId) => {

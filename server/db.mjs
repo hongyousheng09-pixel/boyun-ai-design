@@ -57,6 +57,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY,
     assignee_id TEXT NOT NULL,
+    collaborator_ids TEXT NOT NULL DEFAULT '[]',
     status TEXT NOT NULL DEFAULT 'pending',
     stage TEXT NOT NULL DEFAULT 'lineart',
     payload_json TEXT NOT NULL,
@@ -252,6 +253,10 @@ function migrateTaskCanvasColumns() {
 }
 
 migrateTaskCanvasColumns();
+
+if (!db.prepare('PRAGMA table_info(tasks)').all().some((c) => c.name === 'collaborator_ids')) {
+  db.exec("ALTER TABLE tasks ADD COLUMN collaborator_ids TEXT NOT NULL DEFAULT '[]'");
+}
 
 // Upgrade untouched legacy default seed modelVersion values to current 2026 flagship IDs
 function migrateLegacySeedVersions() {

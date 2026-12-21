@@ -107,6 +107,8 @@ export interface PilotDesigner {
 }
 
 export interface ConceptVariant {
+  authorId?: string;
+  authorName?: string;
   demoLayers?: { base: string; motif: string; scale: number };
   id: string;
   title: string;
@@ -215,6 +217,10 @@ export interface SampleRecord {
   createdAt: string;
 }
 
+export function isTaskMember(task: DesignTask, userId: string) {
+  return task.assigneeId === userId || !!task.collaboratorIds?.includes(userId);
+}
+
 export interface DesignTask {
   id: string;
   code: string;
@@ -251,6 +257,7 @@ export interface DesignTask {
   proofingSpec?: ProofingSpec;
   sampleRecords?: SampleRecord[];
   assigneeId: string;
+  collaboratorIds?: string[];
   dispatchedBy: string;
   dispatchedAt: string;
   dueDate: string;

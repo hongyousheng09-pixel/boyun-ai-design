@@ -7,6 +7,7 @@ interface DetectedPart {
   id: string;
   name: string;
   kind: 'object' | 'detail';
+  manual?: boolean;
   box: { x: number; y: number; w: number; h: number };
 }
 
@@ -32,6 +33,23 @@ interface PointEditModalProps {
 }
 
 const CACHE_KEY = 'boyun_detected_parts_cache';
+
+type ImagePoint = { x: number; y: number };
+
+function imagePoint(e: React.MouseEvent<HTMLDivElement>): ImagePoint {
+  const rect = e.currentTarget.getBoundingClientRect();
+  return {
+    x: Math.max(0, Math.min(100, (e.clientX - rect.left) * 100 / rect.width)),
+    y: Math.max(0, Math.min(100, (e.clientY - rect.top) * 100 / rect.height)),
+  };
+}
+
+function boxBetween(start: ImagePoint, end: ImagePoint): DetectedPart['box'] {
+  return {
+    x: Math.min(start.x, end.x), y: Math.min(start.y, end.y),
+    w: Math.abs(start.x - end.x), h: Math.abs(start.y - end.y),
+  };
+}
 
 function loadCachedParts(url: string): DetectedPart[] {
   try {
@@ -70,7 +88,21 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
   onAiCallCompleted,
 }) => {
   const [parts, setParts] = useState<DetectedPart[]>(() => loadCachedParts(sourceImageUrl));
-  const [selectedPart, setSelectedPart] = useState<DetectedPart | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedPart = parts.find((p) => p.id === selectedId);
+  const [mode, setMode] = useState<'point' | 'box'>('point');
+  const boxDrag = useRef<{ pointerId: number; start: ImagePoint } | null>(null);
+  const [draftBox, setDraftBox] = useState<DetectedPart['box'] | null>(null);
+  const selectionVersion = useRef(0);
+  useEffect(() => {
+    if (parts.length) saveCachedParts(sourceImageUrl, parts);
+  }, [parts, sourceImageUrl]);
+  useEffect(() => () => { selectionVersion.current++; }, []);
+
+  const selectPart = (id: string) => {
+    selectionVersion.current++;
+    setSelectedId(id);
+  };
   const [detecting, setDetecting] = useState(false);
   const [clickProbe, setClickProbe] = useState<{ x: number; y: number } | null>(null);
   const [instruction, setInstruction] = useState(initialInstruction);
@@ -127,7 +159,7 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
         onClose();
         return;
       }
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (boxDrag.current || tag === 'INPUT' || tag === 'TEXTAREA') return;
       if (e.key === '+' || e.key === '=') {
         e.preventDefault();
         setZoom((z) => clampZoom(z + 0.35));
@@ -153,10 +185,8 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
       suppressNextClickRef.current = false;
       return;
     }
-    if (detecting) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const xPct = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
-    const yPct = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100));
+    if (mode !== 'point' || detecting) return;
+    const { x: xPct, y: yPct } = imagePoint(e);
 
     // Check cached parts first (0 API calls!)
     if (parts.length > 0) {
@@ -164,13 +194,14 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
         .filter((p) => xPct >= p.box.x - 1.5 && xPct <= p.box.x + p.box.w + 1.5 && yPct >= p.box.y - 1.5 && yPct <= p.box.y + p.box.h + 1.5)
         .sort((a, b) => a.box.w * a.box.h - b.box.w * b.box.h);
       if (hits.length > 0) {
-        setSelectedPart(hits[0]);
+        selectPart(hits[0].id);
         return;
       }
     }
 
     setClickProbe({ x: xPct, y: yPct });
     setDetecting(true);
+    const version = ++selectionVersion.current;
     try {
       const res = await api.aiDetectParts({
         taskId,
@@ -180,19 +211,44 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
         modelVersion,
       });
       onAiCallCompleted?.();
-      if (res.parts?.length) {
-        setParts(res.parts);
-        saveCachedParts(sourceImageUrl, res.parts);
+      if (version === selectionVersion.current && res.parts?.length) {
+        setParts((prev) => [...res.parts, ...prev.filter((p) => p.manual)]);
         const picked = res.clickedPart || res.parts[0];
-        setSelectedPart(picked);
+        selectPart(picked.id);
         onNotify(`已自动识别并选中「${picked.name}」（全图共 ${res.parts.length} 个独立器物，已缓存免重复识别）`);
       }
     } catch (err) {
-      onNotify(err instanceof Error ? `识别失败：${err.message}` : '识别失败');
+      if (version === selectionVersion.current) onNotify(err instanceof Error ? `识别失败：${err.message}` : '识别失败');
     } finally {
       setDetecting(false);
       setClickProbe(null);
     }
+  };
+
+  const finishBox = async (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = boxDrag.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const box = boxBetween(drag.start, imagePoint(e));
+    boxDrag.current = null;
+    setDraftBox(null);
+    if (box.w < 2 || box.h < 2) return;
+
+    const id = `region-${Date.now()}-${selectionVersion.current}`;
+    setParts((prev) => [...prev, { id, name: '框选区域', kind: 'detail', manual: true, box }]);
+    selectPart(id);
+    const version = selectionVersion.current;
+    try {
+      const res = await api.aiDetectParts({ taskId, imageUrl: sourceImageUrl, regionBox: box, modelId, modelVersion });
+      onAiCallCompleted?.();
+      const name = res.parts?.[0]?.name?.trim();
+      if (name) {
+        setParts((prev) => prev.map((p) => p.id === id ? { ...p, name } : p));
+        return;
+      }
+    } catch {
+      // The manual part is already available for editing, even without a vision provider.
+    }
+    if (version === selectionVersion.current) onNotify('未能识别局部名称，已保留框选区域，可直接精修');
   };
 
   const handleRunEdit = () => {
@@ -235,10 +291,26 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
               指哪改哪 · AI 自动识物局部精修
             </span>
             <span className="text-xs text-[#6B7280] truncate hidden sm:inline">
-              滚轮缩放细节 · 拖拽平移 · 单击选中器物
+              滚轮缩放 · 点选时拖拽平移 · 框选局部
             </span>
           </div>
           <div className="flex items-center gap-1 shrink-0">
+            <div role="group" aria-label="选区模式" className="flex gap-0.5 rounded-lg bg-[#F4F3EF] p-0.5">
+              {(['point', 'box'] as const).map((value) => (
+                <button key={value} type="button" aria-pressed={mode === value}
+                  title={value === 'box' ? '拖动框选任意局部区域' : '单击识别器物，拖拽平移'}
+                  onClick={() => {
+                    if (value === mode) return;
+                    selectionVersion.current++;
+                    boxDrag.current = null;
+                    setDraftBox(null);
+                    setMode(value);
+                  }}
+                  className={`rounded px-2 py-1 text-xs ${mode === value ? 'bg-white font-semibold text-[#1D4ED8] shadow-sm' : 'text-[#545956]'}`}>
+                  {value === 'point' ? '点选' : '框选'}
+                </button>
+              ))}
+            </div>
             <div className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-lg bg-[#F4F3EF] border border-black/[0.08]">
               <button
                 type="button"
@@ -300,7 +372,7 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
                 <button
                   key={p.id}
                   type="button"
-                  onClick={() => setSelectedPart(p)}
+                  onClick={() => selectPart(p.id)}
                   className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium cursor-pointer shrink-0 transition-all ${
                     active ? 'bg-[#2563EB] text-white shadow-xs' : 'bg-white text-[#1D4ED8] border border-[#2563EB]/25 hover:bg-[#DBEAFE]'
                   }`}
@@ -318,9 +390,11 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
           onWheel={(e) => {
             e.preventDefault();
             e.stopPropagation();
+            if (boxDrag.current) return;
             zoomAtPoint(zoom * (e.deltaY < 0 ? 1.18 : 1 / 1.18), e.clientX, e.clientY);
           }}
           onPointerDown={(e) => {
+            if (mode === 'box') return;
             if (e.button !== 0 && e.button !== 1) return;
             dragRef.current = {
               startX: e.clientX,
@@ -363,7 +437,26 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
         >
           <div
             onClick={(e) => void handleImageClick(e)}
+            onPointerDown={(e) => {
+              if (mode !== 'box' || !e.isPrimary || e.button !== 0) return;
+              const start = imagePoint(e);
+              boxDrag.current = { start, pointerId: e.pointerId };
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setDraftBox(boxBetween(start, start));
+            }}
+            onPointerMove={(e) => {
+              const drag = boxDrag.current;
+              if (drag?.pointerId === e.pointerId) setDraftBox(boxBetween(drag.start, imagePoint(e)));
+            }}
+            onPointerUp={(e) => void finishBox(e)}
+            onLostPointerCapture={(e) => {
+              if (boxDrag.current?.pointerId === e.pointerId) {
+                boxDrag.current = null;
+                setDraftBox(null);
+              }
+            }}
             style={{
+              touchAction: mode === 'box' ? 'none' : undefined,
               transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
               transformOrigin: 'center center',
             }}
@@ -385,7 +478,7 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
                   onClick={(e) => {
                     if (suppressNextClickRef.current) return;
                     e.stopPropagation();
-                    setSelectedPart(p);
+                    selectPart(p.id);
                   }}
                   style={{
                     left: `${p.box.x}%`,
@@ -393,7 +486,7 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
                     width: `${p.box.w}%`,
                     height: `${p.box.h}%`,
                   }}
-                  className={`absolute rounded-lg transition-all cursor-pointer ${
+                  className={`absolute rounded-lg transition-all cursor-pointer ${mode === 'box' ? 'pointer-events-none' : ''} ${
                     isSel
                       ? 'border-2 border-[#2563EB] bg-[#2563EB]/12 shadow-[0_0_0_2px_rgba(255,255,255,0.85)]'
                       : 'border border-dashed border-[#2563EB]/45 hover:border-[#2563EB] hover:bg-[#2563EB]/8'
@@ -410,7 +503,11 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
               );
             })}
 
-            {detecting && clickProbe && (
+            {draftBox && (
+              <div aria-hidden="true" className="absolute pointer-events-none border-2 border-blue-600 bg-blue-500/20"
+                style={{ left: `${draftBox.x}%`, top: `${draftBox.y}%`, width: `${draftBox.w}%`, height: `${draftBox.h}%` }} />
+            )}
+            {mode === 'point' && detecting && clickProbe && (
               <div
                 style={{ left: `${clickProbe.x}%`, top: `${clickProbe.y}%` }}
                 className="absolute -translate-x-1/2 -translate-y-1/2 px-3 py-1.5 rounded-full bg-black/80 text-white text-xs flex items-center gap-1.5 shadow-lg pointer-events-none"
@@ -424,7 +521,7 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
           {zoom > 1.05 && (
             <div className="absolute bottom-3 right-3 px-2.5 py-1 rounded-full bg-black/65 text-white text-[11px] flex items-center gap-1.5 pointer-events-none backdrop-blur-xs">
               <Move className="w-3 h-3" />
-              拖动画面可平移 · 滚轮缩放 ({Math.round(zoom * 100)}%)
+              {mode === 'box' ? '拖动框选局部' : '拖动画面可平移'} · 滚轮缩放 ({Math.round(zoom * 100)}%)
             </div>
           )}
         </div>
@@ -433,7 +530,7 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
         <div className="p-4 bg-white border-t border-black/[0.08] space-y-2.5">
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
             <span className="px-2 py-0.5 rounded-md bg-[#EFF6FF] text-[#1D4ED8] font-semibold">
-              当前目标：{selectedPart ? selectedPart.name : '整图 / 点击上方画面选中具体器物'}
+              当前目标：{selectedPart?.name || (mode === 'box' ? '整图 / 拖动框选局部' : '整图 / 点击上方画面选中具体器物')}
             </span>
             {['改汝窑天青釉', '描金纹样更立体', '材质改古法鎏金', '背景调更干净柔光'].map((chip) => (
               <button
@@ -458,7 +555,7 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
               placeholder={
                 selectedPart
                   ? `描述把「${selectedPart.name}」怎么改（如：改成古法鎏金青铜 / 换成釉里红花纹）...`
-                  : '先点击上方画面选中具体器物，再输入修改要求（如：把主器改成古法鎏金）...'
+                  : '先点选器物或框选局部，再输入修改要求（如：把青珠改成古法鎏金）...'
               }
               className="flex-1 h-10 px-3.5 rounded-xl border border-black/15 text-sm outline-none focus:border-[#2563EB]"
             />

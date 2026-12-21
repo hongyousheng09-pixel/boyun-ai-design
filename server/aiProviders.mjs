@@ -620,6 +620,7 @@ export async function executeLiveVisionDetectLayers({
   mimeType = 'image/jpeg',
   instruction = '',
   clickPoint = null,
+  regionBox,
 }) {
   if (!resolved?.activeKey || !imageBuffer) return null;
   const { endpoint, activeKey, modelVersion, timeoutSec } = resolved;
@@ -636,8 +637,14 @@ export async function executeLiveVisionDetectLayers({
       ? `【最关键任务】设计师刚刚用鼠标精准点击了画面坐标 (x=${Math.round(clickPoint.x)}, y=${Math.round(clickPoint.y)})（0~1000 归一化坐标，左上角为 0,0）。请首先准确判断设计师点击处是什么具体器物/部件（例如「提梁鎏金龙纹茶壶」「左侧茶叶罐」「右侧公道杯」「龙形陶塑摆件」「品茗杯」等），将其放在 objects 数组第 0 位，并把 clickedIndex 设为 0！同时顺带把画面里其余独立器物也一并列出在后面，方便设计师下次直接点选。\n`
       : '';
 
-  const promptText =
-    `你是专业的 Photoshop 图像智能选区（Object Selection）视觉引擎。请仔细观察这张文创设计图，识别画面中的独立前景器物与主要部件（不包含纯背景/桌面）。\n` +
+  const regionCoords = regionBox && [regionBox.x, regionBox.y, regionBox.x + regionBox.w, regionBox.y + regionBox.h]
+    .map((v) => Math.round(v * 10));
+  const promptText = regionCoords
+    ? `设计师已框选指定区域 [${regionCoords}]（左上为原点，0~1000 归一化坐标 [x1,y1,x2,y2]）。` +
+      `请只识别这个框内的物体或部件，用精准的中文名（3~14字）描述该局部。若圈住耳坠上的一颗珠子，应命名这颗珠子。\n` +
+      `只返回一个 JSON 对象，将该部件放在 objects[0]，原样使用给定坐标：` +
+      `{"clickedIndex":0,"objects":[{"name":"局部名称","kind":"detail","box":[${regionCoords}]}]}`
+    : `你是专业的 Photoshop 图像智能选区（Object Selection）视觉引擎。请仔细观察这张文创设计图，识别画面中的独立前景器物与主要部件（不包含纯背景/桌面）。\n` +
     clickHint +
     (instruction ? `设计师额外要求：${instruction}\n` : '') +
     `规则：\n` +

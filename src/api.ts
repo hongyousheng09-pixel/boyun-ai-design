@@ -57,7 +57,7 @@ async function apiFetch<T = unknown>(
     if (res.status === 401 && !url.includes('/api/auth/login')) {
       clearAuthToken();
     }
-    throw new Error(data?.error || `请求失败（HTTP ${res.status}）`);
+    throw Object.assign(new Error(data?.error || `请求失败（HTTP ${res.status}）`), { status: res.status });
   }
   return data as T;
 }
@@ -121,6 +121,7 @@ export interface BootstrapResponse {
   tasks: DesignTask[];
   knowledge: KnowledgeAsset[];
   totalKnowledgeCount: number;
+  pendingCount: number;
   models: AIModelConfig[];
   routingRules?: import('./types').StageRoutingRule[];
   callLogs: AiCallLogRecord[];
@@ -189,10 +190,10 @@ export const api = {
       body: JSON.stringify(task),
     }),
 
-  reassignTask: (taskId: string, assigneeId: string) =>
+  reassignTask: (taskId: string, assigneeId: string, collaboratorIds: string[]) =>
     apiFetch<{ task: DesignTask }>(`/api/tasks/${encodeURIComponent(taskId)}/reassign`, {
       method: 'POST',
-      body: JSON.stringify({ assigneeId }),
+      body: JSON.stringify({ assigneeId, collaboratorIds }),
     }),
 
   deleteTask: (taskId: string) =>
@@ -237,7 +238,7 @@ export const api = {
 
   saveTaskCanvas: (
     taskId: string,
-    payload: { nodes: unknown[]; edges: unknown[]; stageSections?: unknown[]; savedAt: number }
+    payload: { nodes: unknown[]; edges: unknown[]; stageSections?: unknown[]; canvasUpdatedAt: number }
   ) =>
     apiFetch<{ ok: boolean; savedAt: number }>(`/api/tasks/${encodeURIComponent(taskId)}/canvas`, {
       method: 'PUT',
@@ -270,7 +271,7 @@ export const api = {
     apiFetch<{
       task: DesignTask;
       canvasGraph?: { nodes: unknown[]; edges: unknown[]; stageSections?: unknown[]; savedAt?: number } | null;
-      canvasUpdatedAt?: number;
+      canvasUpdatedAt: number;
     }>(`/api/tasks/${encodeURIComponent(taskId)}/snapshots/${snapId}/rollback`, { method: 'POST' }),
 
   clearSampleData: () =>
@@ -281,6 +282,7 @@ export const api = {
   // Knowledge
   searchKnowledge: (params?: {
     q?: string;
+    review?: string;
     type?: string;
     museum?: string;
     category?: string;
@@ -295,7 +297,7 @@ export const api = {
       }
     }
     const qs = sp.toString();
-    return apiFetch<{ assets: KnowledgeAsset[]; totalCount: number; matchedCount: number }>(
+    return apiFetch<{ assets: KnowledgeAsset[]; totalCount: number; matchedCount: number; pendingCount: number }>(
       `/api/knowledge${qs ? `?${qs}` : ''}`
     );
   },
@@ -313,7 +315,7 @@ export const api = {
     }),
 
   approveKnowledge: (id: string) =>
-    apiFetch<{ asset: KnowledgeAsset }>(`/api/knowledge/${encodeURIComponent(id)}/approve`, {
+    apiFetch<{ asset: KnowledgeAsset; pendingCount: number }>(`/api/knowledge/${encodeURIComponent(id)}/approve`, {
       method: 'POST',
     }),
 
@@ -570,6 +572,7 @@ export const api = {
     imageUrl: string;
     instruction?: string;
     clickPoint?: { x: number; y: number } | null;
+    regionBox?: { x: number; y: number; w: number; h: number };
     modelId?: ModelId;
     modelVersion?: string;
   }) =>

@@ -265,8 +265,18 @@ function getFullMetrics() {
 const VALID_TASK_STATUSES = new Set(['pending', 'in_progress', 'completed']);
 const VALID_TASK_STAGES = new Set(['lineart', 'concept', 'deepen', 'archive']);
 
+const TASK_MEMBER_SQL = '(assignee_id = ? OR EXISTS (SELECT 1 FROM json_each(collaborator_ids) WHERE value = ?))';
+
+function listVisibleTasks(user) {
+  const allTasks = user.role === 'lead' || user.role === 'reviewer';
+  const rows = db.prepare(`SELECT payload_json FROM tasks WHERE deleted_at IS NULL
+    ${allTasks ? '' : 'AND ' + TASK_MEMBER_SQL} ORDER BY updated_at DESC, rowid ASC`)
+    .all(...(allTasks ? [] : [user.id, user.id]));
+  return rows.map((row) => JSON.parse(row.payload_json));
+}
+
 function getMyMuseums(userId) {
-  const rows = db.prepare('SELECT payload_json FROM tasks WHERE assignee_id = ? AND deleted_at IS NULL').all(userId);
+  const rows = db.prepare(`SELECT payload_json FROM tasks WHERE deleted_at IS NULL AND ${TASK_MEMBER_SQL}`).all(userId, userId);
   const set = new Set();
   for (const r of rows) {
     try {
@@ -277,6 +287,11 @@ function getMyMuseums(userId) {
     }
   }
   return set;
+}
+
+function countPendingReviews(user) {
+  if (user.role !== 'lead') return 0;
+  return db.prepare("SELECT count(*) AS n FROM knowledge_assets WHERE json_type(payload_json, '$.pendingEnterpriseReview') = 'true'").get().n;
 }
 
 function canAccessKnowledge(user, asset, myMuseums) {
@@ -296,10 +311,17 @@ function assertTaskAccess(req, taskRow, allowReviewerRead = true) {
   if (!taskRow) return null;
   if (req.user.role === 'lead') return null;
   if (allowReviewerRead && req.user.role === 'reviewer') return null;
-  if (taskRow.assignee_id !== req.user.id) {
+  if (taskRow.assignee_id !== req.user.id && !JSON.parse(taskRow.collaborator_ids).includes(req.user.id)) {
     return '无权限访问或修改他人负责的项目';
   }
   return null;
+}
+
+// Model calls can complete after a colleague edits or reassigns the project.
+function latestTaskForResult(req, taskId) {
+  const row = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(taskId);
+  if (!row || assertTaskAccess(req, row)) return null;
+  return JSON.parse(row.payload_json);
 }
 
 function enforceModelEnabledAndQuota(req, resolved) {
@@ -531,17 +553,9 @@ function getStageRouting() {
 app.get('/api/bootstrap', requireAuth, (req, res) => {
   setSessionCookie(res, req.authToken, 7 * 24 * 60 * 60);
   const isLead = req.user.role === 'lead';
-  const canViewAllTasks = isLead || req.user.role === 'reviewer';
   const groupRows = db.prepare('SELECT name FROM groups ORDER BY rowid ASC').all();
   const userRows = db.prepare('SELECT * FROM users ORDER BY rowid ASC').all();
-  const taskRows = canViewAllTasks
-    ? db.prepare('SELECT payload_json FROM tasks WHERE deleted_at IS NULL ORDER BY updated_at DESC, rowid ASC').all()
-    : db
-        .prepare(
-          'SELECT payload_json FROM tasks WHERE assignee_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC, rowid ASC'
-        )
-        .all(req.user.id);
-  const parsedTasks = taskRows.map((r) => JSON.parse(r.payload_json));
+  const parsedTasks = listVisibleTasks(req.user);
   const myMuseums = new Set(parsedTasks.map((t) => t.museum));
 
   const kbRows = db.prepare('SELECT payload_json FROM knowledge_assets ORDER BY rowid DESC').all();
@@ -593,6 +607,7 @@ app.get('/api/bootstrap', requireAuth, (req, res) => {
     tasks: parsedTasks,
     knowledge: visibleKb,
     totalKnowledgeCount: allKb.length,
+    pendingCount: countPendingReviews(req.user),
     models: listModelsForUser(req.user.id, req.user.role),
     routingRules: getStageRouting(),
     callLogs: logs,
@@ -735,13 +750,7 @@ function inferSnapshotAction(prevPayload, nextBody) {
 
 // ==================== TASKS CRUD (WITH RBAC, RECYCLE BIN & SNAPSHOTS) ====================
 app.get('/api/tasks', requireAuth, (req, res) => {
-  const rows =
-    req.user.role === 'lead' || req.user.role === 'reviewer'
-      ? db.prepare('SELECT payload_json FROM tasks WHERE deleted_at IS NULL ORDER BY updated_at DESC, rowid ASC').all()
-      : db
-          .prepare('SELECT payload_json FROM tasks WHERE assignee_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC, rowid ASC')
-          .all(req.user.id);
-  res.json({ tasks: rows.map((r) => JSON.parse(r.payload_json)) });
+  res.json({ tasks: listVisibleTasks(req.user) });
 });
 
 // Recycle Bin: list soft-deleted projects (Lead only)
@@ -786,7 +795,7 @@ app.delete('/api/tasks/:id/permanent', requireAuth, requireLead, (req, res) => {
 // List automatic version snapshots for a task
 // Cross-device Freeform Canvas Graph Sync (nodes, edges, stageSections, proofing/narrative text cards)
 app.get('/api/tasks/:id/canvas', requireAuth, (req, res) => {
-  const existing = db.prepare('SELECT id, assignee_id, canvas_graph_json, canvas_updated_at FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
+  const existing = db.prepare('SELECT id, assignee_id, collaborator_ids, canvas_graph_json, canvas_updated_at FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '项目不存在' });
   const accessErr = assertTaskAccess(req, existing);
   if (accessErr) return res.status(403).json({ error: accessErr });
@@ -804,19 +813,24 @@ app.get('/api/tasks/:id/canvas', requireAuth, (req, res) => {
 });
 
 app.put('/api/tasks/:id/canvas', requireAuth, (req, res) => {
-  const existing = db.prepare('SELECT id, assignee_id, canvas_graph_json, canvas_updated_at FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
+  const existing = db.prepare('SELECT id, assignee_id, collaborator_ids, canvas_graph_json, canvas_updated_at FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '项目不存在' });
   const accessErr = assertTaskAccess(req, existing);
   if (accessErr) return res.status(403).json({ error: accessErr });
 
   const body = req.body || {};
   const rawNodes = Array.isArray(body.nodes) ? body.nodes : [];
-  const savedAt = Number(body.savedAt) || Date.now();
+  const conflict = () => res.status(409).json({ error: '画布已被他人更新，请刷新' });
+  if (body.canvasUpdatedAt !== existing.canvas_updated_at) return conflict();
+  const savedAt = Math.max(Date.now(), existing.canvas_updated_at + 1);
+  const saveGraph = (graph) => db.prepare(
+    "UPDATE tasks SET canvas_graph_json = ?, canvas_updated_at = ?, updated_at = datetime('now', 'localtime') WHERE id = ? AND canvas_updated_at = ?"
+  ).run(graph, savedAt, req.params.id, body.canvasUpdatedAt).changes > 0;
 
   // Reviewers may ONLY update pins on existing nodes; layout/images/prompts/edges remain untouched!
   if (req.user.role === 'reviewer') {
     if (!existing.canvas_graph_json) {
-      return res.json({ ok: true, savedAt: existing.canvas_updated_at || savedAt });
+      return res.json({ ok: true, savedAt: existing.canvas_updated_at });
     }
     try {
       const currentGraph = JSON.parse(existing.canvas_graph_json);
@@ -829,11 +843,7 @@ app.put('/api/tasks/:id/canvas', requireAuth, (req, res) => {
         incomingPinsById.has(n.id) ? { ...n, pins: incomingPinsById.get(n.id) } : n
       );
       const nextPayload = JSON.stringify({ ...currentGraph, nodes: mergedNodes, savedAt });
-      db.prepare("UPDATE tasks SET canvas_graph_json = ?, canvas_updated_at = ?, updated_at = datetime('now', 'localtime') WHERE id = ?").run(
-        nextPayload,
-        savedAt,
-        req.params.id
-      );
+      if (!saveGraph(nextPayload)) return conflict();
       return res.json({ ok: true, savedAt });
     } catch {
       return res.status(500).json({ error: '审核批注同步失败' });
@@ -857,18 +867,14 @@ app.put('/api/tasks/:id/canvas', requireAuth, (req, res) => {
     stageSections: rawSections.slice(0, 12),
     savedAt,
   });
-  db.prepare("UPDATE tasks SET canvas_graph_json = ?, canvas_updated_at = ?, updated_at = datetime('now', 'localtime') WHERE id = ?").run(
-    payload,
-    savedAt,
-    req.params.id
-  );
+  if (!saveGraph(payload)) return conflict();
   res.json({ ok: true, savedAt });
 });
 
 app.get('/api/tasks/:id/snapshots', requireAuth, (req, res) => {
   const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '项目不存在' });
-  if (req.user.role !== 'lead' && req.user.role !== 'reviewer' && existing.assignee_id !== req.user.id) {
+  if (assertTaskAccess(req, existing)) {
     return res.status(403).json({ error: '无权限查看他人项目快照' });
   }
   const rows = db
@@ -892,7 +898,7 @@ app.get('/api/tasks/:id/snapshots', requireAuth, (req, res) => {
 app.post('/api/tasks/:id/snapshots', requireAuth, requireNonReviewer, (req, res) => {
   const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '项目不存在' });
-  if (req.user.role !== 'lead' && existing.assignee_id !== req.user.id) {
+  if (assertTaskAccess(req, existing, false)) {
     return res.status(403).json({ error: '无权限为他人项目保存快照' });
   }
   const label = String(req.body?.actionLabel || '手动保存画布快照').trim().slice(0, 60) || '手动保存画布快照';
@@ -909,7 +915,7 @@ app.post('/api/tasks/:id/snapshots', requireAuth, requireNonReviewer, (req, res)
 app.post('/api/tasks/:id/snapshots/:snapId/rollback', requireAuth, requireNonReviewer, (req, res) => {
   const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '项目不存在' });
-  if (req.user.role !== 'lead' && existing.assignee_id !== req.user.id) {
+  if (assertTaskAccess(req, existing, false)) {
     return res.status(403).json({ error: '无权限回滚他人项目' });
   }
   const snap = db
@@ -923,6 +929,8 @@ app.post('/api/tasks/:id/snapshots/:snapId/rollback', requireAuth, requireNonRev
   const restoredPayload = JSON.parse(snap.payload_json);
   const nextTask = {
     ...restoredPayload,
+    assigneeId: existing.assignee_id,
+    collaboratorIds: JSON.parse(existing.collaborator_ids),
     id: req.params.id,
     _rev: Number(currentPayload._rev || 0) + 1,
     _lastUpdatedBy: req.user.id,
@@ -930,7 +938,7 @@ app.post('/api/tasks/:id/snapshots/:snapId/rollback', requireAuth, requireNonRev
   const nextStatus = VALID_TASK_STATUSES.has(nextTask.status) ? nextTask.status : existing.status;
   const nextStage = VALID_TASK_STAGES.has(nextTask.stage) ? nextTask.stage : existing.stage;
   let restoredCanvasGraph = null;
-  const canvasUpdatedAt = Date.now();
+  const canvasUpdatedAt = Math.max(Date.now(), existing.canvas_updated_at + 1);
   if (snap.canvas_graph_json && snap.canvas_graph_json.length > 2) {
     try {
       restoredCanvasGraph = JSON.parse(snap.canvas_graph_json);
@@ -958,6 +966,15 @@ app.post('/api/tasks/:id/snapshots/:snapId/rollback', requireAuth, requireNonRev
   res.json({ task: nextTask, canvasGraph: restoredCanvasGraph, canvasUpdatedAt: restoredCanvasGraph ? canvasUpdatedAt : 0 });
 });
 
+// Omitted collaboratorIds retain membership for older clients. Only active designers can be added.
+function normalizeCollaborators(ids, assigneeId, existingIds = []) {
+  if (ids === undefined) return existingIds.filter((id) => id !== assigneeId);
+  if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string')) return null;
+  const unique = [...new Set(ids)].filter((id) => id !== assigneeId);
+  const designer = db.prepare("SELECT 1 FROM users WHERE id = ? AND status = 'active' AND role = 'designer'");
+  return unique.every((id) => existingIds.includes(id) || designer.get(id)) ? unique : null;
+}
+
 app.post('/api/tasks', requireAuth, requireNonReviewer, (req, res) => {
   const task = req.body;
   if (!task?.id || !task?.title) {
@@ -976,25 +993,31 @@ app.post('/api/tasks', requireAuth, requireNonReviewer, (req, res) => {
   if (exists) {
     return res.status(409).json({ error: '项目编号已存在，请刷新后重试' });
   }
-  const cleanTask = { ...task, assigneeId: effectiveAssigneeId, status, stage, _rev: 1 };
+  const collaboratorIds = req.user.role === 'lead' ? normalizeCollaborators(task.collaboratorIds, effectiveAssigneeId) : [];
+  if (!collaboratorIds) return res.status(400).json({ error: '请选择有效的协作设计师' });
+  const cleanTask = { ...task, assigneeId: effectiveAssigneeId, collaboratorIds, status, stage, _rev: 1 };
   db.prepare(
-    `INSERT INTO tasks (id, assignee_id, status, stage, payload_json, updated_at)
-     VALUES (?, ?, ?, ?, ?, datetime('now', 'localtime'))`
-  ).run(cleanTask.id, cleanTask.assigneeId, status, stage, JSON.stringify(cleanTask));
+    `INSERT INTO tasks (id, assignee_id, collaborator_ids, status, stage, payload_json, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, datetime('now', 'localtime'))`
+  ).run(cleanTask.id, cleanTask.assigneeId, JSON.stringify(collaboratorIds), status, stage, JSON.stringify(cleanTask));
   res.json({ task: cleanTask });
 });
 
 app.put('/api/tasks/:id', requireAuth, requireNonReviewer, (req, res) => {
   const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '项目不存在或已移入回收站' });
-  if (req.user.role !== 'lead' && existing.assignee_id !== req.user.id) {
+  if (assertTaskAccess(req, existing, false)) {
     return res.status(403).json({ error: '无权限修改他人负责的项目' });
   }
   const prevPayload = JSON.parse(existing.payload_json);
   const currentRev = Number(prevPayload._rev || 0);
+  const membershipChanged = req.user.role === 'lead' && (
+    (req.body.assigneeId !== undefined && req.body.assigneeId !== existing.assignee_id) ||
+    (req.body.collaboratorIds !== undefined && JSON.stringify(req.body.collaboratorIds) !== existing.collaborator_ids)
+  );
   const isDifferentUser =
     prevPayload._lastUpdatedBy && prevPayload._lastUpdatedBy !== req.user.id;
-  if (req.body?._rev !== undefined && Number(req.body._rev) < currentRev && isDifferentUser) {
+  if (req.body?._rev !== undefined && Number(req.body._rev) < currentRev && (isDifferentUser || membershipChanged)) {
     return res.status(409).json({
       error: '该项目刚刚已被其他同事更新，请刷新最新方案后再保存，避免覆盖他人改动',
       latestTask: prevPayload,
@@ -1008,6 +1031,11 @@ app.put('/api/tasks/:id', requireAuth, requireNonReviewer, (req, res) => {
       return res.status(400).json({ error: '目标设计师不存在或已被停用' });
     }
   }
+  const existingIds = JSON.parse(existing.collaborator_ids);
+  const collaboratorIds = req.user.role === 'lead'
+    ? normalizeCollaborators(req.body.collaboratorIds, lockedAssigneeId, existingIds)
+    : existingIds;
+  if (!collaboratorIds) return res.status(400).json({ error: '请选择有效的协作设计师' });
   const nextStatus = VALID_TASK_STATUSES.has(req.body?.status) ? req.body.status : existing.status;
   const nextStage = VALID_TASK_STAGES.has(req.body?.stage) ? req.body.stage : existing.stage;
   const task = {
@@ -1015,6 +1043,7 @@ app.put('/api/tasks/:id', requireAuth, requireNonReviewer, (req, res) => {
     ...req.body,
     id: req.params.id,
     assigneeId: lockedAssigneeId,
+    collaboratorIds,
     status: nextStatus,
     stage: nextStage,
     _rev: currentRev + 1,
@@ -1028,9 +1057,9 @@ app.put('/api/tasks/:id', requireAuth, requireNonReviewer, (req, res) => {
   }
   db.prepare(
     `UPDATE tasks
-     SET assignee_id = ?, status = ?, stage = ?, payload_json = ?, updated_at = datetime('now', 'localtime')
+     SET assignee_id = ?, collaborator_ids = ?, status = ?, stage = ?, payload_json = ?, updated_at = datetime('now', 'localtime')
      WHERE id = ?`
-  ).run(lockedAssigneeId, nextStatus, nextStage, JSON.stringify(task), req.params.id);
+  ).run(lockedAssigneeId, JSON.stringify(collaboratorIds), nextStatus, nextStage, JSON.stringify(task), req.params.id);
   res.json({ task });
 });
 
@@ -1043,10 +1072,12 @@ app.post('/api/tasks/:id/reassign', requireAuth, requireLead, (req, res) => {
     return res.status(400).json({ error: '目标设计师不存在或已被停用' });
   }
   const prevPayload = JSON.parse(existing.payload_json);
-  const task = { ...prevPayload, assigneeId, _rev: Number(prevPayload._rev || 0) + 1 };
+  const collaboratorIds = normalizeCollaborators(req.body.collaboratorIds, assigneeId, JSON.parse(existing.collaborator_ids));
+  if (!collaboratorIds) return res.status(400).json({ error: '请选择有效的协作设计师' });
+  const task = { ...prevPayload, assigneeId, collaboratorIds, _lastUpdatedBy: req.user.id, _rev: Number(prevPayload._rev || 0) + 1 };
   db.prepare(
-    `UPDATE tasks SET assignee_id = ?, payload_json = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`
-  ).run(assigneeId, JSON.stringify(task), req.params.id);
+    `UPDATE tasks SET assignee_id = ?, collaborator_ids = ?, payload_json = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`
+  ).run(assigneeId, JSON.stringify(collaboratorIds), JSON.stringify(task), req.params.id);
   res.json({ task });
 });
 
@@ -1236,6 +1267,9 @@ app.get('/api/knowledge', requireAuth, (req, res) => {
   const myMuseums = req.user.role === 'lead' ? null : getMyMuseums(req.user.id);
   const visible = all.filter((a) => canAccessKnowledge(req.user, a, myMuseums));
 
+  if (req.query.review === 'pending' && req.user.role !== 'lead') {
+    return res.status(403).json({ error: '仅设计主管可查看待审核条目' });
+  }
   // Optional server-side filtering (?q=&type=&museum=&category=&dynasty=&scope=&tag=)
   const q = String(req.query.q || '').trim().toLowerCase();
   const type = String(req.query.type || '').trim();
@@ -1246,6 +1280,7 @@ app.get('/api/knowledge', requireAuth, (req, res) => {
   const tag = String(req.query.tag || '').trim();
 
   const filtered = visible.filter((a) => {
+    if (req.query.review === 'pending' && a.pendingEnterpriseReview !== true) return false;
     if (type && type !== 'all' && a.type !== type) return false;
     if (museum && museum !== 'all' && a.museum !== museum) return false;
     if (category && category !== 'all' && a.category !== category) return false;
@@ -1259,7 +1294,7 @@ app.get('/api/knowledge', requireAuth, (req, res) => {
     return true;
   });
 
-  res.json({ assets: filtered, totalCount: all.length, matchedCount: filtered.length });
+  res.json({ pendingCount: countPendingReviews(req.user), assets: filtered, totalCount: all.length, matchedCount: filtered.length });
 });
 
 app.post('/api/knowledge', requireAuth, requireNonReviewer, (req, res) => {
@@ -1341,7 +1376,7 @@ app.post('/api/knowledge/:id/approve', requireAuth, requireLead, (req, res) => {
     JSON.stringify(asset),
     req.params.id
   );
-  res.json({ asset });
+  res.json({ asset, pendingCount: countPendingReviews(req.user) });
 });
 
 app.post('/api/knowledge/:id/reuse', requireAuth, requireNonReviewer, (req, res) => {
@@ -2295,9 +2330,15 @@ app.post('/api/ai/orchestrate', requireAuth, async (req, res) => {
 
 // 0.6 AI Vision Click-to-Select Object & Part Detection!
 app.post('/api/ai/detect-parts', requireAuth, async (req, res) => {
-  const { taskId, imageUrl = '', instruction = '', clickPoint = null, modelId = 'chatgpt', modelVersion } = req.body || {};
+  const { taskId, imageUrl = '', instruction = '', clickPoint = null, regionBox, modelId = 'chatgpt', modelVersion } = req.body || {};
   const started = Date.now();
   if (!imageUrl) return res.status(400).json({ error: '缺少待识别图片地址' });
+  if (regionBox !== undefined && (!regionBox ||
+    ![regionBox.x, regionBox.y, regionBox.w, regionBox.h].every(Number.isFinite) ||
+    regionBox.x < 0 || regionBox.y < 0 || regionBox.w <= 0 || regionBox.h <= 0 ||
+    regionBox.x + regionBox.w > 100.000001 || regionBox.y + regionBox.h > 100.000001)) {
+    return res.status(400).json({ error: '框选区域必须是图片内的有效百分比坐标' });
+  }
   if (taskId) {
     const taskRow = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(taskId);
     const accessErr = assertTaskAccess(req, taskRow);
@@ -2326,8 +2367,15 @@ app.post('/api/ai/detect-parts', requireAuth, async (req, res) => {
       mimeType: mime,
       instruction,
       clickPoint,
+      regionBox,
     });
-    const parts = (detected?.objects || [])
+    // The model supplies only the name for a manual selection, never its geometry.
+    const regionName = detected?.objects?.[0]?.name;
+    const parts = regionBox
+      ? (typeof regionName === 'string' && regionName.trim()
+        ? [{ id: `part-${Date.now()}-0`, name: regionName.trim(), kind: 'detail', box: regionBox }]
+        : [])
+      : (detected?.objects || [])
       .filter((o) => Array.isArray(o?.box) && o.box.length === 4)
       .slice(0, 12)
       .map((o, idx) => {
@@ -2374,14 +2422,14 @@ app.post('/api/ai/detect-parts', requireAuth, async (req, res) => {
       userId: req.user.id,
       userName: req.user.name,
       taskId: taskId || '',
-      taskTitle: 'AI 点选识别文物器物',
-      action: clickedPart ? `AI 点选(${clickedPart.name})` : `AI 识别部件(${parts.length}处)`,
+      taskTitle: regionBox ? 'AI 框选局部命名' : 'AI 点选识别文物器物',
+      action: regionBox ? 'AI 框选命名' : clickedPart ? `AI 点选(${clickedPart.name})` : `AI 识别部件(${parts.length}处)`,
       modelId: resolved.model.id,
       keySource: resolved.keySource || 'company',
       executionMode: 'live',
       status: 'success',
       latencyMs,
-      promptSummary: clickPoint ? `点击(${clickPoint.x},${clickPoint.y}) -> ${clickedPart?.name || ''}` : instruction || '识别画面独立器物',
+      promptSummary: regionBox ? `框选局部：${parts[0]?.name || '未识别'}` : clickPoint ? `点击(${clickPoint.x},${clickPoint.y}) -> ${clickedPart?.name || ''}` : instruction || '识别画面独立器物',
       errorMessage: '',
     });
     res.json({ ok: true, parts, clickedPart, modelUsed: detected?.modelUsed, latencyMs });
@@ -2619,7 +2667,7 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
   const resolved = resolveImageProvider(req.user.id, modelId, modelVersion);
   const guardErr = enforceModelEnabledAndQuota(req, resolved);
   if (guardErr) return res.status(guardErr.status).json({ error: guardErr.error });
-  const taskObj = taskRow ? JSON.parse(taskRow.payload_json) : null;
+  let taskObj = taskRow ? JSON.parse(taskRow.payload_json) : null;
 
   let resultUrl = '';
   let executionMode = 'local_engine';
@@ -2702,6 +2750,8 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
       ? Math.max(0, Math.floor(usedSeed))
       : Math.floor(10000000 + Math.random() * 89999999);
   const variant = {
+    authorId: req.user.id,
+    authorName: req.user.name,
     id: `c-${Date.now()}`,
     title: `${styleTag} #${(taskObj?.concepts?.length || 0) + 1}`,
     styleTag,
@@ -2719,6 +2769,8 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
   };
 
   if (taskObj) {
+    taskObj = latestTaskForResult(req, taskId);
+    if (!taskObj) return res.status(403).json({ error: '当前无权修改该项目' });
     taskObj.concepts = [variant, ...(taskObj.concepts || [])];
     db.prepare(
       `UPDATE tasks SET payload_json = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`
@@ -2792,7 +2844,7 @@ app.post('/api/ai/inpaint', requireAuth, async (req, res) => {
   const resolved = resolveImageProvider(req.user.id, modelId, modelVersion);
   const guardErr = enforceModelEnabledAndQuota(req, resolved);
   if (guardErr) return res.status(guardErr.status).json({ error: guardErr.error });
-  const taskObj = taskRow ? JSON.parse(taskRow.payload_json) : null;
+  let taskObj = taskRow ? JSON.parse(taskRow.payload_json) : null;
 
   let resultUrl = '';
   let executionMode = 'local_masked';
@@ -2867,6 +2919,8 @@ app.post('/api/ai/inpaint', requireAuth, async (req, res) => {
 
   // 3) Save real version snapshot & update task in SQLite
   if (taskObj) {
+    taskObj = latestTaskForResult(req, taskId);
+    if (!taskObj) return res.status(403).json({ error: '当前无权修改该项目' });
     taskObj.inpaintAfterImage = resultUrl;
     const nextVerNum = `v2.${(taskObj.versions?.length || 0) + 1}`;
     const snap = {
@@ -2934,7 +2988,7 @@ app.post('/api/ai/lineart', requireAuth, async (req, res) => {
   const taskAccessErr = assertTaskAccess(req, taskRow);
   if (taskAccessErr) return res.status(403).json({ error: taskAccessErr });
 
-  const taskObj = taskRow ? JSON.parse(taskRow.payload_json) : null;
+  let taskObj = taskRow ? JSON.parse(taskRow.payload_json) : null;
 
   const resolved = resolveImageProvider(req.user.id, modelId, modelVersion);
   const guardErr = enforceModelEnabledAndQuota(req, resolved);
@@ -3022,6 +3076,8 @@ app.post('/api/ai/lineart', requireAuth, async (req, res) => {
   }
 
   if (taskObj) {
+    taskObj = latestTaskForResult(req, taskId);
+    if (!taskObj) return res.status(403).json({ error: '当前无权修改该项目' });
     taskObj.lineartImage = resultUrl;
     taskObj._rev = Number(taskObj._rev || 0) + 1;
     taskObj._lastUpdatedBy = req.user.id;
