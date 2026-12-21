@@ -540,6 +540,68 @@ function mergeCanvasGraphs(existingGraph, incomingNodes, incomingEdges, incoming
   };
 }
 
+const VALID_VISIBILITY_SCOPES = new Set(['assignees_only', 'group_shared', 'public_shared']);
+
+function getUserGroupById(userId) {
+  if (!userId) return '';
+  const row = db.prepare('SELECT group_name FROM users WHERE id = ?').get(userId);
+  return row?.group_name || '';
+}
+
+function getTaskOwnerGroup(taskRowOrObj) {
+  if (!taskRowOrObj) return '';
+  let obj = taskRowOrObj;
+  if (typeof taskRowOrObj.payload_json === 'string') {
+    try {
+      obj = JSON.parse(taskRowOrObj.payload_json);
+    } catch {
+      obj = {};
+    }
+  }
+  if (typeof obj?.ownerGroup === 'string' && obj.ownerGroup.trim()) {
+    return obj.ownerGroup.trim();
+  }
+  const primaryId = obj?.assigneeId || taskRowOrObj.assignee_id || '';
+  return getUserGroupById(primaryId);
+}
+
+function getTaskVisibilityScope(taskRowOrObj) {
+  if (!taskRowOrObj) return 'group_shared';
+  let obj = taskRowOrObj;
+  if (typeof taskRowOrObj.payload_json === 'string') {
+    try {
+      obj = JSON.parse(taskRowOrObj.payload_json);
+    } catch {
+      obj = {};
+    }
+  }
+  if (VALID_VISIBILITY_SCOPES.has(obj?.visibilityScope)) {
+    return obj.visibilityScope;
+  }
+  if (obj?.authScope === 'enterprise_shared') return 'public_shared';
+  return 'group_shared';
+}
+
+function canEditTask(user, taskRowOrObj) {
+  if (!user || !taskRowOrObj) return false;
+  if (user.role === 'lead') return true;
+  if (user.role === 'reviewer') return false;
+  return isUserAssignedToTask(user.id, taskRowOrObj);
+}
+
+function canViewTask(user, taskRowOrObj) {
+  if (!user || !taskRowOrObj) return false;
+  if (user.role === 'lead' || user.role === 'reviewer') return true;
+  if (isUserAssignedToTask(user.id, taskRowOrObj)) return true;
+  const scope = getTaskVisibilityScope(taskRowOrObj);
+  if (scope === 'public_shared') return true;
+  if (scope === 'group_shared') {
+    const ownerGroup = getTaskOwnerGroup(taskRowOrObj);
+    return Boolean(ownerGroup && user.group && ownerGroup === user.group);
+  }
+  return false;
+}
+
 function getMyMuseums(userId) {
   const rows = db.prepare('SELECT assignee_id, payload_json FROM tasks WHERE deleted_at IS NULL').all();
   const set = new Set();
@@ -568,14 +630,63 @@ function canAccessKnowledge(user, asset, myMuseums) {
   return false;
 }
 
-function assertTaskAccess(req, taskRow, allowReviewerRead = true) {
+function assertTaskAccess(req, taskRow, mode = 'view') {
   if (!taskRow) return null;
   if (req.user.role === 'lead') return null;
-  if (allowReviewerRead && req.user.role === 'reviewer') return null;
-  if (!isUserAssignedToTask(req.user.id, taskRow)) {
-    return '无权限访问或修改他人负责的项目';
+  if (mode === 'edit') {
+    if (!canEditTask(req.user, taskRow)) {
+      return '当前仅项目指派协作者与主管可编辑此项目（同组/公共共享成员为只读参考模式）';
+    }
+    return null;
+  }
+  if (!canViewTask(req.user, taskRow)) {
+    return '跨组权限隔离：您无权查看其他设计小组的非公开项目';
   }
   return null;
+}
+
+// Per-user SSE stream for instant pop-up notifications (annotations with deadline + designer-to-lead feedback)
+const userNotificationSseClients = new Map();
+
+function broadcastUserNotification(userId, eventName, payload) {
+  const set = userNotificationSseClients.get(userId);
+  if (!set || set.size === 0) return;
+  const chunk = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+  for (const res of set) {
+    try {
+      res.write(chunk);
+    } catch {
+      set.delete(res);
+    }
+  }
+  if (set.size === 0) userNotificationSseClients.delete(userId);
+}
+
+function rowToNotification(row, userNameMap) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    taskTitle: row.task_title || '',
+    recipientId: row.recipient_id,
+    recipientName: userNameMap?.get(row.recipient_id) || '',
+    senderId: row.sender_id,
+    senderName: row.sender_name,
+    senderRole: row.sender_role || 'designer',
+    kind: row.kind || 'pin_comment',
+    category: row.category || '',
+    content: row.content || '',
+    dueAt: row.due_at || '',
+    priority: row.priority === '高' ? '高' : '普通',
+    nodeId: row.node_id || '',
+    pinId: row.pin_id || '',
+    isRead: Boolean(row.is_read),
+    status: row.status === 'resolved' ? 'resolved' : 'open',
+    replyText: row.reply_text || '',
+    repliedBy: row.replied_by || '',
+    repliedAt: row.replied_at || '',
+    createdAt: row.created_at || '',
+  };
 }
 
 function enforceModelEnabledAndQuota(req, resolved) {
@@ -813,11 +924,19 @@ app.get('/api/bootstrap', requireAuth, (req, res) => {
   const allActiveTaskRows = db
     .prepare('SELECT assignee_id, status, payload_json FROM tasks WHERE deleted_at IS NULL ORDER BY updated_at DESC, rowid ASC')
     .all();
+  const userGroupById = new Map(userRows.map((u) => [u.id, u.group_name]));
   const visibleTaskRows = canViewAllTasks
     ? allActiveTaskRows
-    : allActiveTaskRows.filter((r) => isUserAssignedToTask(req.user.id, r));
-  const parsedTasks = visibleTaskRows.map((r) => normalizeTaskAssignees(JSON.parse(r.payload_json), r.assignee_id));
-  const myMuseums = new Set(parsedTasks.map((t) => t.museum));
+    : allActiveTaskRows.filter((r) => canViewTask(req.user, r));
+  const parsedTasks = visibleTaskRows.map((r) => {
+    const norm = normalizeTaskAssignees(JSON.parse(r.payload_json), r.assignee_id);
+    const ownerGroup = norm.ownerGroup || userGroupById.get(norm.assigneeId) || '文创综合组';
+    const visibilityScope = getTaskVisibilityScope(norm);
+    return { ...norm, ownerGroup, visibilityScope };
+  });
+  const myMuseums = new Set(
+    parsedTasks.filter((t) => isUserAssignedToTask(req.user.id, t)).map((t) => t.museum)
+  );
 
   const kbRows = db.prepare('SELECT payload_json FROM knowledge_assets ORDER BY rowid DESC').all();
   const allKb = kbRows.map((r) => JSON.parse(r.payload_json));
@@ -1010,7 +1129,7 @@ function inferSnapshotAction(prevPayload, nextBody) {
   return '更新项目成果与配置';
 }
 
-// ==================== TASKS CRUD (WITH RBAC, RECYCLE BIN & SNAPSHOTS) ====================
+// ==================== TASKS CRUD (WITH GROUP-LEVEL RBAC, RECYCLE BIN & SNAPSHOTS) ====================
 app.get('/api/tasks', requireAuth, (req, res) => {
   const allRows = db
     .prepare('SELECT assignee_id, payload_json FROM tasks WHERE deleted_at IS NULL ORDER BY updated_at DESC, rowid ASC')
@@ -1018,8 +1137,17 @@ app.get('/api/tasks', requireAuth, (req, res) => {
   const rows =
     req.user.role === 'lead' || req.user.role === 'reviewer'
       ? allRows
-      : allRows.filter((r) => isUserAssignedToTask(req.user.id, r));
-  res.json({ tasks: rows.map((r) => normalizeTaskAssignees(JSON.parse(r.payload_json), r.assignee_id)) });
+      : allRows.filter((r) => canViewTask(req.user, r));
+  res.json({
+    tasks: rows.map((r) => {
+      const norm = normalizeTaskAssignees(JSON.parse(r.payload_json), r.assignee_id);
+      return {
+        ...norm,
+        ownerGroup: norm.ownerGroup || getUserGroupById(norm.assigneeId) || '文创综合组',
+        visibilityScope: getTaskVisibilityScope(norm),
+      };
+    }),
+  });
 });
 
 // Recycle Bin: list soft-deleted projects (Lead only)
@@ -1111,8 +1239,9 @@ app.put('/api/tasks/:id/canvas', requireAuth, (req, res) => {
   const prevUpdatedAt = Number(existing.canvas_updated_at || 0);
   const savedAt = Math.max(Number(body.savedAt) || Date.now(), prevUpdatedAt + 1);
 
-  // Reviewers may ONLY update pins on existing nodes; layout/images/prompts/edges remain untouched!
-  if (req.user.role === 'reviewer') {
+  // Reviewers or same-group/public read-only viewers may ONLY update pins; layout/images/prompts/edges remain protected!
+  const isReadOnlyEditor = !canEditTask(req.user, existing);
+  if (req.user.role === 'reviewer' || isReadOnlyEditor) {
     if (!existing.canvas_graph_json) {
       return res.json({ ok: true, savedAt: prevUpdatedAt || savedAt, collaborators });
     }
@@ -1134,9 +1263,15 @@ app.put('/api/tasks/:id/canvas', requireAuth, (req, res) => {
         savedAt,
         req.params.id
       );
+      broadcastCanvasEvent(
+        req.params.id,
+        'canvas_updated',
+        { updatedAt: savedAt, updatedBy: req.user.name || '审核员', userId: req.user.id },
+        req.user.id
+      );
       return res.json({ ok: true, savedAt, graph: nextGraph, collaborators });
     } catch {
-      return res.status(500).json({ error: '审核批注同步失败' });
+      return res.status(500).json({ error: '批注同步失败' });
     }
   }
 
@@ -1274,9 +1409,8 @@ app.delete('/api/tasks/:id/presence', requireAuth, (req, res) => {
 app.get('/api/tasks/:id/snapshots', requireAuth, (req, res) => {
   const existing = db.prepare('SELECT * FROM tasks WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
   if (!existing) return res.status(404).json({ error: '项目不存在' });
-  if (req.user.role !== 'lead' && req.user.role !== 'reviewer' && !isUserAssignedToTask(req.user.id, existing)) {
-    return res.status(403).json({ error: '无权限查看他人项目快照' });
-  }
+  const accessErr = assertTaskAccess(req, existing, 'view');
+  if (accessErr) return res.status(403).json({ error: accessErr });
   const rows = db
     .prepare(
       'SELECT id, operator_name, action_label, rev, length(canvas_graph_json) AS canvas_len, created_at FROM task_snapshots WHERE task_id = ? ORDER BY id DESC LIMIT 20'
@@ -1396,6 +1530,16 @@ app.post('/api/tasks', requireAuth, requireNonReviewer, (req, res) => {
     ...task,
     assigneeId: checked.primaryId,
     assigneeIds: checked.assigneeIds,
+    ownerGroup:
+      (typeof task.ownerGroup === 'string' && task.ownerGroup.trim()) ||
+      getUserGroupById(checked.primaryId) ||
+      req.user.group ||
+      '文创综合组',
+    visibilityScope: VALID_VISIBILITY_SCOPES.has(task.visibilityScope)
+      ? task.visibilityScope
+      : task.authScope === 'enterprise_shared'
+        ? 'public_shared'
+        : 'group_shared',
     status,
     stage,
     _rev: 1,
@@ -1443,12 +1587,22 @@ app.put('/api/tasks/:id', requireAuth, requireNonReviewer, (req, res) => {
 
   const nextStatus = VALID_TASK_STATUSES.has(req.body?.status) ? req.body.status : existing.status;
   const nextStage = VALID_TASK_STAGES.has(req.body?.stage) ? req.body.stage : existing.stage;
+  const nextVisibilityScope = VALID_VISIBILITY_SCOPES.has(req.body?.visibilityScope)
+    ? req.body.visibilityScope
+    : getTaskVisibilityScope(prevPayload);
+  const nextOwnerGroup =
+    (typeof req.body?.ownerGroup === 'string' && req.body.ownerGroup.trim()) ||
+    prevPayload.ownerGroup ||
+    getUserGroupById(lockedAssigneeId) ||
+    '文创综合组';
   const task = {
     ...prevPayload,
     ...req.body,
     id: req.params.id,
     assigneeId: lockedAssigneeId,
     assigneeIds: nextAssigneeIds,
+    ownerGroup: nextOwnerGroup,
+    visibilityScope: nextVisibilityScope,
     status: nextStatus,
     stage: nextStage,
     _rev: currentRev + 1,
@@ -1481,12 +1635,198 @@ app.post('/api/tasks/:id/reassign', requireAuth, requireLead, (req, res) => {
     ...prevPayload,
     assigneeId: checked.primaryId,
     assigneeIds: checked.assigneeIds,
+    ownerGroup: getUserGroupById(checked.primaryId) || prevPayload.ownerGroup || '文创综合组',
+    visibilityScope: getTaskVisibilityScope(prevPayload),
     _rev: Number(prevPayload._rev || 0) + 1,
   };
   db.prepare(
     `UPDATE tasks SET assignee_id = ?, payload_json = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`
   ).run(checked.primaryId, JSON.stringify(task), req.params.id);
   res.json({ task });
+});
+
+// ==================== NOTIFICATIONS, DEADLINED ANNOTATIONS & DESIGNER REVERSE FEEDBACK ====================
+app.get('/api/notifications/stream', requireAuth, (req, res) => {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  res.flushHeaders?.();
+  const uid = req.user.id;
+  let set = userNotificationSseClients.get(uid);
+  if (!set) {
+    set = new Set();
+    userNotificationSseClients.set(uid, set);
+  }
+  set.add(res);
+  res.write(`event: connected\ndata: ${JSON.stringify({ userId: uid })}\n\n`);
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(heartbeat);
+    }
+  }, 20_000);
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    const s = userNotificationSseClients.get(uid);
+    if (s) {
+      s.delete(res);
+      if (s.size === 0) userNotificationSseClients.delete(uid);
+    }
+  });
+});
+
+app.get('/api/notifications', requireAuth, (req, res) => {
+  const userNameMap = new Map(db.prepare('SELECT id, name FROM users').all().map((u) => [u.id, u.name]));
+  const inboxRows = db
+    .prepare('SELECT * FROM notifications WHERE recipient_id = ? ORDER BY is_read ASC, created_at DESC LIMIT 60')
+    .all(req.user.id);
+  const sentRows = db
+    .prepare('SELECT * FROM notifications WHERE sender_id = ? ORDER BY created_at DESC LIMIT 40')
+    .all(req.user.id);
+  const inbox = inboxRows.map((r) => rowToNotification(r, userNameMap));
+  const sent = sentRows.map((r) => rowToNotification(r, userNameMap));
+  const unreadCount = inbox.filter((n) => !n.isRead).length;
+  res.json({ inbox, sent, unreadCount });
+});
+
+app.post('/api/notifications', requireAuth, (req, res) => {
+  const body = req.body || {};
+  const taskId = String(body.taskId || '').trim();
+  const content = String(body.content || '').trim();
+  if (!taskId || !content) {
+    return res.status(400).json({ error: '缺少关联项目或反馈内容' });
+  }
+  const existingTask = db
+    .prepare('SELECT id, assignee_id, payload_json FROM tasks WHERE id = ? AND deleted_at IS NULL')
+    .get(taskId);
+  if (!existingTask) return res.status(404).json({ error: '关联项目不存在' });
+  const accessErr = assertTaskAccess(req, existingTask, 'view');
+  if (accessErr) return res.status(403).json({ error: accessErr });
+
+  const taskPayload = JSON.parse(existingTask.payload_json || '{}');
+  const taskTitle = String(body.taskTitle || taskPayload.title || '').slice(0, 80);
+  const kind =
+    body.kind === 'designer_feedback' || body.kind === 'feedback_reply' ? body.kind : 'pin_comment';
+  const category = String(body.category || (kind === 'designer_feedback' ? '设计反馈' : '画布批注')).slice(0, 40);
+  const dueAt = String(body.dueAt || '').trim().slice(0, 32);
+  const priority = body.priority === '高' ? '高' : '普通';
+  const nodeId = String(body.nodeId || '').slice(0, 80);
+  const pinId = String(body.pinId || '').slice(0, 80);
+
+  // Determine recipients:
+  // - designer_feedback -> all active supervisors (role === 'lead')
+  // - pin_comment -> all assigned designers on the project (plus leads if a reviewer/designer pinned)
+  let recipientIds = [];
+  if (Array.isArray(body.recipientIds) && body.recipientIds.length > 0) {
+    recipientIds = body.recipientIds.filter((id) => typeof id === 'string' && id && id !== req.user.id);
+  } else if (kind === 'designer_feedback') {
+    const leads = db.prepare("SELECT id FROM users WHERE role = 'lead' AND status = 'active'").all();
+    recipientIds = leads.map((u) => u.id).filter((id) => id !== req.user.id);
+  } else {
+    const assignees = getTaskAssigneeIds(existingTask);
+    recipientIds = assignees.filter((id) => id !== req.user.id);
+    if (recipientIds.length === 0) {
+      const leads = db.prepare("SELECT id FROM users WHERE role = 'lead' AND status = 'active'").all();
+      recipientIds = leads.map((u) => u.id).filter((id) => id !== req.user.id);
+    }
+  }
+  recipientIds = Array.from(new Set(recipientIds));
+  if (recipientIds.length === 0) {
+    return res.json({ ok: true, created: [], recipientCount: 0 });
+  }
+
+  const userNameMap = new Map(db.prepare('SELECT id, name FROM users').all().map((u) => [u.id, u.name]));
+  const insertStmt = db.prepare(`
+    INSERT INTO notifications (
+      id, task_id, task_title, recipient_id, sender_id, sender_name, sender_role,
+      kind, category, content, due_at, priority, node_id, pin_id, is_read, status, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'open', datetime('now', 'localtime'))
+  `);
+  const created = [];
+  for (const rid of recipientIds) {
+    const id = `ntf-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    insertStmt.run(
+      id,
+      taskId,
+      taskTitle,
+      rid,
+      req.user.id,
+      req.user.name || '同事',
+      req.user.role || 'designer',
+      kind,
+      category,
+      content.slice(0, 600),
+      dueAt,
+      priority,
+      nodeId,
+      pinId
+    );
+    const row = db.prepare('SELECT * FROM notifications WHERE id = ?').get(id);
+    const dto = rowToNotification(row, userNameMap);
+    created.push(dto);
+    broadcastUserNotification(rid, 'notification', dto);
+  }
+  res.json({ ok: true, created, recipientCount: created.length });
+});
+
+app.patch('/api/notifications/:id/read', requireAuth, (req, res) => {
+  db.prepare('UPDATE notifications SET is_read = 1 WHERE id = ? AND recipient_id = ?').run(req.params.id, req.user.id);
+  res.json({ ok: true });
+});
+
+app.post('/api/notifications/read-all', requireAuth, (req, res) => {
+  db.prepare('UPDATE notifications SET is_read = 1 WHERE recipient_id = ?').run(req.user.id);
+  res.json({ ok: true });
+});
+
+app.post('/api/notifications/:id/reply', requireAuth, (req, res) => {
+  const existing = db
+    .prepare('SELECT * FROM notifications WHERE id = ? AND (recipient_id = ? OR sender_id = ?)')
+    .get(req.params.id, req.user.id, req.user.id);
+  if (!existing) return res.status(404).json({ error: '消息不存在或无权限操作' });
+  const replyText = String(req.body?.replyText || '').trim().slice(0, 500);
+  if (!replyText) return res.status(400).json({ error: '请填写回复内容' });
+  const resolve = req.body?.resolve !== false;
+  const nextStatus = resolve ? 'resolved' : 'open';
+  db.prepare(
+    `UPDATE notifications
+     SET is_read = 1, status = ?, reply_text = ?, replied_by = ?, replied_at = datetime('now', 'localtime')
+     WHERE id = ?`
+  ).run(nextStatus, replyText, req.user.name || '同事', req.params.id);
+
+  // Send reverse pop-up notification back to the original sender so both sides close the loop!
+  const targetRecipient = existing.sender_id === req.user.id ? existing.recipient_id : existing.sender_id;
+  const userNameMap = new Map(db.prepare('SELECT id, name FROM users').all().map((u) => [u.id, u.name]));
+  if (targetRecipient && targetRecipient !== req.user.id) {
+    const revId = `ntf-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    db.prepare(`
+      INSERT INTO notifications (
+        id, task_id, task_title, recipient_id, sender_id, sender_name, sender_role,
+        kind, category, content, due_at, priority, node_id, pin_id, is_read, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'feedback_reply', ?, ?, ?, '普通', ?, ?, 0, 'open', datetime('now', 'localtime'))
+    `).run(
+      revId,
+      existing.task_id,
+      existing.task_title || '',
+      targetRecipient,
+      req.user.id,
+      req.user.name || '同事',
+      req.user.role || 'designer',
+      req.user.role === 'lead' ? '主管已回复' : '设计师反向反馈',
+      replyText,
+      existing.due_at || '',
+      existing.node_id || '',
+      existing.pin_id || ''
+    );
+    const revRow = db.prepare('SELECT * FROM notifications WHERE id = ?').get(revId);
+    broadcastUserNotification(targetRecipient, 'notification', rowToNotification(revRow, userNameMap));
+  }
+  const updated = db.prepare('SELECT * FROM notifications WHERE id = ?').get(req.params.id);
+  res.json({ ok: true, notification: rowToNotification(updated, userNameMap) });
 });
 
 app.delete('/api/tasks/:id', requireAuth, requireLead, (req, res) => {

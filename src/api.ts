@@ -298,6 +298,56 @@ export const api = {
   getCanvasStreamUrl: (taskId: string) =>
     `/api/tasks/${encodeURIComponent(taskId)}/canvas/stream`,
 
+  // Notifications, Deadlined Annotations & Designer-to-Lead Reverse Feedback
+  getNotifications: () =>
+    apiFetch<{
+      inbox: import('./types').WorkspaceNotification[];
+      sent: import('./types').WorkspaceNotification[];
+      unreadCount: number;
+    }>('/api/notifications'),
+
+  createNotification: (payload: {
+    taskId: string;
+    taskTitle?: string;
+    kind: import('./types').NotificationKind;
+    category?: string;
+    content: string;
+    dueAt?: string;
+    priority?: '高' | '普通';
+    nodeId?: string;
+    pinId?: string;
+    recipientIds?: string[];
+  }) =>
+    apiFetch<{
+      ok: boolean;
+      created: import('./types').WorkspaceNotification[];
+      recipientCount: number;
+    }>('/api/notifications', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  markNotificationRead: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/notifications/${encodeURIComponent(id)}/read`, {
+      method: 'PATCH',
+    }),
+
+  markAllNotificationsRead: () =>
+    apiFetch<{ ok: boolean }>('/api/notifications/read-all', {
+      method: 'POST',
+    }),
+
+  replyNotification: (id: string, payload: { replyText: string; resolve?: boolean }) =>
+    apiFetch<{ ok: boolean; notification: import('./types').WorkspaceNotification }>(
+      `/api/notifications/${encodeURIComponent(id)}/reply`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  getNotificationStreamUrl: () => '/api/notifications/stream',
+
   getTaskSnapshots: (taskId: string) =>
     apiFetch<{
       snapshots: {

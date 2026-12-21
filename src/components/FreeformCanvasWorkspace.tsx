@@ -12,6 +12,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
+  Clock,
   Cloud,
   Columns2,
   Copy,
@@ -32,6 +33,7 @@ import {
   Lock,
   MapPin,
   Maximize2,
+  MessageSquareReply,
   Minus,
   MousePointer2,
   Package,
@@ -371,13 +373,18 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     [onlineCollaborators, currentUserId]
   );
   const isStrictReviewer = currentUserRole === 'reviewer';
+  const isGroupOrPublicViewer =
+    currentUserRole === 'designer' &&
+    !isQuickMode &&
+    Boolean(currentUserId && !taskAssigneeIds.includes(currentUserId));
   const isReviewingOthers =
     isStrictReviewer ||
+    isGroupOrPublicViewer ||
     (currentUserRole === 'lead' && !isQuickMode && Boolean(currentUserId && !taskAssigneeIds.includes(currentUserId)));
   const [reviewOnlyMode, setReviewOnlyMode] = useState<boolean>(isReviewingOthers);
   useEffect(() => {
-    setReviewOnlyMode(isStrictReviewer || isReviewingOthers);
-  }, [task.id, isStrictReviewer, isReviewingOthers]);
+    setReviewOnlyMode(isStrictReviewer || isGroupOrPublicViewer || isReviewingOthers);
+  }, [task.id, isStrictReviewer, isGroupOrPublicViewer, isReviewingOthers]);
 
   // 40-Step Canvas Undo / Redo History Stack (Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y)
   type CanvasHistoryEntry = { label: string; nodes: CanvasNode[]; edges: CanvasEdge[] };
@@ -524,7 +531,15 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     xPct: number;
     yPct: number;
     content: string;
+    dueAt?: string;
+    priority?: '高' | '普通';
   } | null>(null);
+  const [pinReplyText, setPinReplyText] = useState('');
+  const [showFeedbackModal, setShowFeedbackModal] = useState(false);
+  const [feedbackCategory, setFeedbackCategory] = useState('已完成改稿，请主管复核');
+  const [feedbackContent, setFeedbackContent] = useState('');
+  const [feedbackDueAt, setFeedbackDueAt] = useState('');
+  const [sendingFeedback, setSendingFeedback] = useState(false);
 
   // Modals & drawers
   const [showKnowledgeDrawer, setShowKnowledgeDrawer] = useState(false);
@@ -2678,10 +2693,18 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     }
   };
 
-  // ==================== FIGMA-STYLE REVIEW PINS ====================
+  const formatQuickDeadline = (offsetDays: number, hour = 18) => {
+    const d = new Date(Date.now() + offsetDays * 86400_000);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(hour)}:00`;
+  };
+
+  // ==================== FIGMA-STYLE REVIEW PINS (WITH DEADLINE & INSTANT POP-UP REMINDER) ====================
   const handleSaveNewPin = () => {
     if (!pendingPinDraft || !pendingPinDraft.content.trim()) return;
     pushUndoSnapshot('新增图钉批注');
+    const dueAt = (pendingPinDraft.dueAt || '').trim();
+    const priority = pendingPinDraft.priority || '普通';
     const newPin: CanvasReviewPin = {
       id: `pin-${Date.now()}`,
       xPct: pendingPinDraft.xPct,
@@ -2689,6 +2712,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       stage: pinStage,
       author: currentUserName,
       content: pendingPinDraft.content.trim(),
+      dueAt: dueAt || undefined,
+      priority,
+      replies: [],
       resolved: false,
       createdAt: '刚刚',
     };
@@ -2703,15 +2729,66 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       author: currentUserName,
       versionRef: `v${(task.versions?.length || 0) + 1}.0`,
       boundAssetTitle: targetNode?.title || task.title,
-      boundRegion: `坐标(${Math.round(newPin.xPct)}%, ${Math.round(newPin.yPct)}%)`,
+      boundRegion: `坐标(${Math.round(newPin.xPct)}%, ${Math.round(newPin.yPct)}%)${dueAt ? ` · 截止 ${dueAt}` : ''}`,
       content: newPin.content,
       resolved: false,
       createdAt: '刚刚',
     };
-    onUpdateTask({ ...task, revisionNotes: [revNote, ...(task.revisionNotes || [])] });
+    if (!isStrictReviewer && !isGroupOrPublicViewer) {
+      onUpdateTask({ ...task, revisionNotes: [revNote, ...(task.revisionNotes || [])] });
+    }
+    if (!isQuickMode) {
+      void api
+        .createNotification({
+          taskId: task.id,
+          taskTitle: task.title,
+          kind: 'pin_comment',
+          category: pinStage,
+          content: newPin.content,
+          dueAt,
+          priority,
+          nodeId: pendingPinDraft.nodeId,
+          pinId: newPin.id,
+        })
+        .catch(() => {});
+    }
     setPendingPinDraft(null);
     setPinMode(false);
-    onNotify(`已在该位置扎下「${pinStage}」批注图钉（原图保持未动）`);
+    onNotify(
+      dueAt
+        ? `已扎下「${pinStage}」批注（截止 ${dueAt}），已弹出提醒通知相关设计师`
+        : `已在该位置扎下「${pinStage}」批注图钉并通知协作者`
+    );
+  };
+
+  const handleSendDesignerFeedback = async () => {
+    const content = feedbackContent.trim();
+    if (!content || isQuickMode) return;
+    setSendingFeedback(true);
+    try {
+      const res = await api.createNotification({
+        taskId: task.id,
+        taskTitle: task.title,
+        kind: 'designer_feedback',
+        category: feedbackCategory,
+        content,
+        dueAt: feedbackDueAt.trim(),
+        priority: feedbackCategory.includes('延期') || feedbackCategory.includes('请示') ? '高' : '普通',
+        nodeId: primarySelected?.id || '',
+      });
+      setShowFeedbackModal(false);
+      setFeedbackContent('');
+      setFeedbackDueAt('');
+      onNotify(
+        res.recipientCount > 0
+          ? `已向主管发送「${feedbackCategory}」反向反馈（实时弹窗提醒已送达）`
+          : `已记录「${feedbackCategory}」反馈`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? `发送反馈失败：${err.message}` : '发送反馈失败');
+    } finally {
+      setSendingFeedback(false);
+    }
   };
 
   // ==================== EXPORT PRINTABLE CURATOR PROPOSAL BOARD & FULL REVIEW ZIP ====================
@@ -3785,24 +3862,41 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             </div>
           )}
           {isStrictReviewer ? (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#FEF3C7] text-[#B45309] border border-[#F59E0B]/40">
+            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-[#FEF3C7] text-[#B45309] border border-[#F59E0B]/40 whitespace-nowrap">
               <Lock className="w-3 h-3" />
-              公司审核人员 · 只读批注
+              审核 · 只读批注
+            </span>
+          ) : isGroupOrPublicViewer ? (
+            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-[#EEF2FF] text-[#3730A3] border border-[#C7D2FE] whitespace-nowrap">
+              <Lock className="w-3 h-3" />
+              {task.visibilityScope === 'public_shared' ? '公共共享 · 只读参考' : '同组共享 · 只读参考'}
             </span>
           ) : isReviewingOthers ? (
             <button
               type="button"
               onClick={() => setReviewOnlyMode((v) => !v)}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
                 reviewOnlyMode
                   ? 'bg-[#FEF3C7] text-[#B45309] border border-[#F59E0B]/40'
                   : 'bg-[#E9F3F1] text-[#135B56] border border-[#135B56]/25'
               }`}
             >
               <Lock className="w-3 h-3" />
-              {reviewOnlyMode ? '只读审阅中 · 点此切换编辑' : '主管编辑模式'}
+              {reviewOnlyMode ? '只读审阅 · 切编辑' : '主管编辑中'}
             </button>
           ) : null}
+
+          {!isQuickMode && currentUserRole === 'designer' && !isGroupOrPublicViewer && (
+            <button
+              type="button"
+              onClick={() => setShowFeedbackModal(true)}
+              title="向设计主管发起反向反馈、改稿复核请示或延期申请"
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium text-[#3730A3] bg-[#EEF2FF] border border-[#C7D2FE] hover:bg-[#E0E7FF] cursor-pointer whitespace-nowrap"
+            >
+              <MessageSquareReply className="w-3.5 h-3.5" />
+              反馈主管
+            </button>
+          )}
 
           {!isStrictReviewer && (
             <button
@@ -6012,6 +6106,64 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               placeholder="写下此处修改建议（例如：此处龙纹鳞片再清晰些，釉色偏冷建议调暖）..."
               className="w-full p-2.5 rounded-xl border border-black/15 text-xs outline-none focus:border-[#135B56]"
             />
+            <div className="space-y-1.5 pt-0.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-medium text-[#545956] inline-flex items-center gap-1">
+                  <Clock className="w-3 h-3 text-[#D97706]" />
+                  修改截止时间（将弹出提醒通知设计师）
+                </span>
+                <div className="inline-flex items-center gap-1">
+                  {(['普通', '高'] as const).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setPendingPinDraft({ ...pendingPinDraft, priority: p })}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-medium cursor-pointer border ${
+                        (pendingPinDraft.priority || '普通') === p
+                          ? p === '高'
+                            ? 'bg-[#B91C1C] text-white border-[#B91C1C]'
+                            : 'bg-[#135B56] text-white border-[#135B56]'
+                          : 'bg-[#FAF8F4] text-[#545956] border-black/10'
+                      }`}
+                    >
+                      {p === '高' ? '加急' : '普通'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {[
+                  { label: '今天 18:00', val: formatQuickDeadline(0, 18) },
+                  { label: '明天 18:00', val: formatQuickDeadline(1, 18) },
+                  { label: '3 天内', val: formatQuickDeadline(3, 18) },
+                  { label: '不限时间', val: '' },
+                ].map((opt) => (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => setPendingPinDraft({ ...pendingPinDraft, dueAt: opt.val })}
+                    className={`px-2 py-1 rounded-lg text-[10.5px] border cursor-pointer ${
+                      (pendingPinDraft.dueAt || '') === opt.val
+                        ? 'bg-[#FEF3C7] text-[#B45309] border-[#F59E0B]/50 font-semibold'
+                        : 'bg-[#FAF8F4] text-[#545956] border-black/10 hover:border-[#135B56]/40'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="datetime-local"
+                value={pendingPinDraft.dueAt ? pendingPinDraft.dueAt.replace(' ', 'T') : ''}
+                onChange={(e) =>
+                  setPendingPinDraft({
+                    ...pendingPinDraft,
+                    dueAt: e.target.value ? e.target.value.replace('T', ' ') : '',
+                  })
+                }
+                className="w-full px-2.5 py-1.5 rounded-lg border border-black/12 text-[11px] text-[#1A1D1C]"
+              />
+            </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -6051,6 +6203,140 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             <p className="text-xs text-[#1A1D1C] leading-relaxed bg-[#FAF8F4] p-3 rounded-xl">
               {activePinPopover.pin.content}
             </p>
+            {activePinPopover.pin.dueAt && (
+              <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FEF3C7] text-[#B45309] text-[11px] font-medium">
+                <Clock className="w-3 h-3" />
+                截止时间：{activePinPopover.pin.dueAt}
+                {activePinPopover.pin.priority === '高' && (
+                  <span className="ml-1 px-1.5 py-0.2 rounded bg-[#B91C1C] text-white text-[9.5px]">加急</span>
+                )}
+              </div>
+            )}
+            {(activePinPopover.pin.replies || []).length > 0 && (
+              <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                {(activePinPopover.pin.replies || []).map((rep) => (
+                  <div
+                    key={rep.id}
+                    className="text-[11px] px-2.5 py-1.5 rounded-xl bg-[#E9F3F1]/75 text-[#135B56] border border-[#135B56]/15"
+                  >
+                    <span className="font-semibold">{rep.author}：</span>
+                    {rep.content}
+                    <span className="ml-1.5 text-[10px] opacity-70">{rep.createdAt}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {!isQuickMode && (
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={pinReplyText}
+                  onChange={(e) => setPinReplyText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && pinReplyText.trim()) {
+                      const txt = pinReplyText.trim();
+                      const newReply = {
+                        id: `rep-${Date.now()}`,
+                        author: currentUserName,
+                        role: currentUserRole,
+                        content: txt,
+                        createdAt: '刚刚',
+                      };
+                      setNodes((prev) =>
+                        prev.map((n) =>
+                          n.id === activePinPopover.nodeId
+                            ? {
+                                ...n,
+                                pins: (n.pins || []).map((p) =>
+                                  p.id === activePinPopover.pin.id
+                                    ? { ...p, replies: [...(p.replies || []), newReply] }
+                                    : p
+                                ),
+                              }
+                            : n
+                        )
+                      );
+                      setActivePinPopover({
+                        ...activePinPopover,
+                        pin: {
+                          ...activePinPopover.pin,
+                          replies: [...(activePinPopover.pin.replies || []), newReply],
+                        },
+                      });
+                      setPinReplyText('');
+                      void api
+                        .createNotification({
+                          taskId: task.id,
+                          taskTitle: task.title,
+                          kind: currentUserRole === 'lead' ? 'feedback_reply' : 'designer_feedback',
+                          category: currentUserRole === 'lead' ? '主管回复批注' : '设计师批注反向反馈',
+                          content: txt,
+                          dueAt: activePinPopover.pin.dueAt || '',
+                          nodeId: activePinPopover.nodeId,
+                          pinId: activePinPopover.pin.id,
+                        })
+                        .catch(() => {});
+                      onNotify('已发送回复并弹出提醒通知对方');
+                    }
+                  }}
+                  placeholder={currentUserRole === 'lead' ? '补充回复给设计师...' : '反向反馈给主管（如：已按要求改完，请复核）...'}
+                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-black/15 text-xs outline-none focus:border-[#135B56]"
+                />
+                <button
+                  type="button"
+                  disabled={!pinReplyText.trim()}
+                  onClick={() => {
+                    const txt = pinReplyText.trim();
+                    if (!txt) return;
+                    const newReply = {
+                      id: `rep-${Date.now()}`,
+                      author: currentUserName,
+                      role: currentUserRole,
+                      content: txt,
+                      createdAt: '刚刚',
+                    };
+                    setNodes((prev) =>
+                      prev.map((n) =>
+                        n.id === activePinPopover.nodeId
+                          ? {
+                              ...n,
+                              pins: (n.pins || []).map((p) =>
+                                p.id === activePinPopover.pin.id
+                                  ? { ...p, replies: [...(p.replies || []), newReply] }
+                                  : p
+                              ),
+                            }
+                          : n
+                      )
+                    );
+                    setActivePinPopover({
+                      ...activePinPopover,
+                      pin: {
+                        ...activePinPopover.pin,
+                        replies: [...(activePinPopover.pin.replies || []), newReply],
+                      },
+                    });
+                    setPinReplyText('');
+                    void api
+                      .createNotification({
+                        taskId: task.id,
+                        taskTitle: task.title,
+                        kind: currentUserRole === 'lead' ? 'feedback_reply' : 'designer_feedback',
+                        category: currentUserRole === 'lead' ? '主管回复批注' : '设计师批注反向反馈',
+                        content: txt,
+                        dueAt: activePinPopover.pin.dueAt || '',
+                        nodeId: activePinPopover.nodeId,
+                        pinId: activePinPopover.pin.id,
+                      })
+                      .catch(() => {});
+                    onNotify('已发送回复并弹出提醒通知对方');
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-[#3730A3] hover:bg-[#312E81] text-white text-xs font-medium cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                >
+                  反馈回复
+                </button>
+              </div>
+            )}
             <div className="flex items-center justify-between gap-2 pt-1">
               <div className="flex items-center gap-1.5">
                 <button
@@ -6116,6 +6402,99 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   一键按批注 AI 改稿
                 </button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: DESIGNER REVERSE FEEDBACK TO SUPERVISOR ==================== */}
+      {showFeedbackModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-4"
+          onClick={() => setShowFeedbackModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[440px] bg-white rounded-2xl shadow-2xl border border-black/10 p-5 space-y-3.5"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <MessageSquareReply className="w-4 h-4 text-[#3730A3]" />
+                <span className="text-sm font-bold text-[#1A1D1C]">向主管发送反向反馈</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowFeedbackModal(false)}
+                className="p-1 rounded-lg hover:bg-black/5 text-[#545956] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="text-[11px] text-[#656A67]">
+              项目：<span className="font-medium text-[#1A1D1C]">{task.title}</span>
+              {primarySelected && (
+                <span className="ml-2 text-[#135B56]">· 关联卡片：{primarySelected.title}</span>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                '已完成改稿，请主管复核',
+                '工艺/尺寸需主管与馆方确认',
+                '申请调整截止时间或增援',
+                '阶段成果汇报与意见征询',
+              ].map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setFeedbackCategory(cat)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] border cursor-pointer ${
+                    feedbackCategory === cat
+                      ? 'bg-[#EEF2FF] text-[#3730A3] border-[#6366F1] font-semibold'
+                      : 'bg-[#FAF8F4] text-[#545956] border-black/10 hover:border-[#3730A3]/40'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+            <textarea
+              rows={4}
+              autoFocus
+              value={feedbackContent}
+              onChange={(e) => setFeedbackContent(e.target.value)}
+              placeholder="请填写具体进展、遇到的工艺疑问或需要主管拍板的事项，提交后将在主管端即时弹窗提醒..."
+              className="w-full p-3 rounded-xl border border-black/15 text-xs outline-none focus:border-[#3730A3]"
+            />
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium text-[#545956] inline-flex items-center gap-1">
+                <Clock className="w-3 h-3 text-[#3730A3]" />
+                期望主管确认截止时间（选填）
+              </label>
+              <input
+                type="datetime-local"
+                value={feedbackDueAt ? feedbackDueAt.replace(' ', 'T') : ''}
+                onChange={(e) =>
+                  setFeedbackDueAt(e.target.value ? e.target.value.replace('T', ' ') : '')
+                }
+                className="w-full px-2.5 py-1.5 rounded-lg border border-black/12 text-[11px]"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowFeedbackModal(false)}
+                className="px-3.5 py-1.5 rounded-lg text-xs text-[#6B7280] hover:bg-black/5 cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={sendingFeedback || !feedbackContent.trim()}
+                onClick={() => void handleSendDesignerFeedback()}
+                className="px-4 py-1.5 rounded-lg bg-[#3730A3] hover:bg-[#312E81] text-white text-xs font-semibold cursor-pointer disabled:opacity-45"
+              >
+                {sendingFeedback ? '发送中...' : '发送反馈（弹窗通知主管）'}
+              </button>
             </div>
           </div>
         </div>

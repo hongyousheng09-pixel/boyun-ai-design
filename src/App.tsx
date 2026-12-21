@@ -12,6 +12,7 @@ import {
   KeyRound,
   X,
   Loader2,
+  Bell,
 } from 'lucide-react';
 import type {
   AIModelConfig,
@@ -24,10 +25,12 @@ import type {
   StageRoutingRule,
   TaskStatus,
   UserRole,
+  WorkspaceNotification,
 } from './types';
 import { api, clearAuthToken, getAuthToken, type AiCallLogRecord, type RuntimeMetrics } from './api';
 import { LoginView } from './components/LoginView';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { NotificationCenter } from './components/NotificationCenter';
 
 const TaskDispatchView = lazy(() =>
   import('./components/TaskDispatchView').then((m) => ({ default: m.TaskDispatchView }))
@@ -105,6 +108,59 @@ export function App() {
   const [routingRules, setRoutingRules] = useState<StageRoutingRule[]>([]);
   const [callLogs, setCallLogs] = useState<AiCallLogRecord[]>([]);
   const [runtimeMetrics, setRuntimeMetrics] = useState<RuntimeMetrics | undefined>(undefined);
+  const [notifInbox, setNotifInbox] = useState<WorkspaceNotification[]>([]);
+  const [notifSent, setNotifSent] = useState<WorkspaceNotification[]>([]);
+  const [notifUnreadCount, setNotifUnreadCount] = useState<number>(0);
+  const [notifDrawerOpen, setNotifDrawerOpen] = useState<boolean>(false);
+  const [popupQueue, setPopupQueue] = useState<WorkspaceNotification[]>([]);
+
+  const refreshNotifications = async (popUnreadOnInitial = false) => {
+    try {
+      const res = await api.getNotifications();
+      setNotifInbox(res.inbox || []);
+      setNotifSent(res.sent || []);
+      setNotifUnreadCount(res.unreadCount || 0);
+      if (popUnreadOnInitial) {
+        const urgentUnread = (res.inbox || [])
+          .filter((n) => !n.isRead && (n.priority === '高' || Boolean(n.dueAt) || n.kind === 'designer_feedback'))
+          .slice(0, 2);
+        if (urgentUnread.length > 0) {
+          setPopupQueue(urgentUnread);
+        }
+      }
+    } catch {
+      // silent
+    }
+  };
+
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    void refreshNotifications(true);
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource(api.getNotificationStreamUrl(), { withCredentials: true });
+      es.addEventListener('notification', (ev) => {
+        try {
+          const item = JSON.parse((ev as MessageEvent).data) as WorkspaceNotification;
+          if (!item?.id) return;
+          setNotifInbox((prev) => [item, ...prev.filter((x) => x.id !== item.id)]);
+          setNotifUnreadCount((c) => c + 1);
+          setPopupQueue((prev) => [item, ...prev.filter((x) => x.id !== item.id)].slice(0, 3));
+        } catch {
+          // ignore
+        }
+      });
+    } catch {
+      // fallback polling below
+    }
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshNotifications(false);
+    }, 15000);
+    return () => {
+      es?.close();
+      window.clearInterval(timer);
+    };
+  }, [currentUser?.id]);
 
   const loadWorkspaceFromServer = async () => {
     const data = await api.bootstrap();
@@ -356,14 +412,25 @@ export function App() {
   const currentDesignerId = currentUser?.id ?? 'd-00';
   const currentDesigner = currentUser ?? designers[0];
 
-  // Role-based visibility isolation:
-  // Lead & reviewer see all projects; Designer sees any project they own or co-design (in assigneeIds)
+  // Role & Organizational Group-Level Isolation:
+  // Lead & reviewer see all; Designer sees own/co-assigned projects + same-group shared projects (cross-group isolated!) + public-shared projects
   const isAssignedToCurrent = (t: DesignTask) =>
     t.assigneeId === currentDesignerId || (t.assigneeIds || []).includes(currentDesignerId);
+  const getTaskGroup = (t: DesignTask) =>
+    t.ownerGroup || designers.find((d) => d.id === t.assigneeId)?.group || '';
   const visibleTasks =
     role === 'lead' || role === 'reviewer'
       ? tasks
-      : tasks.filter(isAssignedToCurrent);
+      : tasks.filter((t) => {
+          if (isAssignedToCurrent(t)) return true;
+          const scope = t.visibilityScope || (t.authScope === 'enterprise_shared' ? 'public_shared' : 'group_shared');
+          if (scope === 'public_shared') return true;
+          if (scope === 'group_shared') {
+            const g = getTaskGroup(t);
+            return Boolean(g && currentDesigner?.group && g === currentDesigner.group);
+          }
+          return false;
+        });
 
   // Knowledge Base role-based isolation:
   // Lead sees all enterprise/department/restricted assets;
@@ -595,6 +662,28 @@ export function App() {
               <span className="px-1.5 py-0.5 rounded bg-[#E9F3F1] text-[#135B56] text-[10px]">画布</span>
               <span className="px-1.5 py-0.5 rounded bg-[#001E36] text-[#31A8FF] text-[10px]">PSD</span>
             </span>
+          </button>
+
+          {/* Real-Time Annotation & Reverse Feedback Inbox Button */}
+          <button
+            type="button"
+            onClick={() => {
+              setNotifDrawerOpen(true);
+              void refreshNotifications(false);
+            }}
+            className="w-full px-3 py-2 rounded-xl bg-white/85 hover:bg-white border border-[#1A1D1C]/[0.06] hover:border-[#135B56]/30 flex items-center justify-between text-[11px] text-[#545956] hover:text-[#1A1D1C] cursor-pointer transition-all"
+          >
+            <span className="flex items-center gap-1.5 font-medium">
+              <Bell className={`w-3.5 h-3.5 ${notifUnreadCount > 0 ? 'text-[#B91C1C]' : 'text-[#135B56]'}`} />
+              批注提醒与反馈
+            </span>
+            {notifUnreadCount > 0 ? (
+              <span className="px-1.5 py-0.5 rounded-full bg-[#B91C1C] text-white text-[10px] font-semibold leading-none">
+                {notifUnreadCount > 99 ? '99+' : notifUnreadCount}
+              </span>
+            ) : (
+              <span className="text-[10px] text-[#868B87]">无未读</span>
+            )}
           </button>
 
           {/* Logged-in User Card + Change Password & Logout */}
@@ -1099,6 +1188,39 @@ export function App() {
           </div>
         </div>
       )}
+
+      {/* Global Pop-Up Annotation Reminders & Designer-to-Lead Reverse Feedback Drawer */}
+      <NotificationCenter
+        inbox={notifInbox}
+        sent={notifSent}
+        popupQueue={popupQueue}
+        drawerOpen={notifDrawerOpen}
+        currentRole={role}
+        onCloseDrawer={() => setNotifDrawerOpen(false)}
+        onDismissPopup={(id) => setPopupQueue((prev) => prev.filter((x) => x.id !== id))}
+        onMarkRead={(id) => {
+          setNotifInbox((prev) => prev.map((x) => (x.id === id ? { ...x, isRead: true } : x)));
+          setNotifUnreadCount((c) => Math.max(0, c - 1));
+          void api.markNotificationRead(id).catch(() => {});
+        }}
+        onMarkAllRead={() => {
+          setNotifInbox((prev) => prev.map((x) => ({ ...x, isRead: true })));
+          setNotifUnreadCount(0);
+          setPopupQueue([]);
+          void api.markAllNotificationsRead().catch(() => {});
+        }}
+        onReply={async (id, replyText, resolve) => {
+          const res = await api.replyNotification(id, { replyText, resolve });
+          if (res?.notification) {
+            setNotifInbox((prev) => prev.map((x) => (x.id === id ? res.notification : x)));
+          }
+          void refreshNotifications(false);
+          notify('已发送反馈回复并同步弹出通知对方');
+        }}
+        onJumpToTask={(taskId) => {
+          handleOpenInWorkbench(taskId);
+        }}
+      />
 
       {/* Subtle Floating Toast */}
       {toast && (

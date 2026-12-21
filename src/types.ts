@@ -34,6 +34,9 @@ export type TaskStatus = 'pending' | 'in_progress' | 'completed';
 
 export type PermissionScope = 'personal' | 'department' | 'enterprise' | 'restricted';
 
+/** Project-level organizational isolation: group-shared (cross-group isolated), public-shared, or assignees-only */
+export type ProjectVisibilityScope = 'assignees_only' | 'group_shared' | 'public_shared';
+
 export type KnowledgeType = 'artifact' | 'case' | 'prompt' | 'concept_note';
 
 export type KeyAuthMode = 'enterprise_pool' | 'personal_byok';
@@ -253,6 +256,10 @@ export interface DesignTask {
   assigneeId: string;
   /** Multiple assigned designers who can enter and collaborate on the same project canvas (assigneeId = assigneeIds[0]) */
   assigneeIds?: string[];
+  /** Owning design group for organizational group-level isolation */
+  ownerGroup?: string;
+  /** Project visibility scope: group_shared (组内共享·跨组隔离), public_shared (公共共享), assignees_only (仅协作者) */
+  visibilityScope?: ProjectVisibilityScope;
   dispatchedBy: string;
   dispatchedAt: string;
   dueDate: string;
@@ -325,4 +332,30 @@ export interface CanvasCollaborator {
   activity?: 'idle' | 'moving' | 'dragging';
   cursorUpdatedAt?: number;
   lastSeen: number;
+}
+
+export type NotificationKind = 'pin_comment' | 'designer_feedback' | 'feedback_reply';
+
+export interface WorkspaceNotification {
+  id: string;
+  taskId: string;
+  taskTitle: string;
+  recipientId: string;
+  recipientName?: string;
+  senderId: string;
+  senderName: string;
+  senderRole: UserRole;
+  kind: NotificationKind;
+  category: string;
+  content: string;
+  dueAt?: string;
+  priority: '高' | '普通';
+  nodeId?: string;
+  pinId?: string;
+  isRead: boolean;
+  status: 'open' | 'resolved';
+  replyText?: string;
+  repliedBy?: string;
+  repliedAt?: string;
+  createdAt: string;
 }

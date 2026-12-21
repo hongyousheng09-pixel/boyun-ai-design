@@ -21,7 +21,7 @@ import {
   Users,
   Check,
 } from 'lucide-react';
-import type { DesignStage, DesignTask, KnowledgeAsset, PilotDesigner, TaskStatus, UserRole } from '../types';
+import type { DesignStage, DesignTask, KnowledgeAsset, PilotDesigner, ProjectVisibilityScope, TaskStatus, UserRole } from '../types';
 import { ImageLightbox } from './ImageLightbox';
 import { StudioSelect } from './StudioSelect';
 import { OutcomesGalleryView } from './OutcomesGalleryView';
@@ -345,6 +345,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
   const [assigneeIds, setAssigneeIds] = useState<string[]>([defaultAssigneeId]);
   const [priority, setPriority] = useState<'高' | '中' | '普通'>('高');
   const [authScope, setAuthScope] = useState<'project_only' | 'enterprise_shared'>('project_only');
+  const [visibilityScope, setVisibilityScope] = useState<ProjectVisibilityScope>('group_shared');
   const [dueDate, setDueDate] = useState('2026-12-22');
   const [startStageMode, setStartStageMode] = useState<'auto' | 'lineart' | 'concept' | 'deepen'>('auto');
 
@@ -396,6 +397,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
     setAssigneeIds([isLead ? defaultAssigneeId : currentDesignerId || defaultAssigneeId]);
     setPriority('高');
     setAuthScope('project_only');
+    setVisibilityScope('group_shared');
     setDueDate('2026-12-22');
     setMeetingNotesFile('');
     setMeetingNotesUrl('');
@@ -425,6 +427,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
     setAssigneeIds(getTaskAssigneeIds(t));
     setPriority(t.priority);
     setAuthScope(t.authScope);
+    setVisibilityScope(t.visibilityScope || (t.authScope === 'enterprise_shared' ? 'public_shared' : 'group_shared'));
     setDueDate(t.dueDate);
     setMeetingNotesFile(t.meetingNotesFile || '');
     setMeetingNotesUrl(t.meetingNotesUrl || '');
@@ -451,6 +454,8 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
           brief: brief.trim() || target.brief,
           assigneeId: primaryAssigneeId,
           assigneeIds: resolvedAssigneeIds,
+          ownerGroup: getDesigner(primaryAssigneeId)?.group || target.ownerGroup,
+          visibilityScope,
           priority,
           authScope,
           dueDate,
@@ -493,6 +498,8 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
       meetingNotesUrl: meetingNotesUrl || undefined,
       assigneeId: primaryAssigneeId,
       assigneeIds: resolvedAssigneeIds,
+      ownerGroup: getDesigner(primaryAssigneeId)?.group || '文创综合组',
+      visibilityScope,
       dispatchedBy: currentUserName,
       dispatchedAt: '刚刚',
       dueDate,
@@ -814,8 +821,36 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                 <div className="flex-1 min-w-0 flex flex-col justify-between">
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className="text-[11px] text-[#8E9390] font-medium tracking-wide truncate">
-                        {task.museum} · {task.category}
+                      <span className="text-[11px] text-[#8E9390] font-medium tracking-wide truncate inline-flex items-center gap-1.5">
+                        <span className="truncate">{task.museum} · {task.category}</span>
+                        {(() => {
+                          const vScope = task.visibilityScope || (task.authScope === 'enterprise_shared' ? 'public_shared' : 'group_shared');
+                          const gName = task.ownerGroup || membersList[0]?.group || '';
+                          return (
+                            <span
+                              title={
+                                vScope === 'public_shared'
+                                  ? '全员公共共享（跨组只读可参考）'
+                                  : vScope === 'assignees_only'
+                                    ? '仅指派协作者与主管可见（同组隔离）'
+                                    : `组内共享 · 跨组隔离（仅「${gName || '本组'}」可见）`
+                              }
+                              className={`shrink-0 px-1.5 py-0.2 rounded-full text-[10px] font-medium border ${
+                                vScope === 'public_shared'
+                                  ? 'bg-[#EEF2FF] text-[#3730A3] border-[#C7D2FE]'
+                                  : vScope === 'assignees_only'
+                                    ? 'bg-[#F5F5F4] text-[#57534E] border-black/10'
+                                    : 'bg-[#E9F3F1] text-[#135B56] border-[#135B56]/20'
+                              }`}
+                            >
+                              {vScope === 'public_shared'
+                                ? '公共共享'
+                                : vScope === 'assignees_only'
+                                  ? '仅协作者'
+                                  : `组内共享${gName ? `·${gName}` : ''}`}
+                            </span>
+                          );
+                        })()}
                       </span>
                       <div className="flex items-center gap-1.5 shrink-0">
                         {task.meetingNotesFile && task.meetingNotesUrl && (
@@ -1039,7 +1074,13 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                   onClick={() => onOpenInWorkbench(task.id)}
                   className="inline-flex items-center gap-1 text-xs font-medium text-[#135B56] hover:bg-[#E9F3F1] px-3.5 py-1.5 rounded-xl transition-colors cursor-pointer shrink-0"
                 >
-                  {isReviewer ? '进入只读审阅' : task.status === 'pending' ? '开始设计' : '进入工作台'}
+                  {isReviewer
+                    ? '进入只读审阅'
+                    : !isLead && !taskAssigneeIds.includes(currentDesignerId)
+                      ? '只读参考画布'
+                      : task.status === 'pending'
+                        ? '开始设计'
+                        : '进入工作台'}
                   <ArrowUpRight className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -1645,6 +1686,34 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                           </button>
                         );
                       })}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#111318] mb-1.5">
+                      组织架构可见权限（组级隔离）
+                    </label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: 'group_shared', title: '组内共享', desc: '本组可见 · 跨组隔离' },
+                          { id: 'public_shared', title: '公共共享', desc: '全公司只读可参考' },
+                          { id: 'assignees_only', title: '仅协作者', desc: '仅勾选成员与主管可见' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setVisibilityScope(opt.id)}
+                          className={`px-2.5 py-2 rounded-xl border text-left transition-all cursor-pointer ${
+                            visibilityScope === opt.id
+                              ? 'bg-[#E9F3F1] border-[#135B56] text-[#135B56]'
+                              : 'bg-white border-black/[0.09] text-[#4A4F4D] hover:border-[#135B56]/40'
+                          }`}
+                        >
+                          <div className="text-[11.5px] font-semibold">{opt.title}</div>
+                          <div className="text-[10px] opacity-75 mt-0.5">{opt.desc}</div>
+                        </button>
+                      ))}
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
