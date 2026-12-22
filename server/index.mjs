@@ -148,21 +148,59 @@ function purgeEphemeralRefs() {
   }
 }
 
+function isPublicOriginHostname(hostname) {
+  const h = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h) return false;
+  if (
+    h === 'localhost' ||
+    h === '127.0.0.1' ||
+    h === '0.0.0.0' ||
+    h === '::1' ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal') ||
+    /^10\./.test(h) ||
+    /^192\.168\./.test(h) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function resolvePublicOriginFromReq(req) {
+  const candidates = [];
+  if (process.env.PUBLIC_BASE_URL) {
+    candidates.push(String(process.env.PUBLIC_BASE_URL).trim());
+  }
+  if (req.headers.origin) {
+    candidates.push(String(req.headers.origin).trim());
+  }
+  if (req.headers.referer) {
+    candidates.push(String(req.headers.referer).trim());
+  }
+  const fwdHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+  const fwdProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  if (fwdHost) candidates.push(`${fwdProto}://${fwdHost}`);
+  const reqHost = String(req.headers.host || '').split(',')[0].trim();
+  if (reqHost) candidates.push(`${fwdProto}://${reqHost}`);
+
+  for (const raw of candidates) {
+    try {
+      const u = new URL(raw);
+      if ((u.protocol === 'http:' || u.protocol === 'https:') && isPublicOriginHostname(u.hostname)) {
+        return u.origin;
+      }
+    } catch {
+      // ignore invalid header value
+    }
+  }
+  return '';
+}
+
 function registerEphemeralRefBuffer(req, buf) {
   if (!buf || !Buffer.isBuffer(buf) || buf.length === 0) return '';
-  const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
-  const hostname = rawHost.replace(/:\d+$/, '').toLowerCase();
-  if (
-    !hostname ||
-    hostname === 'localhost' ||
-    hostname === '127.0.0.1' ||
-    hostname === '::1' ||
-    /^10\./.test(hostname) ||
-    /^192\.168\./.test(hostname) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(hostname)
-  ) {
-    return '';
-  }
+  const publicOrigin = resolvePublicOriginFromReq(req);
+  if (!publicOrigin) return '';
   purgeEphemeralRefs();
   let mime = 'image/jpeg';
   let ext = 'jpg';
@@ -175,8 +213,9 @@ function registerEphemeralRefBuffer(req, buf) {
   }
   const token = `${crypto.randomBytes(16).toString('hex')}.${ext}`;
   ephemeralRefStore.set(token, { buf, mime, expiresAt: Date.now() + 180_000 });
-  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
-  return `${proto}://${rawHost}/api/public-ref/${token}`;
+  const refUrl = `${publicOrigin}/api/public-ref/${token}`;
+  console.log(`[AI Ref Bridge] 公网参考图链接已生成: ${refUrl}`);
+  return refUrl;
 }
 
 app.get('/api/public-ref/:token', (req, res) => {
@@ -3820,17 +3859,18 @@ app.post('/api/ai/lineart', requireAuth, async (req, res) => {
   let actualLineartModel = '';
 
   const stylePromptMap = {
-    vector: '标准文创白描矢量线稿：外轮廓线条加粗闭合、内部纹样结构线条清晰均匀、主次分明',
-    minimal: '极简文创压铸线稿：只保留完整闭合的主体轮廓与核心装饰大纹样，彻底简化琐碎肌理',
-    fine: '精细工笔白描线稿：完整还原器物外轮廓与全部雕刻/彩绘纹样细节，线条干净流畅',
+    vector:
+      'clean black-and-white vector technical line art, bold closed outer contour, clear uniform interior decorative lines',
+    minimal:
+      'minimalist black-and-white vector die-cut outline, bold closed outer silhouette and primary motif lines only, simplify tiny surface grain',
+    fine:
+      'fine detailed gongbi black-and-white ink line art, faithfully tracing the exact outer silhouette and every carved/relief motif of the reference image',
   };
   const semanticLineartPrompt = [
-    '将参考文物/产品图语义重绘为专业博物馆文创黑白白描线稿（flat 2D black and white cultural-creative vector lineart illustration）。',
+    'Strict 2D black-and-white technical line art illustration (纯黑白单色白描矢量线稿) tracing the EXACT subject, silhouette, proportions, and motifs of the reference image.',
     stylePromptMap[style] || stylePromptMap.vector,
-    '严格要求：1）纯白背景（#FFFFFF），彻底去除拍摄背景、桌面阴影、高光反光与明暗渐变；',
-    '2）外轮廓线必须 100% 完整闭合连续，绝不可因高光而断线；',
-    '3）内部纹样（如莲瓣、饕餮、山水、卷草等）按完整对称结构清晰勾勒，零杂点零噪点，可直接导入 Illustrator/Procreate 描线开模。',
-    prompt ? `补充要求：${prompt}` : '',
+    'Pure solid #FFFFFF white background, crisp dark #000000 ink strokes, 100% closed outer contour, zero background clutter, zero shadows, zero metallic glare, zero gradients, do NOT add or invent any unrelated objects.',
+    prompt ? `Additional requirement: ${prompt}` : '',
   ]
     .filter(Boolean)
     .join(' ');

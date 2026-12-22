@@ -2341,33 +2341,64 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         // Auto-vectorize PNG -> true closed SVG <path> and persist via sanitized /api/uploads/svg
         try {
           const { processLineartForExport } = await import('../utils/lineartVectorizer');
-          const vec = await processLineartForExport(res.resultUrl, {
-            threshold: 185,
-            speckleSize: lineartStyle === 'minimal' ? 10 : 6,
+          let vec = await processLineartForExport(res.resultUrl, {
+            threshold: 188,
+            speckleSize: lineartStyle === 'minimal' ? 10 : 5,
             strokeWeight: 0,
             simplify: lineartStyle === 'minimal' ? 1.8 : lineartStyle === 'fine' ? 0.9 : 1.2,
             inkColor: '#141414',
             maxSize: 1024,
           });
+          // Retry with higher threshold / edge fallback if fine light-gray lines produced a nearly blank SVG
+          if (vec.pathCount < 6) {
+            const retryVec = await processLineartForExport(res.resultUrl, {
+              threshold: 222,
+              speckleSize: 2,
+              strokeWeight: 1,
+              simplify: 0.9,
+              inkColor: '#141414',
+              maxSize: 1024,
+              mode: 'auto',
+            });
+            if (retryVec.pathCount > vec.pathCount) vec = retryVec;
+          }
           if (!isMountedRef.current || deletedNodeIdsRef.current.has(nodeId)) return;
-          const uploadedSvg = await api.uploadLineartSvg(vec.svgString, 'lineart');
-          setNodes((prev) =>
-            prev.map((n) =>
-              n.id === nodeId
-                ? {
-                    ...n,
-                    svgUrl: uploadedSvg.url,
-                    svgPathCount: vec.pathCount,
-                    svgAnchorCount: vec.anchorCount,
-                    modelLabel:
-                      res.executionMode === 'live'
-                        ? `SVG 矢量 · ${vec.pathCount} 路径`
-                        : `本地轮廓预演 · ${vec.pathCount} 路径`,
-                  }
-                : n
-            )
-          );
-          onNotify(`「${styleLabel}」已自动转为闭合 SVG 矢量（${vec.pathCount} 条路径）并直接渲染于画布！`);
+          if (vec.pathCount < 3) {
+            // Keep crisp raster AI lineart instead of overwriting with an empty SVG
+            setNodes((prev) =>
+              prev.map((n) =>
+                n.id === nodeId
+                  ? {
+                      ...n,
+                      modelLabel:
+                        res.executionMode === 'live'
+                          ? `${res.modelUsed || '专用线稿引擎'} · 高清线稿`
+                          : '本地轮廓预演',
+                    }
+                  : n
+              )
+            );
+            onNotify(`「${styleLabel}」线稿已生成（可在右下角点「导出线稿」精细调节 SVG 阈值）`);
+          } else {
+            const uploadedSvg = await api.uploadLineartSvg(vec.svgString, 'lineart');
+            setNodes((prev) =>
+              prev.map((n) =>
+                n.id === nodeId
+                  ? {
+                      ...n,
+                      svgUrl: uploadedSvg.url,
+                      svgPathCount: vec.pathCount,
+                      svgAnchorCount: vec.anchorCount,
+                      modelLabel:
+                        res.executionMode === 'live'
+                          ? `SVG 矢量 · ${vec.pathCount} 路径`
+                          : `本地轮廓预演 · ${vec.pathCount} 路径`,
+                    }
+                  : n
+              )
+            );
+            onNotify(`「${styleLabel}」已自动转为闭合 SVG 矢量（${vec.pathCount} 条路径）并直接渲染于画布！`);
+          }
         } catch {
           // Keep clean raster if vectorization fails
           setNodes((prev) =>

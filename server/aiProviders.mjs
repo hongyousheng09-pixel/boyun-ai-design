@@ -211,6 +211,18 @@ function resolveLiblibImageSize(aspectRatio) {
   }
 }
 
+function resolveLiblibAspectRatio(aspectRatio) {
+  switch (aspectRatio) {
+    case '3:4':
+      return 'portrait';
+    case '16:9':
+    case '4:3':
+      return 'landscape';
+    default:
+      return 'square';
+  }
+}
+
 async function executeLiblibImageCall({
   endpoint,
   activeKey,
@@ -219,6 +231,8 @@ async function executeLiblibImageCall({
   prompt,
   aspectRatio = '1:1',
   publicSourceImageUrl = '',
+  isLineart = false,
+  strictReference = false,
   prefix = 'liblib',
   signal,
 }) {
@@ -229,6 +243,7 @@ async function executeLiblibImageCall({
   const cleanSecret = activeSecret.trim();
   const cleanPrompt = String(prompt || '').trim().slice(0, 2000) || 'museum cultural creative product design, studio lighting';
   const imageSize = resolveLiblibImageSize(aspectRatio);
+  const presetRatio = resolveLiblibAspectRatio(aspectRatio);
   const validWorkflowUuid = isValidLiblibUuid(workflowId) ? String(workflowId).trim() : '';
 
   const submitLiblib = async (targetEndpoint, payload) => {
@@ -252,9 +267,16 @@ async function executeLiblibImageCall({
     return data;
   };
 
+  const isFatalLiblibAuthOrQuotaError = (err) => {
+    const msg = String(err?.liblibMsg || err?.message || '');
+    return /签名|AccessKey|SecretKey|鉴权|余额|积分|算力|signature|unauthorized|insufficient/i.test(msg);
+  };
+
   let submitData = null;
   let usedStatusPath = '/api/generate/webui/status';
   let usedImg2Img = false;
+  let usedModelLabel = 'Liblib Star-3 Ultra';
+  let lastRefErrMsg = '';
 
   if (validWorkflowUuid && /\/comfyui\//i.test(endpoint)) {
     // Explicit user-supplied ComfyUI Workflow UUID
@@ -266,28 +288,142 @@ async function executeLiblibImageCall({
       },
     });
     usedStatusPath = '/api/generate/comfyui/status';
+    usedModelLabel = 'Liblib ComfyUI 工作流';
   } else {
-    // Default zero-workflow path: Liblib official Star-3 Alpha Ultra API!
-    if (publicSourceImageUrl && /^https?:\/\//i.test(publicSourceImageUrl)) {
+    const hasPublicRef = Boolean(publicSourceImageUrl && /^https?:\/\//i.test(publicSourceImageUrl));
+    const requireRefLock = Boolean(isLineart || strictReference);
+
+    if (requireRefLock && !hasPublicRef) {
+      throw new Error(
+        'Liblib 参考图锁图需要公网可访问的图片地址（当前未能获取本服务的公网访问地址），已中止以避免脱离原图生成无关画面'
+      );
+    }
+
+    if (hasPublicRef) {
+      const text2imgUrl = new URL('/api/generate/webui/text2img/ultra', endpoint).toString();
       const img2imgUrl = new URL('/api/generate/webui/img2img/ultra', endpoint).toString();
-      try {
-        submitData = await submitLiblib(img2imgUrl, {
-          templateUuid: LIBLIB_ULTRA_IMG2IMG_TEMPLATE,
-          generateParams: {
-            prompt: cleanPrompt,
-            sourceImage: publicSourceImageUrl,
-            imgCount: 1,
-          },
-        });
-        usedImg2Img = true;
-      } catch (imgErr) {
-        const msg = String(imgErr?.liblibMsg || imgErr?.message || '');
-        // Auth / quota errors should surface immediately; only fall back to text2img on sourceImage / template param errors
-        if (/签名|AccessKey|SecretKey|鉴权|余额|积分|算力|signature|unauthorized|insufficient/i.test(msg)) {
-          throw imgErr;
+
+      // Build ordered reference-conditioned attempts (lineart prefers ControlNet line first; general img2img prefers img2img/ultra first)
+      const refAttempts = isLineart
+        ? [
+            {
+              label: 'Liblib Star-3 Ultra (ControlNet 线稿锁图)',
+              url: text2imgUrl,
+              payload: {
+                templateUuid: LIBLIB_ULTRA_TEXT2IMG_TEMPLATE,
+                generateParams: {
+                  prompt: cleanPrompt,
+                  aspectRatio: presetRatio,
+                  imgCount: 1,
+                  steps: 30,
+                  controlnet: {
+                    controlType: 'line',
+                    controlImage: publicSourceImageUrl,
+                  },
+                },
+              },
+            },
+            {
+              label: 'Liblib Star-3 Ultra (图生图+线稿锁图)',
+              url: img2imgUrl,
+              payload: {
+                templateUuid: LIBLIB_ULTRA_IMG2IMG_TEMPLATE,
+                generateParams: {
+                  prompt: cleanPrompt,
+                  sourceImage: publicSourceImageUrl,
+                  imgCount: 1,
+                  controlnet: {
+                    controlType: 'line',
+                    controlImage: publicSourceImageUrl,
+                  },
+                },
+              },
+            },
+            {
+              label: 'Liblib Star-3 Ultra (图生图)',
+              url: img2imgUrl,
+              payload: {
+                templateUuid: LIBLIB_ULTRA_IMG2IMG_TEMPLATE,
+                generateParams: {
+                  prompt: cleanPrompt,
+                  sourceImage: publicSourceImageUrl,
+                  imgCount: 1,
+                },
+              },
+            },
+          ]
+        : [
+            {
+              label: 'Liblib Star-3 Ultra (图生图+深度锁图)',
+              url: img2imgUrl,
+              payload: {
+                templateUuid: LIBLIB_ULTRA_IMG2IMG_TEMPLATE,
+                generateParams: {
+                  prompt: cleanPrompt,
+                  sourceImage: publicSourceImageUrl,
+                  imgCount: 1,
+                  controlnet: {
+                    controlType: 'depth',
+                    controlImage: publicSourceImageUrl,
+                  },
+                },
+              },
+            },
+            {
+              label: 'Liblib Star-3 Ultra (图生图)',
+              url: img2imgUrl,
+              payload: {
+                templateUuid: LIBLIB_ULTRA_IMG2IMG_TEMPLATE,
+                generateParams: {
+                  prompt: cleanPrompt,
+                  sourceImage: publicSourceImageUrl,
+                  imgCount: 1,
+                },
+              },
+            },
+            {
+              label: 'Liblib Star-3 Ultra (ControlNet 线稿锁图)',
+              url: text2imgUrl,
+              payload: {
+                templateUuid: LIBLIB_ULTRA_TEXT2IMG_TEMPLATE,
+                generateParams: {
+                  prompt: cleanPrompt,
+                  aspectRatio: presetRatio,
+                  imgCount: 1,
+                  steps: 30,
+                  controlnet: {
+                    controlType: 'line',
+                    controlImage: publicSourceImageUrl,
+                  },
+                },
+              },
+            },
+          ];
+
+      for (const attempt of refAttempts) {
+        try {
+          submitData = await submitLiblib(attempt.url, attempt.payload);
+          usedImg2Img = true;
+          usedModelLabel = attempt.label;
+          console.log(`[Liblib] 参考图锁图提交成功: ${attempt.label}`);
+          break;
+        } catch (imgErr) {
+          lastRefErrMsg = String(imgErr?.liblibMsg || imgErr?.message || '未知错误');
+          console.warn(`[Liblib] ${attempt.label} 未成功: ${lastRefErrMsg}`);
+          if (isFatalLiblibAuthOrQuotaError(imgErr)) {
+            throw imgErr;
+          }
         }
       }
+
+      // NEVER silently fall back to blind text2img when reference locking is required!
+      if (!submitData && requireRefLock) {
+        throw new Error(
+          `Liblib 参考图锁图通道未成功（${lastRefErrMsg || '云端无法读取参考图'}）。为避免脱离原图乱画，已中止并拒绝退回纯文生图，请重试或检查服务器公网访问`
+        );
+      }
     }
+
     if (!submitData) {
       const text2imgUrl = new URL('/api/generate/webui/text2img/ultra', endpoint).toString();
       submitData = await submitLiblib(text2imgUrl, {
@@ -350,7 +486,7 @@ async function executeLiblibImageCall({
   return {
     imageUrl: await downloadRemoteImageToUploads(remoteUrl, prefix),
     referenceConditioned: usedImg2Img,
-    modelUsed: usedImg2Img ? 'Liblib Star-3 Ultra (图生图)' : 'Liblib Star-3 Ultra',
+    modelUsed: usedModelLabel,
   };
 }
 
@@ -1234,6 +1370,8 @@ export async function executeLiveImageGeneration({
         prompt,
         aspectRatio,
         publicSourceImageUrl,
+        isLineart: false,
+        strictReference,
         prefix: 'liblib',
         signal: controller.signal,
       });
@@ -1667,6 +1805,8 @@ export async function executeLiveInpaint({
         prompt: fullPrompt,
         aspectRatio: '1:1',
         publicSourceImageUrl,
+        isLineart,
+        strictReference: true,
         prefix: isLineart ? 'lineart' : 'inpaint',
         signal: controller.signal,
       });
