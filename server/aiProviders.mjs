@@ -161,8 +161,24 @@ export async function downloadRemoteImageToUploads(url, prefix = 'ai') {
 }
 
 /**
- * LiblibAI OpenAPI HMAC-SHA1 URL signature helper.
+ * LiblibAI OpenAPI helpers: HMAC-SHA1 URL signing, UUID validation, and official Ultra / ComfyUI execution.
  */
+const LIBLIB_ULTRA_TEXT2IMG_TEMPLATE = '5d7e67009b344550bc1aa6ccbfa1d7f4';
+const LIBLIB_ULTRA_IMG2IMG_TEMPLATE = '07e00af4fc464c7ab55ff906f8acf1b7';
+
+function isOfficialLiblibEngine(modelId, protocol, endpoint) {
+  return (modelId === 'liblib' || protocol === 'liblib') && /liblib/i.test(endpoint || '');
+}
+
+function isValidLiblibUuid(val) {
+  const s = String(val || '').trim();
+  if (!s || s.includes('@')) return false;
+  return (
+    /^[0-9a-f]{32}$/i.test(s) ||
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)
+  );
+}
+
 function buildLiblibSignedUrl(endpointUrl, accessKey, secretKey) {
   const u = new URL(endpointUrl);
   const timestamp = String(Date.now());
@@ -180,6 +196,162 @@ function buildLiblibSignedUrl(endpointUrl, accessKey, secretKey) {
   u.searchParams.set('Timestamp', timestamp);
   u.searchParams.set('SignatureNonce', signatureNonce);
   return u.toString();
+}
+
+function resolveLiblibImageSize(aspectRatio) {
+  switch (aspectRatio) {
+    case '4:3':
+      return { width: 1152, height: 896 };
+    case '3:4':
+      return { width: 896, height: 1152 };
+    case '16:9':
+      return { width: 1280, height: 768 };
+    default:
+      return { width: 1024, height: 1024 };
+  }
+}
+
+async function executeLiblibImageCall({
+  endpoint,
+  activeKey,
+  activeSecret,
+  workflowId,
+  prompt,
+  aspectRatio = '1:1',
+  publicSourceImageUrl = '',
+  prefix = 'liblib',
+  signal,
+}) {
+  if (!activeSecret || !activeSecret.trim()) {
+    throw new Error('Liblib 官方接口需要同时填写 Access Key (AK) 和 Secret Key (SK)，请在「模型中心」补全 SK');
+  }
+  const cleanKey = activeKey.trim();
+  const cleanSecret = activeSecret.trim();
+  const cleanPrompt = String(prompt || '').trim().slice(0, 2000) || 'museum cultural creative product design, studio lighting';
+  const imageSize = resolveLiblibImageSize(aspectRatio);
+  const validWorkflowUuid = isValidLiblibUuid(workflowId) ? String(workflowId).trim() : '';
+
+  const submitLiblib = async (targetEndpoint, payload) => {
+    const signedUrl = buildLiblibSignedUrl(targetEndpoint, cleanKey, cleanSecret);
+    const resp = await fetch(signedUrl, {
+      method: 'POST',
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    const data = await resp.json().catch(() => ({}));
+    const code = typeof data?.code === 'number' ? data.code : resp.ok ? 0 : resp.status;
+    if (!resp.ok || code !== 0) {
+      const msg = data?.msg || data?.message || `HTTP ${resp.status}`;
+      const err = new Error(`Liblib 接口返回错误（code ${code}）：${msg}`);
+      err.liblibCode = code;
+      err.liblibMsg = msg;
+      throw err;
+    }
+    return data;
+  };
+
+  let submitData = null;
+  let usedStatusPath = '/api/generate/webui/status';
+  let usedImg2Img = false;
+
+  if (validWorkflowUuid && /\/comfyui\//i.test(endpoint)) {
+    // Explicit user-supplied ComfyUI Workflow UUID
+    submitData = await submitLiblib(endpoint, {
+      templateUuid: validWorkflowUuid,
+      generateParams: {
+        prompt: cleanPrompt,
+        imgCount: 1,
+      },
+    });
+    usedStatusPath = '/api/generate/comfyui/status';
+  } else {
+    // Default zero-workflow path: Liblib official Star-3 Alpha Ultra API!
+    if (publicSourceImageUrl && /^https?:\/\//i.test(publicSourceImageUrl)) {
+      const img2imgUrl = new URL('/api/generate/webui/img2img/ultra', endpoint).toString();
+      try {
+        submitData = await submitLiblib(img2imgUrl, {
+          templateUuid: LIBLIB_ULTRA_IMG2IMG_TEMPLATE,
+          generateParams: {
+            prompt: cleanPrompt,
+            sourceImage: publicSourceImageUrl,
+            imgCount: 1,
+          },
+        });
+        usedImg2Img = true;
+      } catch (imgErr) {
+        const msg = String(imgErr?.liblibMsg || imgErr?.message || '');
+        // Auth / quota errors should surface immediately; only fall back to text2img on sourceImage / template param errors
+        if (/签名|AccessKey|SecretKey|鉴权|余额|积分|算力|signature|unauthorized|insufficient/i.test(msg)) {
+          throw imgErr;
+        }
+      }
+    }
+    if (!submitData) {
+      const text2imgUrl = new URL('/api/generate/webui/text2img/ultra', endpoint).toString();
+      submitData = await submitLiblib(text2imgUrl, {
+        templateUuid: LIBLIB_ULTRA_TEXT2IMG_TEMPLATE,
+        generateParams: {
+          prompt: cleanPrompt,
+          imageSize,
+          imgCount: 1,
+          steps: 30,
+        },
+      });
+    }
+  }
+
+  let remoteUrl = submitData?.data?.images?.[0]?.imageUrl || submitData?.data?.url || '';
+  const genUuid = submitData?.data?.generateUuid || '';
+
+  if (!remoteUrl && genUuid) {
+    const primaryStatusUrl = new URL(usedStatusPath, endpoint).toString();
+    const fallbackStatusUrl = new URL('/api/generate/webui/status', endpoint).toString();
+    for (let attempt = 0; attempt < 30; attempt++) {
+      await new Promise((r) => setTimeout(r, 3000));
+      let pollData = null;
+      for (const stUrl of primaryStatusUrl === fallbackStatusUrl ? [primaryStatusUrl] : [primaryStatusUrl, fallbackStatusUrl]) {
+        const pollSigned = buildLiblibSignedUrl(stUrl, cleanKey, cleanSecret);
+        const pollResp = await fetch(pollSigned, {
+          method: 'POST',
+          redirect: 'error',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ generateUuid: genUuid }),
+          signal,
+        });
+        const parsed = await pollResp.json().catch(() => ({}));
+        if (pollResp.ok && (parsed?.code === 0 || parsed?.data)) {
+          pollData = parsed;
+          break;
+        }
+      }
+      if (!pollData) continue;
+      const imgUrl = pollData?.data?.images?.[0]?.imageUrl || pollData?.data?.url;
+      if (imgUrl) {
+        remoteUrl = imgUrl;
+        break;
+      }
+      const st = Number(pollData?.data?.generateStatus ?? pollData?.data?.status);
+      if (st === 6 || st === 7) {
+        throw new Error(pollData?.data?.generateMsg || pollData?.msg || 'Liblib 云端任务生成失败，请调整描述后重试');
+      }
+    }
+  }
+
+  if (!remoteUrl) {
+    throw new Error(
+      genUuid
+        ? `Liblib 云端任务生成超时（ID: ${genUuid}），当前队列较忙，请稍后点「重试」`
+        : submitData?.msg || 'Liblib 接口未返回图片结果，请核对 AK/SK 余额与权限'
+    );
+  }
+
+  return {
+    imageUrl: await downloadRemoteImageToUploads(remoteUrl, prefix),
+    referenceConditioned: usedImg2Img,
+    modelUsed: usedImg2Img ? 'Liblib Star-3 Ultra (图生图)' : 'Liblib Star-3 Ultra',
+  };
 }
 
 /**
@@ -332,7 +504,7 @@ export async function fetchProviderLiveModels({ modelId, endpoint, apiKey, proto
 /**
  * Test real outbound HTTP connectivity to a configured provider endpoint.
  */
-export async function testProviderConnectivity({ modelId, endpoint, apiKey, secretKey, modelVersion }) {
+export async function testProviderConnectivity({ modelId, protocol, endpoint, apiKey, secretKey, modelVersion }) {
   const started = Date.now();
   try {
     await assertSafeOutboundUrlResolved(endpoint);
@@ -343,7 +515,7 @@ export async function testProviderConnectivity({ modelId, endpoint, apiKey, secr
     return {
       ok: false,
       latencyMs: 0,
-      message: '尚未填写 API Key（请在输入框填入正式 Key 后保存并测试）',
+      message: '尚未填写 API Key（请在输入框填入正式 Key 后保存并校验）',
     };
   }
 
@@ -355,9 +527,18 @@ export async function testProviderConnectivity({ modelId, endpoint, apiKey, secr
     let body = null;
     let method = 'POST';
 
-    if (modelId === 'liblib' && /liblib/i.test(endpoint || '')) {
-      targetUrl = buildLiblibSignedUrl(endpoint, apiKey.trim(), secretKey?.trim());
-      body = JSON.stringify({ ping: true });
+    if (isOfficialLiblibEngine(modelId, protocol, endpoint)) {
+      if (!secretKey || !secretKey.trim()) {
+        return {
+          ok: false,
+          latencyMs: 0,
+          message: 'Liblib 官方接口需要同时填写 Access Key (AK) 和 Secret Key (SK)',
+        };
+      }
+      // Query read-only /api/generate/webui/status (0 credit cost) to verify REAL HMAC-SHA1 AK/SK signature!
+      const statusUrl = new URL('/api/generate/webui/status', endpoint).toString();
+      targetUrl = buildLiblibSignedUrl(statusUrl, apiKey.trim(), secretKey.trim());
+      body = JSON.stringify({ generateUuid: '00000000000000000000000000000000' });
     } else {
       headers.Authorization = `Bearer ${apiKey.trim()}`;
       const modelsProbe = resolveCompatibleRoute(endpoint, '/models');
@@ -378,6 +559,39 @@ export async function testProviderConnectivity({ modelId, endpoint, apiKey, secr
       signal: controller.signal,
     });
     const latencyMs = Date.now() - started;
+
+    if (isOfficialLiblibEngine(modelId, protocol, endpoint)) {
+      const json = await resp.json().catch(() => ({}));
+      const msg = String(json?.msg || json?.message || '');
+      const code = typeof json?.code === 'number' ? json.code : resp.status;
+      if (
+        resp.status === 401 ||
+        resp.status === 403 ||
+        code === 401 ||
+        code === 403 ||
+        code === 100001 ||
+        code === 100004 ||
+        /签名|AccessKey|SecretKey|鉴权|无效|不匹配|signature|unauthorized|invalid.*key/i.test(msg)
+      ) {
+        return {
+          ok: false,
+          latencyMs,
+          message: `Liblib 鉴权失败（${msg || `code ${code}`}），请点击输入框右侧小眼睛核对 AK 与 SK 是否正确`,
+        };
+      }
+      if (resp.ok || resp.status === 400 || resp.status === 422) {
+        return {
+          ok: true,
+          latencyMs,
+          message: `Liblib 官方网关与 AK/SK 签名校验通过（延迟 ${latencyMs}ms）`,
+        };
+      }
+      return {
+        ok: false,
+        latencyMs,
+        message: `Liblib 网关返回 HTTP ${resp.status}（${msg || '请核对接口地址'}）`,
+      };
+    }
 
     if (resp.status === 401 || resp.status === 403) {
       return {
@@ -994,6 +1208,7 @@ export async function executeLiveImageGeneration({
   negativePrompt = '',
   referenceBuffer = null,
   styleRefBuffer = null,
+  publicSourceImageUrl = '',
   strictReference = false,
   seed = null,
 }) {
@@ -1010,64 +1225,20 @@ export async function executeLiveImageGeneration({
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 180, 180) * 1000);
   try {
-    if (model.id === 'liblib' && /liblib/i.test(endpoint || '')) {
-      const signedUrl = buildLiblibSignedUrl(endpoint, activeKey, activeSecret);
-      const resp = await fetch(signedUrl, {
-        method: 'POST',
-        redirect: 'error',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          templateUuid: workflowDeepenId || undefined,
-          generateParams: {
-            prompt: String(prompt || '').slice(0, 4000),
-            negativePrompt: String(negativePrompt || '').slice(0, 2000),
-            aspectRatio,
-            imgCount: 1,
-            seed: parsedSeed ?? undefined,
-            sourceImageBase64: referenceBuffer ? referenceBuffer.toString('base64') : undefined,
-          },
-        }),
+    if (isOfficialLiblibEngine(model.id, model.protocol || model.apiConfig?.protocol, endpoint)) {
+      const libRes = await executeLiblibImageCall({
+        endpoint,
+        activeKey,
+        activeSecret,
+        workflowId: workflowDeepenId,
+        prompt,
+        aspectRatio,
+        publicSourceImageUrl,
+        prefix: 'liblib',
         signal: controller.signal,
       });
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(data?.msg || `Liblib 返回 HTTP ${resp.status}`);
-      let remoteUrl = data?.data?.images?.[0]?.imageUrl || data?.data?.url;
-      const genUuid = data?.data?.generateUuid;
-      if (!remoteUrl && genUuid) {
-        // Liblib official API is async: poll /api/generate/webui/status until completed (up to ~60s)
-        const statusEndpoint = new URL('/api/generate/webui/status', endpoint).toString();
-        for (let attempt = 0; attempt < 20; attempt++) {
-          await new Promise((r) => setTimeout(r, 3000));
-          const pollUrl = buildLiblibSignedUrl(statusEndpoint, activeKey, activeSecret);
-          const pollResp = await fetch(pollUrl, {
-            method: 'POST',
-            redirect: 'error',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ generateUuid: genUuid }),
-            signal: controller.signal,
-          });
-          const pollData = await pollResp.json().catch(() => ({}));
-          const imgUrl = pollData?.data?.images?.[0]?.imageUrl || pollData?.data?.url;
-          if (imgUrl) {
-            remoteUrl = imgUrl;
-            break;
-          }
-          const st = Number(pollData?.data?.generateStatus);
-          if (st === 6 || st === 7) {
-            throw new Error(pollData?.data?.generateMsg || pollData?.msg || 'Liblib 云端任务生成失败');
-          }
-        }
-      }
-      if (!remoteUrl) {
-        throw new Error(
-          genUuid
-            ? `Liblib 任务排队超时（ID: ${genUuid}），请稍后重试或检查 Workflow ID 配置`
-            : data?.msg || 'Liblib 接口未返回图片结果，若使用第三方中转请填 OpenAI 兼容中转地址'
-        );
-      }
       return {
-        imageUrl: await downloadRemoteImageToUploads(remoteUrl, 'liblib'),
-        referenceConditioned: Boolean(referenceBuffer),
+        ...libRes,
         seed: parsedSeed,
         seedSupported: true,
       };
@@ -1369,11 +1540,13 @@ export async function executeLiveInpaint({
   resolved,
   sourceBuffer,
   maskBuffer,
+  publicSourceImageUrl = '',
   prompt,
   keepPrompt,
+  isLineart = false,
 }) {
   if (!resolved?.activeKey) return null;
-  const { model, endpoint, activeKey, activeSecret, modelVersion, workflowDeepenId, timeoutSec } = resolved;
+  const { model, endpoint, activeKey, activeSecret, modelVersion, workflowLineartId, workflowDeepenId, timeoutSec } = resolved;
   await assertSafeOutboundUrlResolved(endpoint);
   const fullPrompt = keepPrompt
     ? `${String(prompt || '').slice(0, 3000)}；严格保持不变区域：${String(keepPrompt).slice(0, 1000)}`
@@ -1485,26 +1658,18 @@ export async function executeLiveInpaint({
       throw new Error('重绘接口未返回结果图');
     }
 
-    if (model.id === 'liblib' && /liblib/i.test(endpoint || '')) {
-      const signedUrl = buildLiblibSignedUrl(endpoint, activeKey, activeSecret);
-      const resp = await fetch(signedUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          templateUuid: workflowDeepenId || undefined,
-          generateParams: {
-            prompt: fullPrompt,
-            sourceImageBase64: sourceBuffer.toString('base64'),
-            maskImageBase64: maskBuffer ? maskBuffer.toString('base64') : undefined,
-          },
-        }),
+    if (isOfficialLiblibEngine(model.id, model.protocol || model.apiConfig?.protocol, endpoint)) {
+      return await executeLiblibImageCall({
+        endpoint,
+        activeKey,
+        activeSecret,
+        workflowId: isLineart ? workflowLineartId : workflowDeepenId,
+        prompt: fullPrompt,
+        aspectRatio: '1:1',
+        publicSourceImageUrl,
+        prefix: isLineart ? 'lineart' : 'inpaint',
         signal: controller.signal,
       });
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(data?.msg || `Liblib 局部重绘返回 HTTP ${resp.status}`);
-      const remoteUrl = data?.data?.images?.[0]?.imageUrl || data?.data?.url;
-      if (!remoteUrl) throw new Error('Liblib 未直接返回同步结果图');
-      return { imageUrl: await downloadRemoteImageToUploads(remoteUrl, 'inpaint') };
     }
 
     return executeLiveImageGeneration({ resolved, prompt: fullPrompt });

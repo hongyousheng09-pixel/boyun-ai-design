@@ -291,11 +291,19 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
       ? (enabledModels.reduce((acc, m) => acc + m.avgLatencySec, 0) / enabledModels.length).toFixed(1)
       : '0.0';
 
+  const sanitizeWorkflowId = (val?: string) => {
+    const clean = String(val || '').trim();
+    return clean.includes('@') ? '' : clean;
+  };
+
   const openConfigModal = (model: AIModelConfig, initialTab?: 'company' | 'personal') => {
     const resolvedPriority = getPriority(model.apiConfig);
     setConfigModelId(model.id);
     setDraftConfig({
       ...model.apiConfig,
+      workflowLineartId: sanitizeWorkflowId(model.apiConfig.workflowLineartId),
+      workflowDeepenId: sanitizeWorkflowId(model.apiConfig.workflowDeepenId),
+      personalWorkflowId: sanitizeWorkflowId(model.apiConfig.personalWorkflowId),
       keyPriority: resolvedPriority,
     });
     setDraftMeta({
@@ -400,6 +408,9 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
       configModelId,
       {
         ...draftConfig,
+        workflowLineartId: sanitizeWorkflowId(draftConfig.workflowLineartId),
+        workflowDeepenId: sanitizeWorkflowId(draftConfig.workflowDeepenId),
+        personalWorkflowId: sanitizeWorkflowId(draftConfig.personalWorkflowId),
         keyPriority: priority,
         usePersonalOverride: priority === 'personal_first',
       },
@@ -988,7 +999,7 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSaveConfig} className="p-6 space-y-4">
+            <form onSubmit={handleSaveConfig} autoComplete="off" className="p-6 space-y-4">
               {/* Universal Priority Choice (Available to Both Lead & Designer) */}
               <div>
                 <label className="block text-xs font-medium text-[#525866] mb-1.5">
@@ -1135,6 +1146,8 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                     </label>
                     <input
                       type="url"
+                      name="provider_endpoint_url"
+                      autoComplete="off"
                       required
                       value={draftConfig.endpoint}
                       onChange={(e) =>
@@ -1153,6 +1166,8 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                     <div className="relative">
                       <input
                         type={showKey ? 'text' : 'password'}
+                        name="company_provider_access_key"
+                        autoComplete="new-password"
                         value={draftConfig.apiKey}
                         placeholder="留空则不提供公司公共池"
                         onChange={(e) =>
@@ -1179,7 +1194,10 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                         <div className="relative">
                           <input
                             type={showSecret ? 'text' : 'password'}
+                            name="company_provider_secret_key"
+                            autoComplete="new-password"
                             value={draftConfig.secretKey ?? ''}
+                            placeholder="填入 Liblib 控制台的 Secret Key"
                             onChange={(e) =>
                               setDraftConfig({ ...draftConfig, secretKey: e.target.value })
                             }
@@ -1199,39 +1217,50 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-xs font-medium text-[#525866] mb-1.5">
-                            线稿提取 Workflow ID
-                          </label>
-                          <input
-                            type="text"
-                            value={draftConfig.workflowLineartId ?? ''}
-                            onChange={(e) =>
-                              setDraftConfig({
-                                ...draftConfig,
-                                workflowLineartId: e.target.value,
-                              })
-                            }
-                            className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
-                          />
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-xs font-medium text-[#525866] mb-1.5">
+                              线稿提取 Workflow ID（选填）
+                            </label>
+                            <input
+                              type="text"
+                              name="liblib_lineart_workflow_uuid"
+                              autoComplete="off"
+                              placeholder="留空自动走官方 Ultra 接口"
+                              value={draftConfig.workflowLineartId ?? ''}
+                              onChange={(e) =>
+                                setDraftConfig({
+                                  ...draftConfig,
+                                  workflowLineartId: e.target.value,
+                                })
+                              }
+                              className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-[#525866] mb-1.5">
+                              多视角 / 重绘 Workflow ID（选填）
+                            </label>
+                            <input
+                              type="text"
+                              name="liblib_deepen_workflow_uuid"
+                              autoComplete="off"
+                              placeholder="留空自动走官方 Ultra 接口"
+                              value={draftConfig.workflowDeepenId ?? ''}
+                              onChange={(e) =>
+                                setDraftConfig({
+                                  ...draftConfig,
+                                  workflowDeepenId: e.target.value,
+                                })
+                              }
+                              className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                            />
+                          </div>
                         </div>
-                        <div>
-                          <label className="block text-xs font-medium text-[#525866] mb-1.5">
-                            多视角 / 重绘 Workflow ID
-                          </label>
-                          <input
-                            type="text"
-                            value={draftConfig.workflowDeepenId ?? ''}
-                            onChange={(e) =>
-                              setDraftConfig({
-                                ...draftConfig,
-                                workflowDeepenId: e.target.value,
-                              })
-                            }
-                            className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
-                          />
-                        </div>
+                        <p className="text-[11px] text-[#7A756D] leading-relaxed">
+                          填好 AK 与 SK 即可直接出图：Workflow ID 留空时自动调用 Liblib 官方星流 Star-3 Ultra 接口；仅运行你在 Liblib 搭建的自定义 ComfyUI 工作流时再填 32 位 UUID。
+                        </p>
                       </div>
                     </>
                   ) : (
@@ -1413,6 +1442,8 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                     <div className="relative">
                       <input
                         type={showKey ? 'text' : 'password'}
+                        name="personal_provider_access_key"
+                        autoComplete="new-password"
                         value={draftConfig.personalApiKey ?? ''}
                         placeholder="粘贴你自己的 API Key（仅本人可用，其他成员不可见）"
                         onChange={(e) =>
@@ -1497,6 +1528,8 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                         </label>
                         <input
                           type={showSecret ? 'text' : 'password'}
+                          name="personal_provider_secret_key"
+                          autoComplete="new-password"
                           value={draftConfig.personalSecretKey ?? ''}
                           placeholder="填写个人 SK（选填）"
                           onChange={(e) =>
@@ -1511,6 +1544,8 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                         </label>
                         <input
                           type="text"
+                          name="personal_liblib_workflow_uuid"
+                          autoComplete="off"
                           value={draftConfig.personalWorkflowId ?? ''}
                           placeholder="留空则沿用公司标准工作流"
                           onChange={(e) =>
@@ -1603,7 +1638,7 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleCreateCustomModel} className="p-6 space-y-4">
+            <form onSubmit={handleCreateCustomModel} autoComplete="off" className="p-6 space-y-4">
               <div className="space-y-1.5">
                 <div className="text-xs font-medium text-[#525866]">1. 快捷厂商模板（点击一键填入）</div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -1712,6 +1747,8 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                   </label>
                   <input
                     type="password"
+                    name="new_custom_model_api_key"
+                    autoComplete="new-password"
                     value={newModelForm.companyApiKey}
                     onChange={(e) =>
                       setNewModelForm({ ...newModelForm, companyApiKey: e.target.value })

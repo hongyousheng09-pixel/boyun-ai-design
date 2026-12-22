@@ -133,6 +133,64 @@ if (fs.existsSync(PUBLIC_DIR)) {
   app.use('/assets', express.static(path.join(PUBLIC_DIR, 'assets')));
 }
 
+// Short-lived signed ephemeral reference image bridge (180s TTL) so cloud img2img APIs (e.g. Liblib Ultra)
+// can securely fetch the current artifact reference image without exposing /uploads publicly.
+const ephemeralRefStore = new Map();
+function purgeEphemeralRefs() {
+  const now = Date.now();
+  for (const [tok, item] of ephemeralRefStore.entries()) {
+    if (item.expiresAt < now) ephemeralRefStore.delete(tok);
+  }
+  while (ephemeralRefStore.size > 60) {
+    const first = ephemeralRefStore.keys().next().value;
+    if (!first) break;
+    ephemeralRefStore.delete(first);
+  }
+}
+
+function registerEphemeralRefBuffer(req, buf) {
+  if (!buf || !Buffer.isBuffer(buf) || buf.length === 0) return '';
+  const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  const hostname = rawHost.replace(/:\d+$/, '').toLowerCase();
+  if (
+    !hostname ||
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '::1' ||
+    /^10\./.test(hostname) ||
+    /^192\.168\./.test(hostname) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(hostname)
+  ) {
+    return '';
+  }
+  purgeEphemeralRefs();
+  let mime = 'image/jpeg';
+  let ext = 'jpg';
+  if (buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    mime = 'image/png';
+    ext = 'png';
+  } else if (buf.length >= 4 && buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46) {
+    mime = 'image/webp';
+    ext = 'webp';
+  }
+  const token = `${crypto.randomBytes(16).toString('hex')}.${ext}`;
+  ephemeralRefStore.set(token, { buf, mime, expiresAt: Date.now() + 180_000 });
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  return `${proto}://${rawHost}/api/public-ref/${token}`;
+}
+
+app.get('/api/public-ref/:token', (req, res) => {
+  purgeEphemeralRefs();
+  const entry = ephemeralRefStore.get(String(req.params.token || ''));
+  if (!entry || entry.expiresAt < Date.now()) {
+    return res.status(404).end();
+  }
+  res.setHeader('Content-Type', entry.mime);
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.send(entry.buf);
+});
+
 // Bounded in-memory captcha store (max 2,000 entries) + brute-force & captcha rate limiters
 const captchaStore = new Map();
 const MAX_CAPTCHA_ENTRIES = 2000;
@@ -2670,8 +2728,16 @@ app.put('/api/models/:id/config', requireAuth, requireNonReviewer, (req, res) =>
         ...existing.apiConfig,
         endpoint: cfg.endpoint ?? existing.apiConfig.endpoint,
         modelVersion: cfg.modelVersion ?? existing.apiConfig.modelVersion,
-        workflowLineartId: cfg.workflowLineartId ?? existing.apiConfig.workflowLineartId,
-        workflowDeepenId: cfg.workflowDeepenId ?? existing.apiConfig.workflowDeepenId,
+        workflowLineartId:
+          typeof (cfg.workflowLineartId ?? existing.apiConfig.workflowLineartId) === 'string' &&
+          String(cfg.workflowLineartId ?? existing.apiConfig.workflowLineartId).includes('@')
+            ? ''
+            : (cfg.workflowLineartId ?? existing.apiConfig.workflowLineartId),
+        workflowDeepenId:
+          typeof (cfg.workflowDeepenId ?? existing.apiConfig.workflowDeepenId) === 'string' &&
+          String(cfg.workflowDeepenId ?? existing.apiConfig.workflowDeepenId).includes('@')
+            ? ''
+            : (cfg.workflowDeepenId ?? existing.apiConfig.workflowDeepenId),
         monthlyQuotaPerUser: isLeadUser
           ? (cfg.monthlyQuotaPerUser ?? existing.apiConfig.monthlyQuotaPerUser)
           : existing.apiConfig.monthlyQuotaPerUser,
@@ -2713,7 +2779,8 @@ app.put('/api/models/:id/config', requireAuth, requireNonReviewer, (req, res) =>
   if (cfg.personalSecretKey !== undefined && !String(cfg.personalSecretKey).includes('••••')) {
     nextPersonalSecretEnc = encryptSecret(cfg.personalSecretKey);
   }
-  const nextWorkflow = cfg.personalWorkflowId ?? uk?.personal_workflow_id ?? '';
+  const rawNextWorkflow = cfg.personalWorkflowId ?? uk?.personal_workflow_id ?? '';
+  const nextWorkflow = String(rawNextWorkflow).includes('@') ? '' : String(rawNextWorkflow);
   const nextPersonalEndpoint = isOwner && !isLeadUser
     ? String(cfg.endpoint ?? cfg.personalEndpoint ?? uk?.personal_endpoint ?? '').trim()
     : cfg.personalEndpoint !== undefined
@@ -2778,6 +2845,7 @@ app.post('/api/models/:id/test', requireAuth, requireNonReviewer, async (req, re
 
   const result = await testProviderConnectivity({
     modelId,
+    protocol: body.protocol || resolved.model?.protocol || resolved.model?.apiConfig?.protocol,
     endpoint: testEndpoint,
     apiKey: testKey,
     secretKey: testSecret,
@@ -3439,6 +3507,7 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
 
   if (resolved?.activeKey) {
     try {
+      const publicSourceImageUrl = refBuf ? registerEphemeralRefBuffer(req, refBuf) : '';
       const live = await executeLiveImageGeneration({
         resolved,
         prompt,
@@ -3446,6 +3515,7 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
         aspectRatio,
         referenceBuffer: refBuf,
         styleRefBuffer: styleBuf,
+        publicSourceImageUrl,
         strictReference,
         seed: usedSeed,
       });
@@ -3608,10 +3678,12 @@ app.post('/api/ai/inpaint', requireAuth, async (req, res) => {
       if (!sourceBuf) {
         throw new Error('无法读取待精修原图文件');
       }
+      const publicSourceImageUrl = registerEphemeralRefBuffer(req, sourceBuf);
       const live = await executeLiveInpaint({
         resolved,
         sourceBuffer: sourceBuf,
         maskBuffer: maskBuf,
+        publicSourceImageUrl,
         prompt,
         keepPrompt,
       });
@@ -3769,12 +3841,15 @@ app.post('/api/ai/lineart', requireAuth, async (req, res) => {
       const srcPath = sourceImageUrl || taskObj?.artifactImage || '';
       const sourceBuf = srcPath ? readLocalAssetBuffer(srcPath) : null;
       if (sourceBuf) {
+        const publicSourceImageUrl = registerEphemeralRefBuffer(req, sourceBuf);
         const live = await executeLiveInpaint({
           resolved: execResolved,
           sourceBuffer: sourceBuf,
           maskBuffer: null,
+          publicSourceImageUrl,
           prompt: semanticLineartPrompt,
           keepPrompt: '严格保持原器物轮廓比例与核心纹样布局不变，输出纯白底黑白闭合线稿',
+          isLineart: true,
         });
         if (live?.imageUrl) {
           resultUrl = live.imageUrl;

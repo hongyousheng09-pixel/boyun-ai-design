@@ -198,7 +198,7 @@ export const SEED_MODELS = [
     apiConfig: {
       keyMode: 'enterprise_pool',
       keyPriority: 'company_first',
-      endpoint: 'https://openapi.liblibai.cloud/api/generate/comfyui/app',
+      endpoint: 'https://openapi.liblibai.cloud/api/generate/webui/text2img/ultra',
       apiKey: '',
       secretKey: '',
       monthlyQuotaPerUser: 300,
