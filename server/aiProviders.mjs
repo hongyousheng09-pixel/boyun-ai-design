@@ -280,7 +280,7 @@ function isRateLimitError(resp, data) {
  */
 export async function fetchProviderLiveModels({ modelId, endpoint, apiKey, protocol }) {
   if (!apiKey || !apiKey.trim() || !endpoint) return [];
-  if (modelId === 'liblib' || protocol === 'liblib') return [];
+  if ((modelId === 'liblib' || protocol === 'liblib') && /liblib/i.test(endpoint || '')) return [];
 
   const modelsUrl = resolveCompatibleRoute(endpoint, '/models');
   if (!modelsUrl || !modelsUrl.endsWith('/models')) return [];
@@ -355,7 +355,7 @@ export async function testProviderConnectivity({ modelId, endpoint, apiKey, secr
     let body = null;
     let method = 'POST';
 
-    if (modelId === 'liblib') {
+    if (modelId === 'liblib' && /liblib/i.test(endpoint || '')) {
       targetUrl = buildLiblibSignedUrl(endpoint, apiKey.trim(), secretKey?.trim());
       body = JSON.stringify({ ping: true });
     } else {
@@ -1010,7 +1010,7 @@ export async function executeLiveImageGeneration({
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 180, 180) * 1000);
   try {
-    if (model.id === 'liblib') {
+    if (model.id === 'liblib' && /liblib/i.test(endpoint || '')) {
       const signedUrl = buildLiblibSignedUrl(endpoint, activeKey, activeSecret);
       const resp = await fetch(signedUrl, {
         method: 'POST',
@@ -1031,9 +1031,39 @@ export async function executeLiveImageGeneration({
       });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(data?.msg || `Liblib 返回 HTTP ${resp.status}`);
-      const remoteUrl = data?.data?.images?.[0]?.imageUrl || data?.data?.url;
+      let remoteUrl = data?.data?.images?.[0]?.imageUrl || data?.data?.url;
+      const genUuid = data?.data?.generateUuid;
+      if (!remoteUrl && genUuid) {
+        // Liblib official API is async: poll /api/generate/webui/status until completed (up to ~60s)
+        const statusEndpoint = new URL('/api/generate/webui/status', endpoint).toString();
+        for (let attempt = 0; attempt < 20; attempt++) {
+          await new Promise((r) => setTimeout(r, 3000));
+          const pollUrl = buildLiblibSignedUrl(statusEndpoint, activeKey, activeSecret);
+          const pollResp = await fetch(pollUrl, {
+            method: 'POST',
+            redirect: 'error',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ generateUuid: genUuid }),
+            signal: controller.signal,
+          });
+          const pollData = await pollResp.json().catch(() => ({}));
+          const imgUrl = pollData?.data?.images?.[0]?.imageUrl || pollData?.data?.url;
+          if (imgUrl) {
+            remoteUrl = imgUrl;
+            break;
+          }
+          const st = Number(pollData?.data?.generateStatus);
+          if (st === 6 || st === 7) {
+            throw new Error(pollData?.data?.generateMsg || pollData?.msg || 'Liblib 云端任务生成失败');
+          }
+        }
+      }
       if (!remoteUrl) {
-        throw new Error(`Liblib 任务已提交（ID: ${data?.data?.generateUuid || '异步'}），请检查 Workflow ID 配置`);
+        throw new Error(
+          genUuid
+            ? `Liblib 任务排队超时（ID: ${genUuid}），请稍后重试或检查 Workflow ID 配置`
+            : data?.msg || 'Liblib 接口未返回图片结果，若使用第三方中转请填 OpenAI 兼容中转地址'
+        );
       }
       return {
         imageUrl: await downloadRemoteImageToUploads(remoteUrl, 'liblib'),
@@ -1455,7 +1485,7 @@ export async function executeLiveInpaint({
       throw new Error('重绘接口未返回结果图');
     }
 
-    if (model.id === 'liblib') {
+    if (model.id === 'liblib' && /liblib/i.test(endpoint || '')) {
       const signedUrl = buildLiblibSignedUrl(endpoint, activeKey, activeSecret);
       const resp = await fetch(signedUrl, {
         method: 'POST',

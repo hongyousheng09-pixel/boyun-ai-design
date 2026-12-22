@@ -527,10 +527,20 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const [thinkingEffort, setThinkingEffort] = useState<ThinkingEffort>(savedManualPref?.effort || 'High');
   const [autoRouteEnabled, setAutoRouteEnabled] = useState<boolean>(!savedManualPref);
   const [selectedModelId, setSelectedModelId] = useState<ModelId>(() => {
-    if (savedManualPref?.providerId && models.some((m) => m.id === savedManualPref.providerId && m.enabled)) {
-      return savedManualPref.providerId as ModelId;
+    const isReady = (m?: AIModelConfig) =>
+      Boolean(m && m.enabled && (m.apiConfig?.apiKey || m.apiConfig?.personalApiKey));
+    if (savedManualPref?.providerId) {
+      const savedM = models.find((m) => m.id === savedManualPref.providerId);
+      if (isReady(savedM) || (savedM?.enabled && !models.some(isReady))) {
+        return savedManualPref.providerId as ModelId;
+      }
     }
     const rule = routingRules.find((r) => r.id === initialStage);
+    const ruleModel = rule ? models.find((m) => m.id === rule.primaryModelId) : undefined;
+    if (isReady(ruleModel)) return ruleModel!.id;
+    const anyReady =
+      models.find((m) => m.id === 'chatgpt' && isReady(m)) || models.find(isReady);
+    if (anyReady) return anyReady.id;
     return rule?.primaryModelId || models.find((m) => m.enabled)?.id || 'chatgpt';
   });
   const [selectedSubModelName, setSelectedSubModelName] = useState<string>(savedManualPref?.modelVersion || '');
@@ -1981,12 +1991,14 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             .filter((m) => m.enabled && Boolean(m.apiConfig?.apiKey || m.apiConfig?.personalApiKey))
             .map((m) => m.id)
         );
-        const prefOrder =
-          opts.role === 'lineart' || opts.role === 'pattern'
-            ? ['liblib', 'chatgpt', 'jimeng', 'doubao']
+        const prefOrder = [
+          ...(opts.role === 'lineart' || opts.role === 'pattern'
+            ? ['chatgpt', 'liblib', 'jimeng', 'doubao']
             : opts.role === 'multiview' || opts.role === 'exploded' || opts.role === 'material' || opts.role === 'edited'
               ? ['chatgpt', 'liblib', 'jimeng', 'doubao']
-              : ['jimeng', 'chatgpt', 'doubao', 'liblib'];
+              : ['chatgpt', 'jimeng', 'doubao', 'liblib']),
+          ...Array.from(readyIds),
+        ];
         const picked = prefOrder.find((id) => readyIds.has(id));
         if (picked && picked !== selectedModelId) {
           effectiveModelId = picked;
