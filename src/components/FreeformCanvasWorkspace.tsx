@@ -1901,6 +1901,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     seed?: number | null;
     referenceImageUrl: string;
     styleRefImageUrl?: string;
+    extraRefImageUrls?: string[];
     offsetIndex?: number;
     stageHint?: DesignStage;
     fixedPos?: { x: number; y: number };
@@ -2026,6 +2027,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         styleTag: opts.badge,
         referenceImageUrl: opts.referenceImageUrl,
         styleRefImageUrl: opts.styleRefImageUrl,
+        extraRefImageUrls: opts.extraRefImageUrls,
       });
       if (!isMountedRef.current || deletedNodeIdsRef.current.has(nodeId)) return null;
       onAiCallCompleted?.();
@@ -2232,27 +2234,41 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     }
   };
 
-  // ==================== SUPERPOWER 4: CROSS-IMAGE FUSION (跨文物 / 爆款结构借壳混搭) ====================
+  // ==================== SUPERPOWER 4: CROSS-IMAGE FUSION (支持 2~6 件多产品同框合成海报 / 跨图混搭) ====================
   const handleMultiCardFusion = async (customHint?: string) => {
     const imgCards = selectedNodes.filter((n) => Boolean(n.imageUrl));
     if (imgCards.length < 2) {
-      onNotify('请按住 Shift 选中至少 2 张图片卡（例如：1 张文物图 + 1 张爆款参考图）后再融图');
+      onNotify('请按住 Shift 选中 2～6 张产品图或参考图后再点击「跨图混搭融图」');
       return;
     }
-    const base = imgCards[0];
-    const ref = imgCards[1];
-    const hint =
-      customHint?.trim() ||
-      `将「${base.title}」的文物核心纹样、文化基因与配色，与「${ref.title}」的现代器型结构与陈列质感深度融合，创作一款高审美博物馆联名爆款成品，高级棚拍柔光，8K微距材质细节`;
+    const picked = imgCards.slice(0, 6);
+    if (imgCards.length > 6) {
+      onNotify(`已自动选取前 6 张产品图参与多图合成海报（共选中 ${imgCards.length} 张）`);
+    }
+    const base = picked[0];
+    const ref = picked[1];
+    const extras = picked.slice(2);
+    const productListText = picked.map((c, idx) => `图${idx + 1}「${c.title}」`).join('、');
+    const hint = customHint?.trim()
+      ? picked.length >= 3
+        ? `【严格要求：共提供 ${picked.length} 张产品参考图（${productListText}），必须将全部 ${picked.length} 件产品完整同框呈现在同一张画面中，严禁遗漏任何一件产品，保持各自原始器型与工艺细节】${customHint.trim()}`
+        : customHint.trim()
+      : picked.length >= 3
+        ? `将选中的全部 ${picked.length} 件产品（${productListText}）完整同框合成到一张高端博物馆文创商业海报中：严禁遗漏任何一件产品，完整保留每件产品的原始造型、纹样、金属/材质光泽与比例层次，统一高级丝绒展台陈列构图与影棚柔光，8K 超清商业摄影质感`
+        : `将「${base.title}」的核心纹样、文化基因与配色，与「${ref.title}」的造型结构及陈列质感深度融合，创作一款高审美博物馆联名成品，高级棚拍柔光，8K 微距材质细节`;
     await spawnGeneratedNode({
-      parentIds: [base.id, ref.id],
-      edgeLabel: '跨图混搭',
+      parentIds: picked.map((n) => n.id),
+      edgeLabel: picked.length >= 3 ? `多品合图(${picked.length}件)` : '跨图混搭',
       role: 'concept',
-      title: `跨图融创 · ${base.title.slice(0, 6)}×${ref.title.slice(0, 6)}`,
-      badge: '跨图混搭',
+      title:
+        picked.length >= 3
+          ? `多品合成海报(${picked.length}件) · ${base.title.slice(0, 6)}等`
+          : `跨图融创 · ${base.title.slice(0, 6)}×${ref.title.slice(0, 6)}`,
+      badge: picked.length >= 3 ? `多品合图 ${picked.length}件` : '跨图混搭',
       prompt: hint,
       referenceImageUrl: base.imageUrl!,
       styleRefImageUrl: ref.imageUrl!,
+      extraRefImageUrls: extras.map((n) => n.imageUrl!).filter(Boolean),
       stageHint: 'concept',
     });
   };

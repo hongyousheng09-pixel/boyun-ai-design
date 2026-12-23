@@ -2508,8 +2508,24 @@ app.get('/api/models/available', requireAuth, async (req, res) => {
       const items = [];
       const seen = new Set();
 
-      // 1. Live models fetched from provider API when Key is configured!
-      for (const mid of liveIds) {
+      // 1. Live models fetched from provider API when Key is configured (filter out internal/non-design models & rank flagship models first!)
+      const isExcludedRelayModel = (mid) =>
+        /codex-auto-review|whisper|tts|embedding|rerank|moderation|davinci|babbage|realtime|audio-preview/i.test(
+          String(mid || '')
+        );
+      const rankLiveModel = (mid) => {
+        const s = String(mid || '').toLowerCase();
+        if (/gpt-6\.3|gpt-5\.4|gpt-5\.2|gpt-5(?!-mini)|claude-opus-5|claude-opus-4|gemini-4-neon|gemini-3/.test(s)) return 0;
+        if (/gpt-image-2\.6|gpt-image-2|gpt-image-1\.5|gpt-image-1/.test(s)) return 1;
+        if (/gpt-6|gpt-4\.1|gpt-4o|claude-sonnet|gemini-2\.5|deepseek-v|deepseek-r1|qwen3|qwen-max/.test(s)) return 2;
+        if (/image|flux|seedream|wanx|dall/.test(s)) return 3;
+        return 4;
+      };
+      const sortedLiveIds = [...liveIds]
+        .filter((mid) => !isExcludedRelayModel(mid))
+        .sort((a, b) => rankLiveModel(a) - rankLiveModel(b));
+
+      for (const mid of sortedLiveIds) {
         if (seen.has(mid)) continue;
         seen.add(mid);
         items.push({
@@ -3507,6 +3523,7 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
     fallbackImage = '',
     referenceImageUrl = '',
     styleRefImageUrl = '',
+    extraRefImageUrls = [],
     seed: reqSeed = null,
     refWeight: reqRefWeight = null,
     immutableElements: reqImmutable = [],
@@ -3539,10 +3556,16 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
 
   const refBuf = referenceImageUrl ? readLocalAssetBuffer(referenceImageUrl) : null;
   const styleBuf = styleRefImageUrl ? readLocalAssetBuffer(styleRefImageUrl) : null;
+  const extraRefBuffers = Array.isArray(extraRefImageUrls)
+    ? extraRefImageUrls
+        .slice(0, 4)
+        .map((u) => (typeof u === 'string' && u.trim() ? readLocalAssetBuffer(u.trim()) : null))
+        .filter(Boolean)
+    : [];
   const strictReference =
     Boolean(refBuf) &&
     (req.body?.strictReference === true ||
-      /三视图|线稿|拆分|爆炸|展陈|实拍|礼盒|材质|试穿|融合|混搭|精修|纹样/.test(String(styleTag || '')));
+      /三视图|线稿|拆分|爆炸|展陈|实拍|礼盒|材质|试穿|融合|混搭|合图|多品|精修|纹样/.test(String(styleTag || '')));
 
   if (resolved?.activeKey) {
     try {
@@ -3554,6 +3577,7 @@ app.post('/api/ai/generate', requireAuth, async (req, res) => {
         aspectRatio,
         referenceBuffer: refBuf,
         styleRefBuffer: styleBuf,
+        extraRefBuffers,
         publicSourceImageUrl,
         strictReference,
         seed: usedSeed,

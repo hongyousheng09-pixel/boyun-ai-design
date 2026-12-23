@@ -781,6 +781,7 @@ export const api = {
     fallbackImage?: string;
     referenceImageUrl?: string;
     styleRefImageUrl?: string;
+    extraRefImageUrls?: string[];
     seed?: number | null;
     refWeight?: number | null;
     immutableElements?: string[];

@@ -760,6 +760,70 @@ export async function testProviderConnectivity({ modelId, protocol, endpoint, ap
   }
 }
 
+function isModelUnavailableError(resp, data) {
+  const msg = String(data?.error?.message || data?.message || '');
+  return (
+    resp?.status === 404 ||
+    resp?.status === 503 ||
+    (resp?.status === 400 && /model|模型/i.test(msg)) ||
+    /模型不存在|已下线|未启用|model.*not.*found|does not exist|unsupported model|no available channel|invalid.*model|not supported/i.test(
+      msg
+    )
+  );
+}
+
+async function pickLiveChatModelCandidates({ resolved, requireVision = false }) {
+  const { model, endpoint, activeKey, modelVersion } = resolved;
+  const isNonChat = (id) =>
+    /image|dall|flux|seedream|wanx|whisper|tts|embedding|rerank|moderation|video|seedance|happywan|codex-auto-review|davinci|babbage|realtime|audio-preview/i.test(
+      String(id || '')
+    );
+  const isTextOnly = (id) => /deepseek|o1-mini/i.test(String(id || ''));
+
+  const liveIds = await fetchProviderLiveModels({
+    modelId: model?.id || 'chatgpt',
+    endpoint,
+    apiKey: activeKey,
+    protocol: model?.protocol || model?.apiConfig?.protocol,
+  }).catch(() => []);
+
+  const liveChatIds = liveIds.filter((id) => !isNonChat(id));
+  const preferredChatIds = requireVision
+    ? [
+        ...liveChatIds.filter((id) => !isTextOnly(id)),
+        ...liveChatIds.filter((id) => isTextOnly(id)),
+      ]
+    : liveChatIds;
+
+  const rankChat = (id) => {
+    const s = String(id || '').toLowerCase();
+    if (/gpt-6\.3|gpt-5\.4|gpt-5\.2|gpt-5(?!-mini)|claude-opus-5|claude-opus-4|gemini-4-neon|gemini-3-pro/.test(s)) return 0;
+    if (/gpt-6\.2|gpt-4\.1(?!-mini)|gpt-4o(?!-mini)|claude-sonnet|gemini-2\.5-pro|gemini-2\.5-flash/.test(s)) return 1;
+    if (/gpt-6|gpt-4|qwen3|qwen-max|qwen-vl|kimi|glm-4|deepseek-v|deepseek-chat/.test(s)) return 2;
+    return 3;
+  };
+  const rankedLive = [...preferredChatIds].sort((a, b) => rankChat(a) - rankChat(b));
+
+  const candidates = [];
+  let requested = String(modelVersion || '').trim();
+  if (requested === 'deepseek-v4') requested = 'deepseek-v4-pro';
+  if (requested === 'deepseek-v4-1-flash') requested = 'deepseek-flash';
+
+  if (requested && !isNonChat(requested) && (rankedLive.length === 0 || rankedLive.includes(requested))) {
+    candidates.push(requested);
+  }
+  for (const id of rankedLive) {
+    if (!candidates.includes(id)) candidates.push(id);
+  }
+  if (requested && !isNonChat(requested) && !candidates.includes(requested)) {
+    candidates.push(requested);
+  }
+  if (candidates.length === 0) {
+    candidates.push('gpt-4o', 'gpt-6.3-astra', 'gpt-4.1');
+  }
+  return candidates.slice(0, 5);
+}
+
 /**
  * Real chat completion (OpenAI / Volcengine Ark compatible) with graceful domain fallback when no Key is configured.
  */
@@ -767,7 +831,7 @@ export async function executeLiveChat({ resolved, systemPrompt, messages }) {
   if (!resolved?.activeKey) {
     return null;
   }
-  const { endpoint, activeKey, modelVersion, timeoutSec } = resolved;
+  const { endpoint, activeKey, timeoutSec } = resolved;
   const chatUrl = await assertSafeOutboundUrlResolved(resolveCompatibleRoute(endpoint, '/chat/completions'));
   const safeMessages = Array.isArray(messages)
     ? messages
@@ -779,6 +843,7 @@ export async function executeLiveChat({ resolved, systemPrompt, messages }) {
         }))
     : [];
 
+  const chatCandidates = await pickLiveChatModelCandidates({ resolved, requireVision: false });
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 65, 65) * 1000);
   const sendChatRequest = async (modelToUse) => {
@@ -804,29 +869,25 @@ export async function executeLiveChat({ resolved, systemPrompt, messages }) {
   };
 
   try {
-    let initialModel = modelVersion || 'gpt-6.3-astra';
-    if (initialModel === 'deepseek-v4') initialModel = 'deepseek-v4-pro';
-    if (initialModel === 'deepseek-v4-1-flash') initialModel = 'deepseek-flash';
-
-    let { resp, data } = await sendChatRequest(initialModel);
-    if (!resp.ok) {
+    let resp = null;
+    let data = {};
+    for (const cand of chatCandidates) {
+      ({ resp, data } = await sendChatRequest(cand));
+      if (resp.ok) break;
       const errMsg = String(data?.error?.message || '');
-      // Auto-retry once if upstream explicitly lists supported API model names!
       const supportedMatch = errMsg.match(/supported API model names are\s+([^.]+?)(?:,\s*but you passed|\.)/i);
       if (supportedMatch) {
-        const candidates = supportedMatch[1]
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean);
-        const preferred =
-          candidates.find((c) => /pro|reasoner/i.test(c)) || candidates[0];
-        if (preferred && preferred !== initialModel) {
+        const listed = supportedMatch[1].split(',').map((s) => s.trim()).filter(Boolean);
+        const preferred = listed.find((c) => /pro|reasoner/i.test(c)) || listed[0];
+        if (preferred && preferred !== cand) {
           ({ resp, data } = await sendChatRequest(preferred));
+          if (resp.ok) break;
         }
       }
+      if (!isModelUnavailableError(resp, data)) break;
     }
-    if (!resp.ok) {
-      throw new Error(data?.error?.message || `模型接口返回 HTTP ${resp.status}`);
+    if (!resp?.ok) {
+      throw new Error(data?.error?.message || `模型接口返回 HTTP ${resp?.status || 500}`);
     }
     const msg = data?.choices?.[0]?.message || {};
     const reply = typeof msg.content === 'string' ? msg.content.trim() : '';
@@ -857,19 +918,13 @@ export async function executeLiveAgentOrchestrate({
   activeImageMime = 'image/jpeg',
 }) {
   if (!resolved?.activeKey) return null;
-  const { endpoint, activeKey, modelVersion, timeoutSec } = resolved;
+  const { endpoint, activeKey, timeoutSec } = resolved;
   const chatUrl = await assertSafeOutboundUrlResolved(resolveCompatibleRoute(endpoint, '/chat/completions'));
 
-  let chosenModel =
-    modelVersion && !/image|dall/i.test(modelVersion)
-      ? modelVersion
-      : resolved.model?.id === 'chatgpt'
-        ? 'gpt-6.3-astra'
-        : modelVersion || 'gpt-6.3-astra';
-  if (chosenModel === 'deepseek-v4') chosenModel = 'deepseek-v4-pro';
-  if (chosenModel === 'deepseek-v4-1-flash') chosenModel = 'deepseek-flash';
-
-  const supportsVision = !/deepseek/i.test(chosenModel);
+  const chatCandidates = await pickLiveChatModelCandidates({
+    resolved,
+    requireVision: Boolean(activeImageBuffer),
+  });
 
   const safeHistory = Array.isArray(messages)
     ? messages
@@ -881,46 +936,80 @@ export async function executeLiveAgentOrchestrate({
         }))
     : [];
 
-  // Attach the active canvas image to the latest user message so the LLM ACTUALLY SEES what is on screen!
-  const apiMessages = [
-    { role: 'system', content: String(systemPrompt || '').slice(0, 5000) },
-    ...safeHistory,
-  ];
-  if (supportsVision && activeImageBuffer && apiMessages.length > 1) {
-    const lastIdx = apiMessages.length - 1;
-    const lastMsg = apiMessages[lastIdx];
-    if (lastMsg.role === 'user') {
-      const dataUri = `data:${activeImageMime};base64,${activeImageBuffer.toString('base64')}`;
-      apiMessages[lastIdx] = {
-        role: 'user',
-        content: [
-          { type: 'text', text: String(lastMsg.content) },
-          { type: 'image_url', image_url: { url: dataUri } },
-        ],
-      };
+  const buildMessagesForModel = (modelName) => {
+    const supportsVision = !/deepseek/i.test(modelName);
+    const apiMessages = [
+      { role: 'system', content: String(systemPrompt || '').slice(0, 5000) },
+      ...safeHistory,
+    ];
+    if (supportsVision && activeImageBuffer && apiMessages.length > 1) {
+      const lastIdx = apiMessages.length - 1;
+      const lastMsg = apiMessages[lastIdx];
+      if (lastMsg.role === 'user') {
+        const dataUri = `data:${activeImageMime};base64,${activeImageBuffer.toString('base64')}`;
+        apiMessages[lastIdx] = {
+          role: 'user',
+          content: [
+            { type: 'text', text: String(lastMsg.content) },
+            { type: 'image_url', image_url: { url: dataUri } },
+          ],
+        };
+      }
     }
-  }
+    return apiMessages;
+  };
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(timeoutSec || 65, 65) * 1000);
   try {
-    const resp = await fetch(chatUrl, {
-      method: 'POST',
-      redirect: 'error',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${activeKey}`,
-      },
-      body: JSON.stringify({
-        model: chosenModel,
-        messages: apiMessages,
-        temperature: 0.35,
-      }),
-      signal: controller.signal,
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      throw new Error(data?.error?.message || `智能体编排接口返回 HTTP ${resp.status}`);
+    let resp = null;
+    let data = {};
+    let chosenModel = chatCandidates[0];
+    for (const cand of chatCandidates) {
+      chosenModel = cand;
+      resp = await fetch(chatUrl, {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${activeKey}`,
+        },
+        body: JSON.stringify({
+          model: cand,
+          messages: buildMessagesForModel(cand),
+          temperature: 0.35,
+        }),
+        signal: controller.signal,
+      });
+      data = await resp.json().catch(() => ({}));
+      if (resp.ok) break;
+      // If vision payload rejected by a text-only model, retry same model text-only once
+      const errMsg = String(data?.error?.message || data?.message || '');
+      if (activeImageBuffer && /image|vision|multimodal|content.*array/i.test(errMsg)) {
+        resp = await fetch(chatUrl, {
+          method: 'POST',
+          redirect: 'error',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${activeKey}`,
+          },
+          body: JSON.stringify({
+            model: cand,
+            messages: [
+              { role: 'system', content: String(systemPrompt || '').slice(0, 5000) },
+              ...safeHistory,
+            ],
+            temperature: 0.35,
+          }),
+          signal: controller.signal,
+        });
+        data = await resp.json().catch(() => ({}));
+        if (resp.ok) break;
+      }
+      if (!isModelUnavailableError(resp, data)) break;
+    }
+    if (!resp?.ok) {
+      throw new Error(data?.error?.message || `智能体编排接口返回 HTTP ${resp?.status || 500}`);
     }
     const msg = data?.choices?.[0]?.message || {};
     const raw = String(msg.content || '').trim();
@@ -977,10 +1066,7 @@ export async function executeLiveVisionDetectLayers({
   const chatUrl = await assertSafeOutboundUrlResolved(resolveCompatibleRoute(endpoint, '/chat/completions'));
   const dataUri = `data:${mimeType};base64,${imageBuffer.toString('base64')}`;
 
-  const visionModel =
-    modelVersion && !/image|dall|deepseek/i.test(modelVersion)
-      ? modelVersion
-      : 'gpt-6.3-astra';
+  const visionModel = (await pickLiveChatModelCandidates({ resolved, requireVision: true }))[0];
 
   const clickHint =
     clickPoint && Number.isFinite(clickPoint.x) && Number.isFinite(clickPoint.y)
@@ -1060,10 +1146,7 @@ export async function executeLiveArtifactVision({ resolved, imageBuffer, mimeTyp
   const chatUrl = await assertSafeOutboundUrlResolved(resolveCompatibleRoute(endpoint, '/chat/completions'));
   const dataUri = `data:${mimeType};base64,${imageBuffer.toString('base64')}`;
 
-  const visionModel =
-    modelVersion && !/image|dall/i.test(modelVersion)
-      ? modelVersion
-      : 'gpt-6.3-astra';
+  const visionModel = (await pickLiveChatModelCandidates({ resolved, requireVision: true }))[0];
 
   const promptText =
     `请作为资深博物馆文创设计总监，仔细观察这张文物/参考图片（文件名参考：${filename || '未命名'}），` +
@@ -1135,7 +1218,7 @@ export async function executeLiveArtifactDna({
   const { endpoint, activeKey, modelVersion, timeoutSec } = resolved;
   const chatUrl = await assertSafeOutboundUrlResolved(resolveCompatibleRoute(endpoint, '/chat/completions'));
   const dataUri = `data:${mimeType};base64,${imageBuffer.toString('base64')}`;
-  const visionModel = modelVersion && !/image|dall/i.test(modelVersion) ? modelVersion : 'gpt-6.3-astra';
+  const visionModel = (await pickLiveChatModelCandidates({ resolved, requireVision: true }))[0];
 
   const promptText =
     `你是中国顶级博物馆文创爆款总监（擅长故宫/国博/浙博爆款开发）。请深度解构这张文物图（已知参考：${artifactName || '未命名文物'} / ${museum || '馆藏文物'}），` +
@@ -1220,7 +1303,7 @@ export async function executeLiveCulturalNarrative({
   if (!resolved?.activeKey) return null;
   const { endpoint, activeKey, modelVersion, timeoutSec } = resolved;
   const chatUrl = await assertSafeOutboundUrlResolved(resolveCompatibleRoute(endpoint, '/chat/completions'));
-  const visionModel = modelVersion && !/image|dall/i.test(modelVersion) ? modelVersion : 'gpt-6.3-astra';
+  const visionModel = (await pickLiveChatModelCandidates({ resolved, requireVision: true }))[0];
 
   const dimSpecNote = customDimensions
     ? `，【设计师指定精准成品/打样尺寸：${customDimensions}，请严格按此长宽高规格推导壁厚、公差、内托余量与礼盒刀模尺寸！】`
@@ -1344,6 +1427,7 @@ export async function executeLiveImageGeneration({
   negativePrompt = '',
   referenceBuffer = null,
   styleRefBuffer = null,
+  extraRefBuffers = [],
   publicSourceImageUrl = '',
   strictReference = false,
   seed = null,
@@ -1452,14 +1536,18 @@ export async function executeLiveImageGeneration({
     };
 
     // REAL PIXEL-CONDITIONED IMAGE-TO-IMAGE via /images/edits when referenceBuffer is present!
-    // Solves "图像一致性不足" at the root: Multiview / Exploded / Packaging / Concept ALL see the EXACT Master Image pixels!
+    // Supports 1 to 6 reference product images simultaneously via `image[]` for multi-product poster synthesis!
     let lastEditErrMsg = '';
     if (referenceBuffer && (model.id === 'chatgpt' || model.apiConfig?.protocol === 'openai_compat' || isGptImage)) {
       const editUrl = await assertSafeOutboundUrlResolved(
         resolveCompatibleRoute(endpoint, '/images/edits')
       );
-      const refMeta = detectBufMime(referenceBuffer);
-      const styleMeta = styleRefBuffer ? detectBufMime(styleRefBuffer) : null;
+      const allRefBuffers = [
+        referenceBuffer,
+        ...(styleRefBuffer ? [styleRefBuffer] : []),
+        ...(Array.isArray(extraRefBuffers) ? extraRefBuffers.filter((b) => b && Buffer.isBuffer(b)) : []),
+      ].slice(0, 6);
+      const allRefMetas = allRefBuffers.map((buf) => detectBufMime(buf));
       const isTransientEditErr = (resp, data) => {
         const st = resp?.status || 0;
         const msg = String(data?.error?.message || data?.message || '');
@@ -1472,18 +1560,21 @@ export async function executeLiveImageGeneration({
           /timeout|timed out|overloaded|bad gateway|gateway|temporarily|network|aborted|upstream/i.test(msg)
         );
       };
-      const sendConditionedEdit = async (useModel, attachStyle) => {
+      const sendConditionedEdit = async (useModel, attachAllRefs) => {
         const form = new FormData();
         form.append('model', useModel);
         form.append('prompt', fullPrompt);
-        if (attachStyle && styleRefBuffer && styleMeta) {
-          form.append('image[]', new Blob([referenceBuffer], { type: refMeta.mime }), `master_ref.${refMeta.ext}`);
-          form.append('image[]', new Blob([styleRefBuffer], { type: styleMeta.mime }), `style_ref.${styleMeta.ext}`);
+        if (attachAllRefs && allRefBuffers.length > 1) {
+          allRefBuffers.forEach((buf, idx) => {
+            const m = allRefMetas[idx];
+            form.append('image[]', new Blob([buf], { type: m.mime }), `product_ref_${idx + 1}.${m.ext}`);
+          });
         } else {
-          form.append('image', new Blob([referenceBuffer], { type: refMeta.mime }), `master_ref.${refMeta.ext}`);
+          const m = allRefMetas[0];
+          form.append('image', new Blob([allRefBuffers[0]], { type: m.mime }), `master_ref.${m.ext}`);
         }
         const perAttemptCtrl = new AbortController();
-        const perTimer = setTimeout(() => perAttemptCtrl.abort(), 75 * 1000);
+        const perTimer = setTimeout(() => perAttemptCtrl.abort(), 95 * 1000);
         const onParentAbort = () => perAttemptCtrl.abort();
         controller.signal.addEventListener('abort', onParentAbort, { once: true });
         try {
@@ -1532,11 +1623,16 @@ export async function executeLiveImageGeneration({
         if (controller.signal.aborted) break;
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
-            let { resp, data } = await sendConditionedEdit(candModel, Boolean(styleRefBuffer) && attempt === 0);
+            let { resp, data } = await sendConditionedEdit(candModel, allRefBuffers.length > 1);
             if (isRateLimitError(resp, data)) {
               throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
             }
-            if (!resp.ok && styleRefBuffer && !isChannelOrModelMiss(resp, data) && !isTransientEditErr(resp, data)) {
+            if (
+              !resp.ok &&
+              allRefBuffers.length === 2 &&
+              !isChannelOrModelMiss(resp, data) &&
+              !isTransientEditErr(resp, data)
+            ) {
               ({ resp, data } = await sendConditionedEdit(candModel, false));
               if (isRateLimitError(resp, data)) {
                 throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
