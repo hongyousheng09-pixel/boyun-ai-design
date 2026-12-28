@@ -558,7 +558,7 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
   return (
     <div className="w-full grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
       {/* Left: Full-Bleed Cinematic Video Preview Player */}
-      <div className="xl:col-span-7 2xl:col-span-8 studio-card rounded-[22px] overflow-hidden">
+      <div className="xl:col-span-7 2xl:col-span-8 studio-card rounded-lg overflow-hidden">
         <div className="bg-[#141717] flex items-center justify-center p-4 min-h-[calc(100vh-270px)] relative">
           {cloudVideoUrl ? (
             <video
@@ -567,14 +567,14 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
               autoPlay
               loop
               playsInline
-              className="max-h-[calc(100vh-310px)] max-w-full rounded-xl shadow-2xl block"
+              className="max-h-[calc(100vh-310px)] max-w-full rounded-md shadow-2xl block"
             />
           ) : (
             <canvas
               ref={canvasRef}
               width={dims.w}
               height={dims.h}
-              className="max-h-[calc(100vh-310px)] max-w-full rounded-xl shadow-2xl block"
+              className="max-h-[calc(100vh-310px)] max-w-full rounded-md shadow-2xl block"
             />
           )}
           <div className="absolute top-6 left-6 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/55 backdrop-blur-md text-[11px] text-white/90">
@@ -587,11 +587,11 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
         </div>
 
         {/* Video Transport Controls */}
-        <div className="px-5 py-3.5 bg-[#FAF8F4] border-t border-[#1C1917]/[0.06] flex items-center gap-3">
+        <div className="px-5 py-3.5 bg-[#F7F8FA] border-t border-[#1D2129]/[0.06] flex items-center gap-3">
           <button
             type="button"
             onClick={() => setPlaying((v) => !v)}
-            className="w-8 h-8 rounded-full bg-[#135B56] hover:bg-[#0D4642] text-white flex items-center justify-center cursor-pointer shrink-0 transition-colors shadow-xs"
+            className="w-8 h-8 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white flex items-center justify-center cursor-pointer shrink-0 transition-colors shadow-xs"
           >
             {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
           </button>
@@ -603,7 +603,7 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
               setProgress(0);
               setPlaying(true);
             }}
-            className="p-1.5 rounded-lg text-[#5C5954] hover:text-[#1A1816] hover:bg-[#EFECE5] cursor-pointer"
+            className="p-1.5 rounded-lg text-[#4E5969] hover:text-[#1D2129] hover:bg-[#EBEDF0] cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
@@ -619,30 +619,30 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
             }}
             className="flex-1 studio-slider"
           />
-          <span className="text-[11px] font-mono text-[#5C5954] shrink-0">
+          <span className="text-[11px] font-mono text-[#4E5969] shrink-0">
             {formatSec(progress * durationSec)} / {formatSec(durationSec)}
           </span>
         </div>
       </div>
 
       {/* Right: Director-Grade Camera (8) × Lighting (8) + Motion Script Controls */}
-      <div className="xl:col-span-5 2xl:col-span-4 studio-card rounded-[22px] p-5 space-y-4">
+      <div className="xl:col-span-5 2xl:col-span-4 studio-card rounded-lg p-5 space-y-4">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-sm font-semibold text-[#1A1816] flex items-center gap-1.5">
-              <Film className="w-4 h-4 text-[#135B56]" />
+            <h3 className="text-sm font-semibold text-[#1D2129] flex items-center gap-1.5">
+              <Film className="w-4 h-4 text-[#2563EB]" />
               图生展示短视频导演台
             </h3>
-            <p className="text-[11px] text-[#8C877E] mt-0.5">
+            <p className="text-[11px] text-[#86909C] mt-0.5">
               8 种运镜 × 8 种文博光影自由组合（64 种成片风格）
             </p>
           </div>
-          <label className="inline-flex items-center gap-1.5 text-[11px] text-[#5C5954] cursor-pointer select-none">
+          <label className="inline-flex items-center gap-1.5 text-[11px] text-[#4E5969] cursor-pointer select-none">
             <input
               type="checkbox"
               checked={showCaption}
               onChange={(e) => setShowCaption(e.target.checked)}
-              className="accent-[#135B56]"
+              className="accent-[#2563EB]"
             />
             落款字幕
           </label>
@@ -655,10 +655,10 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
               key={eng.id}
               type="button"
               onClick={() => setEngine(eng.id)}
-              className={`px-2 py-2 rounded-xl border text-center cursor-pointer transition-all ${
+              className={`px-2 py-2 rounded-md border text-center cursor-pointer transition-all ${
                 engine === eng.id
-                  ? 'border-[#135B56] bg-[#E9F3F1] text-[#135B56]'
-                  : 'border-[#1C1917]/[0.08] text-[#5C5954] hover:bg-[#FAF8F4]'
+                  ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                  : 'border-[#1D2129]/[0.08] text-[#4E5969] hover:bg-[#F7F8FA]'
               }`}
             >
               <div className="text-[11px] font-semibold leading-tight">{eng.label}</div>
@@ -669,8 +669,8 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
 
         {/* 8 Camera Motions */}
         <div className="space-y-1.5">
-          <div className="text-xs font-medium text-[#5C5954] flex items-center gap-1.5">
-            <Video className="w-3.5 h-3.5 text-[#135B56]" /> 运镜方式（8 种）
+          <div className="text-xs font-medium text-[#4E5969] flex items-center gap-1.5">
+            <Video className="w-3.5 h-3.5 text-[#2563EB]" /> 运镜方式（8 种）
           </div>
           <div className="grid grid-cols-4 gap-1.5">
             {CAMERA_PRESETS.map((c) => (
@@ -681,10 +681,10 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
                   setCamera(c.id);
                   syncPromptFromSelection(c.id, lighting);
                 }}
-                className={`px-2 py-1.5 rounded-xl border text-left cursor-pointer transition-all ${
+                className={`px-2 py-1.5 rounded-md border text-left cursor-pointer transition-all ${
                   camera === c.id
-                    ? 'border-[#135B56] bg-[#E9F3F1] text-[#135B56]'
-                    : 'border-[#1C1917]/[0.08] bg-white text-[#5C5954] hover:border-[#135B56]/35'
+                    ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                    : 'border-[#1D2129]/[0.08] bg-white text-[#4E5969] hover:border-[#2563EB]/35'
                 }`}
               >
                 <div className="text-[11px] font-semibold truncate">{c.label}</div>
@@ -696,8 +696,8 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
 
         {/* 8 Cultural Lighting & Atmosphere */}
         <div className="space-y-1.5">
-          <div className="text-xs font-medium text-[#5C5954] flex items-center gap-1.5">
-            <Sun className="w-3.5 h-3.5 text-[#B08948]" /> 光影氛围（8 种）
+          <div className="text-xs font-medium text-[#4E5969] flex items-center gap-1.5">
+            <Sun className="w-3.5 h-3.5 text-[#2563EB]" /> 光影氛围（8 种）
           </div>
           <div className="grid grid-cols-4 gap-1.5">
             {LIGHTING_PRESETS.map((l) => (
@@ -708,10 +708,10 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
                   setLighting(l.id);
                   syncPromptFromSelection(camera, l.id);
                 }}
-                className={`flex items-center gap-1.5 px-2 py-1.5 rounded-xl border text-left cursor-pointer transition-all ${
+                className={`flex items-center gap-1.5 px-2 py-1.5 rounded-md border text-left cursor-pointer transition-all ${
                   lighting === l.id
-                    ? 'border-[#135B56] bg-[#E9F3F1] text-[#135B56]'
-                    : 'border-[#1C1917]/[0.08] bg-white text-[#5C5954] hover:border-[#135B56]/35'
+                    ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                    : 'border-[#1D2129]/[0.08] bg-white text-[#4E5969] hover:border-[#2563EB]/35'
                 }`}
               >
                 <span
@@ -727,11 +727,11 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
         {/* Intensity + Ratio + Duration */}
         <div className="grid grid-cols-12 gap-2.5 items-end">
           <div className="col-span-5">
-            <div className="flex items-center justify-between text-[11px] text-[#5C5954] mb-1">
+            <div className="flex items-center justify-between text-[11px] text-[#4E5969] mb-1">
               <span className="inline-flex items-center gap-1">
                 <SlidersHorizontal className="w-3 h-3" /> 运镜幅度
               </span>
-              <span className="font-mono text-[#135B56] font-semibold">{intensity}%</span>
+              <span className="font-mono text-[#2563EB] font-semibold">{intensity}%</span>
             </div>
             <input
               type="range"
@@ -743,15 +743,15 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
             />
           </div>
           <div className="col-span-4">
-            <div className="text-[11px] font-medium text-[#5C5954] mb-1">画幅比例</div>
-            <div className="grid grid-cols-4 gap-0.5 bg-[#EFECE5] p-0.5 rounded-lg">
+            <div className="text-[11px] font-medium text-[#4E5969] mb-1">画幅比例</div>
+            <div className="grid grid-cols-4 gap-0.5 bg-[#EBEDF0] p-0.5 rounded-lg">
               {(['16:9', '1:1', '3:4', '9:16'] as VideoRatio[]).map((r) => (
                 <button
                   key={r}
                   type="button"
                   onClick={() => setRatio(r)}
                   className={`py-1 rounded-md text-[9.5px] font-mono cursor-pointer ${
-                    ratio === r ? 'bg-white text-[#1A1816] font-semibold shadow-2xs' : 'text-[#6E6A63]'
+                    ratio === r ? 'bg-white text-[#1D2129] font-semibold shadow-2xs' : 'text-[#4E5969]'
                   }`}
                 >
                   {r}
@@ -760,8 +760,8 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
             </div>
           </div>
           <div className="col-span-3">
-            <div className="text-[11px] font-medium text-[#5C5954] mb-1">时长</div>
-            <div className="grid grid-cols-3 gap-0.5 bg-[#EFECE5] p-0.5 rounded-lg">
+            <div className="text-[11px] font-medium text-[#4E5969] mb-1">时长</div>
+            <div className="grid grid-cols-3 gap-0.5 bg-[#EBEDF0] p-0.5 rounded-lg">
               {([5, 10, 15] as const).map((sec) => (
                 <button
                   key={sec}
@@ -771,7 +771,7 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
                     timeRef.current = 0;
                   }}
                   className={`py-1 rounded-md text-[10px] font-mono cursor-pointer ${
-                    durationSec === sec ? 'bg-white text-[#1A1816] font-semibold shadow-2xs' : 'text-[#6E6A63]'
+                    durationSec === sec ? 'bg-white text-[#1D2129] font-semibold shadow-2xs' : 'text-[#4E5969]'
                   }`}
                 >
                   {sec}s
@@ -783,26 +783,26 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
 
         {/* Custom Dynamic Motion Script */}
         <div className="space-y-1">
-          <div className="text-[11px] font-medium text-[#5C5954]">动态运镜脚本 / 自定义提示词</div>
+          <div className="text-[11px] font-medium text-[#4E5969]">动态运镜脚本 / 自定义提示词</div>
           <textarea
             rows={2}
             value={motionPrompt}
             onChange={(e) => setMotionPrompt(e.target.value)}
             placeholder="可自由补充镜头动作、光影变化或烟雾/水波等动态细节..."
-            className="w-full px-3 py-2 rounded-xl border border-[#1C1917]/[0.1] bg-[#FCFBF8] text-[11px] leading-relaxed focus:outline-none focus:border-[#135B56] resize-none"
+            className="w-full px-3 py-2 rounded-md border border-[#1D2129]/[0.1] bg-[#FFFFFF] text-[11px] leading-relaxed focus:outline-none focus:border-[#2563EB] resize-none"
           />
         </div>
 
         {cloudStatusText && (
-          <div className="rounded-xl bg-[#F4FAF8] border border-[#135B56]/20 px-3 py-2 text-[11px] text-[#135B56] space-y-1.5">
+          <div className="rounded-md bg-[#F0F6FF] border border-[#2563EB]/20 px-3 py-2 text-[11px] text-[#2563EB] space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="truncate">{cloudStatusText}</span>
               {cloudSubmitting && <span className="font-mono shrink-0">{cloudProgress}%</span>}
             </div>
             {cloudSubmitting && (
-              <div className="h-1.5 rounded-full bg-[#135B56]/15 overflow-hidden">
+              <div className="h-1.5 rounded-full bg-[#2563EB]/15 overflow-hidden">
                 <div
-                  className="h-full bg-[#135B56] transition-all duration-500"
+                  className="h-full bg-[#2563EB] transition-all duration-500"
                   style={{ width: `${Math.max(8, cloudProgress)}%` }}
                 />
               </div>
@@ -812,7 +812,7 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
                 <a
                   href={cloudVideoUrl}
                   download={`${task.code}_云端展示短视频.mp4`}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[#135B56]/30 text-[#135B56] font-medium hover:bg-[#E9F3F1]"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[#2563EB]/30 text-[#2563EB] font-medium hover:bg-[#EFF6FF]"
                 >
                   <Download className="w-3 h-3" /> 下载成片 (.MP4)
                 </a>
@@ -829,7 +829,7 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
                       });
                       onNotify('已将云端 AI 视频回写画布并绑定原产品图对应关系');
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#135B56] text-white font-medium hover:bg-[#0D4642] cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#2563EB] text-white font-medium hover:bg-[#1D4ED8] cursor-pointer"
                   >
                     <Sparkles className="w-3 h-3" /> 回写画布绑定原图
                   </button>
@@ -839,12 +839,12 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
           </div>
         )}
 
-        <div className="pt-2 border-t border-[#1C1917]/[0.06] grid grid-cols-2 gap-2">
+        <div className="pt-2 border-t border-[#1D2129]/[0.06] grid grid-cols-2 gap-2">
           <button
             type="button"
             disabled={cloudSubmitting}
             onClick={() => void handleSubmitCloudVideo()}
-            className="col-span-2 studio-btn-primary py-2.5 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+            className="col-span-2 studio-btn-primary py-2.5 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
           >
             {cloudSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
             {cloudSubmitting ? '云端 AI 视频渲染中（自动轮询进度）...' : '提交云端 AI 生成展示短视频（支持可灵/豆包/即梦）'}
@@ -855,7 +855,7 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
               type="button"
               disabled={recording || savingToCanvas}
               onClick={() => void handleExportWebM(true)}
-              className="py-2 rounded-xl bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] border border-[#135B56]/20 text-[11.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55"
+              className="py-2 rounded-md bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#2563EB] border border-[#2563EB]/20 text-[11.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55"
             >
               {savingToCanvas ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Film className="w-3.5 h-3.5" />}
               {savingToCanvas ? '录制回写中...' : '生成运镜短片回写画布'}
@@ -865,7 +865,7 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
               type="button"
               disabled={generating}
               onClick={handleGenerateVideo}
-              className="py-2 rounded-xl bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] border border-[#135B56]/20 text-[11.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55"
+              className="py-2 rounded-md bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#2563EB] border border-[#2563EB]/20 text-[11.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55"
             >
               {generating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
               {generating ? '刷新中...' : '刷新运镜预演'}
@@ -876,7 +876,7 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
             type="button"
             disabled={recording}
             onClick={() => void handleExportWebM(false)}
-            className="py-2 rounded-xl bg-white border border-[#1C1917]/[0.12] hover:border-[#135B56] hover:text-[#135B56] text-[#1A1816] text-[11.5px] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60"
+            className="py-2 rounded-md bg-white border border-[#1D2129]/[0.12] hover:border-[#2563EB] hover:text-[#2563EB] text-[#1D2129] text-[11.5px] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60"
           >
             {recording && !savingToCanvas ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
             {recording && !savingToCanvas ? '正在导出...' : '下载展示视频 (.WebM)'}

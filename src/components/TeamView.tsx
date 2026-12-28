@@ -274,16 +274,12 @@ export const TeamView: React.FC<TeamViewProps> = ({
   return (
     <div className="w-full px-6 md:px-8 xl:px-10 2xl:px-12 py-8 space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#1C1917]/[0.065]">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#1D2129]/[0.065]">
         <div>
-          <div className="inline-flex items-center gap-2 text-[11px] font-semibold tracking-[0.2em] uppercase text-[#B08948] mb-1.5">
-            <span className="w-5 h-[1.5px] bg-[#B08948]/70 rounded-full" />
-            TEAM & ACCOUNTS
-          </div>
-          <h1 className="text-[30px] font-serif-cn font-semibold tracking-tight text-[#1A1816] leading-tight">
+          <h1 className="text-[20px] font-semibold tracking-tight text-[#1D2129] leading-snug">
             员工管理
           </h1>
-          <p className="text-[13px] text-[#7A756D] mt-1.5">
+          <p className="text-[13px] text-[#64748B] mt-1.5">
             管理平台登录账号、角色权限、专业小组分配及团队设计效能统计（设计部共 34 人）
           </p>
         </div>
@@ -296,14 +292,14 @@ export const TeamView: React.FC<TeamViewProps> = ({
               setRenamingGroup(null);
               setShowGroupModal(true);
             }}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white border border-[#1C1917]/[0.09] hover:border-[#135B56]/45 hover:text-[#135B56] text-[#1A1816] text-xs font-medium cursor-pointer transition-colors shadow-[0_1px_2px_rgba(28,25,23,0.03)]"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-md bg-white border border-[#1D2129]/[0.09] hover:border-[#2563EB]/45 hover:text-[#2563EB] text-[#1D2129] text-xs font-medium cursor-pointer transition-colors shadow-[0_1px_2px_rgba(28,25,23,0.03)]"
           >
-            <FolderCog className="w-4 h-4 text-[#135B56]" />
+            <FolderCog className="w-4 h-4 text-[#2563EB]" />
             小组管理 ({allGroups.length})
           </button>
           <button
             onClick={openAdd}
-            className="studio-btn-primary inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-medium cursor-pointer"
+            className="studio-btn-primary inline-flex items-center gap-1.5 px-5 py-2.5 rounded-md text-xs font-medium cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             新增员工账号
@@ -313,85 +309,85 @@ export const TeamView: React.FC<TeamViewProps> = ({
 
       {/* Overview KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-        <div className="studio-card rounded-2xl p-5 space-y-2.5 relative overflow-hidden">
-          <span className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#135B56]/70 via-[#135B56]/20 to-transparent" />
+        <div className="studio-card rounded-lg p-5 space-y-2.5 relative overflow-hidden">
+          <span className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#2563EB]/70 via-[#2563EB]/20 to-transparent" />
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#6E6A63]">已开通账号</span>
-            <span className="text-[11px] font-medium text-[#135B56] bg-[#E9F3F1] px-2.5 py-0.5 rounded-full">
+            <span className="text-xs font-medium text-[#4E5969]">已开通账号</span>
+            <span className="text-[11px] font-medium text-[#2563EB] bg-[#EFF6FF] px-2.5 py-0.5 rounded-full">
               正常 {activeCount}
             </span>
           </div>
           <div className="flex items-baseline gap-2.5">
-            <span className="text-[32px] font-serif-cn font-semibold tracking-tight text-[#1A1816] leading-none">
+            <span className="text-[24px] font-semibold font-mono tracking-tight text-[#1D2129] leading-none">
               {designers.length}
             </span>
-            <span className="text-xs text-[#8C877E]">
+            <span className="text-xs text-[#86909C]">
               {disabledCount > 0 ? `已停用 ${disabledCount} 人` : '全部状态正常'}
             </span>
           </div>
         </div>
 
-        <div className="studio-card rounded-2xl p-5 space-y-2.5 relative overflow-hidden">
-          <span className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#B08948]/75 via-[#B08948]/20 to-transparent" />
+        <div className="studio-card rounded-lg p-5 space-y-2.5 relative overflow-hidden">
+          <span className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#2563EB]/75 via-[#2563EB]/20 to-transparent" />
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#6E6A63]">角色权限分布</span>
-            <span className="text-[11px] font-medium text-[#8C6D37] bg-[#FBF5E8] px-2.5 py-0.5 rounded-full">
+            <span className="text-xs font-medium text-[#4E5969]">角色权限分布</span>
+            <span className="text-[11px] font-medium text-[#8C6D37] bg-[#F8FAFC] px-2.5 py-0.5 rounded-full">
               分级隔离
             </span>
           </div>
           <div className="flex items-baseline gap-3">
-            <span className="text-[28px] font-serif-cn font-semibold tracking-tight text-[#1A1816] leading-none">
-              {leadCount} <span className="text-xs font-sans font-normal text-[#8C877E]">主管</span>
+            <span className="text-[22px] font-semibold font-mono tracking-tight text-[#1D2129] leading-none">
+              {leadCount} <span className="text-xs font-sans font-normal text-[#86909C]">主管</span>
             </span>
             <span className="text-[#D4CFC5]">·</span>
-            <span className="text-[28px] font-serif-cn font-semibold tracking-tight text-[#1A1816] leading-none">
-              {designerOnlyList.length} <span className="text-xs font-sans font-normal text-[#8C877E]">设计师</span>
+            <span className="text-[22px] font-semibold font-mono tracking-tight text-[#1D2129] leading-none">
+              {designerOnlyList.length} <span className="text-xs font-sans font-normal text-[#86909C]">设计师</span>
             </span>
           </div>
         </div>
 
-        <div className="studio-card rounded-2xl p-5 space-y-2.5 relative overflow-hidden">
-          <span className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#135B56]/70 via-[#135B56]/20 to-transparent" />
+        <div className="studio-card rounded-lg p-5 space-y-2.5 relative overflow-hidden">
+          <span className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#2563EB]/70 via-[#2563EB]/20 to-transparent" />
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#6E6A63]">团队线稿均耗时</span>
-            <span className="text-[11px] font-semibold text-[#135B56] bg-[#E9F3F1] px-2.5 py-0.5 rounded-full">
+            <span className="text-xs font-medium text-[#4E5969]">团队线稿均耗时</span>
+            <span className="text-[11px] font-semibold text-[#2563EB] bg-[#EFF6FF] px-2.5 py-0.5 rounded-full">
               -81%
             </span>
           </div>
           <div className="flex items-baseline gap-2.5">
-            <span className="text-[32px] font-serif-cn font-semibold tracking-tight text-[#1A1816] leading-none">
+            <span className="text-[24px] font-semibold font-mono tracking-tight text-[#1D2129] leading-none">
               {avgLineart}h
             </span>
-            <span className="text-xs text-[#8C877E]">原手绘 4.2h</span>
+            <span className="text-xs text-[#86909C]">原手绘 4.2h</span>
           </div>
         </div>
 
-        <div className="studio-card rounded-2xl p-5 space-y-2.5 relative overflow-hidden">
-          <span className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#135B56]/70 via-[#135B56]/20 to-transparent" />
+        <div className="studio-card rounded-lg p-5 space-y-2.5 relative overflow-hidden">
+          <span className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#2563EB]/70 via-[#2563EB]/20 to-transparent" />
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#6E6A63]">团队深化均耗时</span>
-            <span className="text-[11px] font-semibold text-[#135B56] bg-[#E9F3F1] px-2.5 py-0.5 rounded-full">
+            <span className="text-xs font-medium text-[#4E5969]">团队深化均耗时</span>
+            <span className="text-[11px] font-semibold text-[#2563EB] bg-[#EFF6FF] px-2.5 py-0.5 rounded-full">
               -70%
             </span>
           </div>
           <div className="flex items-baseline gap-2.5">
-            <span className="text-[32px] font-serif-cn font-semibold tracking-tight text-[#1A1816] leading-none">
+            <span className="text-[24px] font-semibold font-mono tracking-tight text-[#1D2129] leading-none">
               {avgDeepen}h
             </span>
-            <span className="text-xs text-[#8C877E]">原流程 8.4h</span>
+            <span className="text-xs text-[#86909C]">原流程 8.4h</span>
           </div>
         </div>
       </div>
 
       {/* Filter & Search Toolbar */}
-      <div className="studio-toolbar rounded-2xl p-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1 bg-[#EFECE5]/90 p-1 rounded-xl">
+      <div className="studio-toolbar rounded-lg p-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1 bg-[#EBEDF0]/90 p-1 rounded-md">
           <button
             onClick={() => setGroupFilter('all')}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-all ${
               groupFilter === 'all'
-                ? 'bg-white text-[#1A1816] shadow-[0_1px_3px_rgba(28,25,23,0.08)]'
-                : 'text-[#6E6A63] hover:text-[#1A1816]'
+                ? 'bg-white text-[#1D2129] shadow-[0_1px_3px_rgba(28,25,23,0.08)]'
+                : 'text-[#4E5969] hover:text-[#1D2129]'
             }`}
           >
             全部 ({designers.length})
@@ -404,8 +400,8 @@ export const TeamView: React.FC<TeamViewProps> = ({
                 onClick={() => setGroupFilter(g)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-all ${
                   groupFilter === g
-                    ? 'bg-white text-[#1A1816] shadow-[0_1px_3px_rgba(28,25,23,0.08)]'
-                    : 'text-[#6E6A63] hover:text-[#1A1816]'
+                    ? 'bg-white text-[#1D2129] shadow-[0_1px_3px_rgba(28,25,23,0.08)]'
+                    : 'text-[#4E5969] hover:text-[#1D2129]'
                 }`}
               >
                 {g} ({count})
@@ -427,23 +423,23 @@ export const TeamView: React.FC<TeamViewProps> = ({
           />
 
           <div className="relative flex-1 sm:w-64">
-            <Search className="w-3.5 h-3.5 text-[#8C877E] absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-[#86909C] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="搜索姓名、账号、手机号…"
-              className="w-full pl-8 pr-3 py-2 rounded-xl bg-white border border-[#1C1917]/[0.08] text-xs text-[#1A1816] placeholder:text-[#9C978E] focus:outline-none focus:border-[#135B56]"
+              className="w-full pl-8 pr-3 py-2 rounded-md bg-white border border-[#1D2129]/[0.08] text-xs text-[#1D2129] placeholder:text-[#9C978E] focus:outline-none focus:border-[#2563EB]"
             />
           </div>
         </div>
       </div>
 
       {/* Employees & Accounts Table */}
-      <div className="studio-card rounded-[22px] overflow-hidden">
+      <div className="studio-card rounded-lg overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-[#FAF8F4] text-[#8C877E] border-b border-[#1C1917]/[0.06] text-[11px] tracking-wide">
+            <thead className="bg-[#F7F8FA] text-[#86909C] border-b border-[#1D2129]/[0.06] text-[11px] tracking-wide">
               <tr>
                 <th className="px-6 py-4 font-medium">员工与登录账号</th>
                 <th className="px-4 py-4 font-medium">角色权限</th>
@@ -454,7 +450,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
                 <th className="px-6 py-4 font-medium text-right">操作</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#1C1917]/[0.045]">
+            <tbody className="divide-y divide-[#1D2129]/[0.045]">
               {filtered.map((d) => {
                 const isSelf = d.id === currentUserId;
                 const liveInProgress = tasks.filter(
@@ -472,13 +468,13 @@ export const TeamView: React.FC<TeamViewProps> = ({
                   <tr
                     key={d.id}
                     className={`transition-colors ${
-                      disabled ? 'bg-[#FAF8F4]/70 opacity-70' : 'hover:bg-[#FAF8F3]'
+                      disabled ? 'bg-[#F7F8FA]/70 opacity-70' : 'hover:bg-[#FAF8F3]'
                     }`}
                   >
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
                         <span
-                          className={`w-8 h-8 rounded-full text-[#FAF8F4] text-xs font-medium flex items-center justify-center shrink-0 ring-1 ring-[#D4B475]/30 ${
+                          className={`w-8 h-8 rounded-full text-[#F7F8FA] text-xs font-medium flex items-center justify-center shrink-0 ring-1 ring-[#D4B475]/30 ${
                             disabled
                               ? 'bg-[#A8A29E]'
                               : d.role === 'lead'
@@ -490,14 +486,14 @@ export const TeamView: React.FC<TeamViewProps> = ({
                         </span>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className="font-medium text-[#1A1816]">{d.name}</span>
+                            <span className="font-medium text-[#1D2129]">{d.name}</span>
                             {isSelf && (
-                              <span className="px-1.5 py-0.5 rounded bg-[#E9F3F1] text-[#135B56] text-[10px] font-medium">
+                              <span className="px-1.5 py-0.5 rounded bg-[#EFF6FF] text-[#2563EB] text-[10px] font-medium">
                                 当前账号
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] text-[#7A756D] font-mono truncate">
+                          <div className="text-[11px] text-[#64748B] font-mono truncate">
                             {d.email}
                             {d.phone ? ` · ${d.phone}` : ''}
                           </div>
@@ -507,7 +503,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
 
                     <td className="px-4 py-4">
                       {d.role === 'lead' ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#E9F3F1] text-[#135B56] text-[11px] font-medium">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#EFF6FF] text-[#2563EB] text-[11px] font-medium">
                           <Shield className="w-3 h-3" />
                           设计主管
                         </span>
@@ -517,7 +513,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
                           公司审核人员
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#F2EFE8] text-[#5C5954] text-[11px] font-medium">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#F2EFE8] text-[#4E5969] text-[11px] font-medium">
                           <User className="w-3 h-3" />
                           设计师
                         </span>
@@ -558,7 +554,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
                         className="inline-flex flex-col items-center hover:underline cursor-pointer"
                       >
                         <span className="inline-flex items-center gap-1 font-mono">
-                          <span className="font-semibold text-[#0F5F5B]">{liveInProgress}</span>
+                          <span className="font-semibold text-[#2563EB]">{liveInProgress}</span>
                           <span className="text-[#868C98]">/ {liveDone}</span>
                           <ArrowUpRight className="w-3 h-3 text-[#868C98]" />
                         </span>
@@ -586,7 +582,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
                         <button
                           title="重置登录密码"
                           onClick={() => openResetPwd(d)}
-                          className="p-1.5 rounded-lg text-[#666D7A] hover:text-[#0F5F5B] hover:bg-[#EBF5F4] cursor-pointer transition-colors"
+                          className="p-1.5 rounded-lg text-[#666D7A] hover:text-[#2563EB] hover:bg-[#EBF5F4] cursor-pointer transition-colors"
                         >
                           <KeyRound className="w-3.5 h-3.5" />
                         </button>
@@ -596,7 +592,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
                             onClick={() => onToggleStatus(d.id)}
                             className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
                               disabled
-                                ? 'text-[#0F5F5B] hover:bg-[#EBF5F4]'
+                                ? 'text-[#2563EB] hover:bg-[#EBF5F4]'
                                 : 'text-[#666D7A] hover:text-[#B45309] hover:bg-[#FEF3C7]'
                             }`}
                           >
@@ -664,7 +660,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
           onClick={() => setShowModal(false)}
         >
           <div
-            className="bg-white rounded-2xl border border-black/[0.08] w-full max-w-lg overflow-hidden shadow-2xl"
+            className="bg-white rounded-lg border border-black/[0.08] w-full max-w-lg overflow-hidden shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between">
@@ -693,7 +689,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
                       if (formError) setFormError('');
                     }}
                     placeholder="例：许嘉禾"
-                    className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                    className="w-full px-3 py-2 rounded-md border border-black/[0.1] text-xs focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>
                 <div>
@@ -709,7 +705,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
                       if (formError) setFormError('');
                     }}
                     placeholder="例：xu.jh@boyun.cn"
-                    className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                    className="w-full px-3 py-2 rounded-md border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>
               </div>
@@ -726,7 +722,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
                         setInitialPassword(generateRandomPassword());
                         setShowInitPwd(true);
                       }}
-                      className="inline-flex items-center gap-1 text-[11px] text-[#0F5F5B] hover:underline cursor-pointer"
+                      className="inline-flex items-center gap-1 text-[11px] text-[#2563EB] hover:underline cursor-pointer"
                     >
                       <RefreshCw className="w-3 h-3" />
                       随机生成
@@ -739,7 +735,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
                       value={initialPassword}
                       onChange={(e) => setInitialPassword(e.target.value)}
                       placeholder="至少 4 位"
-                      className="w-full pl-3 pr-9 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                      className="w-full pl-3 pr-9 py-2 rounded-md border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#2563EB]"
                     />
                     <button
                       type="button"
@@ -759,9 +755,9 @@ export const TeamView: React.FC<TeamViewProps> = ({
                     type="button"
                     disabled={editingId === currentUserId}
                     onClick={() => setRole('designer')}
-                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer disabled:opacity-55 ${
+                    className={`p-3 rounded-md border text-left transition-all cursor-pointer disabled:opacity-55 ${
                       role === 'designer'
-                        ? 'border-[#0F5F5B] bg-[#EBF5F4]/60'
+                        ? 'border-[#2563EB] bg-[#EBF5F4]/60'
                         : 'border-black/[0.08] hover:border-black/20'
                     }`}
                   >
@@ -777,7 +773,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
                     type="button"
                     disabled={editingId === currentUserId}
                     onClick={() => setRole('reviewer')}
-                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer disabled:opacity-55 ${
+                    className={`p-3 rounded-md border text-left transition-all cursor-pointer disabled:opacity-55 ${
                       role === 'reviewer'
                         ? 'border-[#D97706] bg-[#FEF3C7]/60'
                         : 'border-black/[0.08] hover:border-black/20'
@@ -795,14 +791,14 @@ export const TeamView: React.FC<TeamViewProps> = ({
                     type="button"
                     disabled={editingId === currentUserId}
                     onClick={() => setRole('lead')}
-                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer disabled:opacity-55 ${
+                    className={`p-3 rounded-md border text-left transition-all cursor-pointer disabled:opacity-55 ${
                       role === 'lead'
-                        ? 'border-[#0F5F5B] bg-[#EBF5F4]/60'
+                        ? 'border-[#2563EB] bg-[#EBF5F4]/60'
                         : 'border-black/[0.08] hover:border-black/20'
                     }`}
                   >
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111318]">
-                      <Shield className="w-3.5 h-3.5 text-[#0F5F5B]" />
+                      <Shield className="w-3.5 h-3.5 text-[#2563EB]" />
                       设计主管
                     </div>
                     <div className="text-[11px] text-[#666D7A] mt-0.5">
@@ -824,7 +820,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
                           setInlineGroupName('');
                           setInlineGroupError('');
                         }}
-                        className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#0F5F5B] hover:underline cursor-pointer"
+                        className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#2563EB] hover:underline cursor-pointer"
                       >
                         <Plus className="w-3 h-3" />
                         新建小组
@@ -851,12 +847,12 @@ export const TeamView: React.FC<TeamViewProps> = ({
                             }
                           }}
                           placeholder="输入新小组名称"
-                          className="flex-1 min-w-0 px-2.5 py-2 rounded-xl border border-[#0F5F5B] text-xs focus:outline-none"
+                          className="flex-1 min-w-0 px-2.5 py-2 rounded-md border border-[#2563EB] text-xs focus:outline-none"
                         />
                         <button
                           type="button"
                           onClick={handleConfirmInlineGroup}
-                          className="px-2.5 py-2 rounded-xl bg-[#0F5F5B] text-white text-xs font-medium cursor-pointer shrink-0"
+                          className="px-2.5 py-2 rounded-md bg-[#2563EB] text-white text-xs font-medium cursor-pointer shrink-0"
                         >
                           确定
                         </button>
@@ -866,7 +862,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
                             setAddingInlineGroup(false);
                             setInlineGroupError('');
                           }}
-                          className="p-2 rounded-xl border border-black/[0.1] text-[#868C98] hover:text-[#111318] cursor-pointer shrink-0"
+                          className="p-2 rounded-md border border-black/[0.1] text-[#868C98] hover:text-[#111318] cursor-pointer shrink-0"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
@@ -893,7 +889,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="例：138-0000-0000"
-                    className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                    className="w-full px-3 py-2 rounded-md border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>
               </div>
@@ -905,7 +901,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
                   value={specialty}
                   onChange={(e) => setSpecialty(e.target.value)}
                   placeholder="例：青铜纹样转译 · 金属徽章"
-                  className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                  className="w-full px-3 py-2 rounded-md border border-black/[0.1] text-xs focus:outline-none focus:border-[#2563EB]"
                 />
               </div>
 
@@ -917,7 +913,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
                   type="text"
                   value={softwareText}
                   onChange={(e) => setSoftwareText(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                  className="w-full px-3 py-2 rounded-md border border-black/[0.1] text-xs focus:outline-none focus:border-[#2563EB]"
                 />
               </div>
 
@@ -927,13 +923,13 @@ export const TeamView: React.FC<TeamViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowModal(false)}
-                  className="px-3.5 py-2 rounded-xl border border-black/[0.1] text-xs text-[#525866] hover:bg-[#F5F6F8] cursor-pointer"
+                  className="px-3.5 py-2 rounded-md border border-black/[0.1] text-xs text-[#525866] hover:bg-[#F5F6F8] cursor-pointer"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-[#0F5F5B] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer"
+                  className="px-4 py-2 rounded-md bg-[#2563EB] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer"
                 >
                   {editingId ? '保存修改' : '创建并启用账号'}
                 </button>
@@ -950,7 +946,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
           onClick={() => setShowGroupModal(false)}
         >
           <div
-            className="bg-white rounded-2xl border border-black/[0.08] w-full max-w-md overflow-hidden shadow-2xl"
+            className="bg-white rounded-lg border border-black/[0.08] w-full max-w-md overflow-hidden shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between">
@@ -992,11 +988,11 @@ export const TeamView: React.FC<TeamViewProps> = ({
                       if (groupModalError) setGroupModalError('');
                     }}
                     placeholder="新建小组名称，如：IP 联名组 / 空间美陈组"
-                    className="flex-1 px-3 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                    className="flex-1 px-3 py-2 rounded-md border border-black/[0.1] text-xs focus:outline-none focus:border-[#2563EB]"
                   />
                   <button
                     type="submit"
-                    className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-[#0F5F5B] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1 px-3.5 py-2 rounded-md bg-[#2563EB] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     添加
@@ -1006,7 +1002,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
               </form>
 
               {/* Group list with rename & delete */}
-              <div className="divide-y divide-black/[0.05] max-h-72 overflow-y-auto rounded-xl border border-black/[0.06]">
+              <div className="divide-y divide-black/[0.05] max-h-72 overflow-y-auto rounded-md border border-black/[0.06]">
                 {allGroups.map((g) => {
                   const memberCount = designers.filter((d) => d.group === g).length;
                   const isRenaming = renamingGroup === g;
@@ -1035,7 +1031,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
                                 setRenamingGroup(null);
                               }
                             }}
-                            className="flex-1 px-2.5 py-1 rounded-lg border border-[#0F5F5B] text-xs focus:outline-none"
+                            className="flex-1 px-2.5 py-1 rounded-lg border border-[#2563EB] text-xs focus:outline-none"
                           />
                           <button
                             type="button"
@@ -1047,7 +1043,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
                               }
                               setRenamingGroup(null);
                             }}
-                            className="px-2 py-1 rounded-lg bg-[#0F5F5B] text-white text-[11px] cursor-pointer"
+                            className="px-2 py-1 rounded-lg bg-[#2563EB] text-white text-[11px] cursor-pointer"
                           >
                             保存
                           </button>
@@ -1117,7 +1113,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
           onClick={() => setResetTarget(null)}
         >
           <div
-            className="bg-white rounded-2xl border border-black/[0.08] w-full max-w-sm overflow-hidden shadow-2xl"
+            className="bg-white rounded-lg border border-black/[0.08] w-full max-w-sm overflow-hidden shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between">
@@ -1130,7 +1126,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
               </button>
             </div>
             <form onSubmit={handleConfirmResetPwd} className="p-6 space-y-4">
-              <div className="rounded-xl bg-[#F7F8FA] border border-black/[0.05] px-3.5 py-2.5 text-xs">
+              <div className="rounded-md bg-[#F7F8FA] border border-black/[0.05] px-3.5 py-2.5 text-xs">
                 <div className="font-medium text-[#111318]">{resetTarget.name}</div>
                 <div className="text-[11px] text-[#666D7A] font-mono mt-0.5">
                   {resetTarget.email}
@@ -1143,7 +1139,7 @@ export const TeamView: React.FC<TeamViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setNewPassword(generateRandomPassword())}
-                    className="inline-flex items-center gap-1 text-[11px] text-[#0F5F5B] hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] text-[#2563EB] hover:underline cursor-pointer"
                   >
                     <RefreshCw className="w-3 h-3" />
                     重新生成
@@ -1156,16 +1152,16 @@ export const TeamView: React.FC<TeamViewProps> = ({
                     minLength={4}
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    className="flex-1 px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#0F5F5B]"
+                    className="flex-1 px-3 py-2 rounded-md border border-black/[0.1] text-xs font-mono focus:outline-none focus:border-[#2563EB]"
                   />
                   <button
                     type="button"
                     onClick={handleCopyPwd}
-                    className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-black/[0.1] text-xs text-[#525866] hover:bg-[#F5F6F8] cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-md border border-black/[0.1] text-xs text-[#525866] hover:bg-[#F5F6F8] cursor-pointer shrink-0"
                   >
                     {copiedPwd ? (
                       <>
-                        <Check className="w-3.5 h-3.5 text-[#0F5F5B]" />
+                        <Check className="w-3.5 h-3.5 text-[#2563EB]" />
                         已复制
                       </>
                     ) : (
@@ -1182,13 +1178,13 @@ export const TeamView: React.FC<TeamViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setResetTarget(null)}
-                  className="px-3.5 py-2 rounded-xl border border-black/[0.1] text-xs text-[#525866] hover:bg-[#F5F6F8] cursor-pointer"
+                  className="px-3.5 py-2 rounded-md border border-black/[0.1] text-xs text-[#525866] hover:bg-[#F5F6F8] cursor-pointer"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-[#0F5F5B] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer"
+                  className="px-4 py-2 rounded-md bg-[#2563EB] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer"
                 >
                   确认重置
                 </button>

@@ -288,7 +288,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
     const raw = (task.consistency?.colorPalette || [])
       .map((item) => (typeof item === 'string' ? item : item?.hex))
       .filter((hex): hex is string => Boolean(hex));
-    return raw.length > 0 ? raw : ['#135B56', '#C8A35F', '#8F3227', '#2D302E', '#EFECE5'];
+    return raw.length > 0 ? raw : ['#2563EB', '#C8A35F', '#8F3227', '#2D302E', '#EBEDF0'];
   }, [task.consistency?.colorPalette]);
 
   const [activeTemplate, setActiveTemplate] = useState<TemplateKey>('ecommerce_square');
@@ -298,7 +298,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
 
   // Active object inspector state
   const [selectedKind, setSelectedKind] = useState<'none' | 'text' | 'image' | 'object'>('none');
-  const [selColor, setSelColor] = useState<string>('#1A1D1C');
+  const [selColor, setSelColor] = useState<string>('#1D2129');
   const [selFontSize, setSelFontSize] = useState<number>(36);
   const [selFontFamily, setSelFontFamily] = useState<string>(FONT_PRESETS[0].value);
   const [selOpacity, setSelOpacity] = useState<number>(100);
@@ -420,7 +420,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
     if (active instanceof IText || active instanceof Textbox) {
       setSelectedKind('text');
       setShowRetouchPopover(false);
-      setSelColor(typeof active.fill === 'string' ? active.fill : '#1A1D1C');
+      setSelColor(typeof active.fill === 'string' ? active.fill : '#1D2129');
       setSelFontSize(Math.round(Number(active.fontSize || 32)));
       setSelFontFamily(String(active.fontFamily || FONT_PRESETS[0].value));
     } else if (active instanceof FabricImage) {
@@ -524,7 +524,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
       const isDark = spec.id === 'packaging_face';
       const inkPrimary = isDark ? '#F6EBD4' : '#1E201E';
       const inkMuted = isDark ? '#C5B89B' : '#6A6E6B';
-      const accentGold = isDark ? '#D4AF6A' : '#B58E49';
+      const accentGold = isDark ? '#D4AF6A' : '#2563EB';
 
       const mainTitle = (task.title || '博物馆联名文创设计').split('·')[0].trim();
       const subMeta = [task.museum, task.dynasty, task.category].filter(Boolean).join(' · ');
@@ -927,7 +927,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
       backgroundColor: '#F7F3EA',
       preserveObjectStacking: true,
       selectionColor: 'rgba(19, 91, 86, 0.12)',
-      selectionBorderColor: '#135B56',
+      selectionBorderColor: '#2563EB',
       selectionLineWidth: 1.5,
     });
     fabricRef.current = c;
@@ -1367,15 +1367,15 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
   };
 
   return (
-    <div className="h-full w-full flex flex-col bg-[#F4F3EF]">
+    <div className="h-full w-full flex flex-col bg-[#F2F3F5]">
       {/* Top Action & Contextual Retouch Toolbar */}
-      <div className="shrink-0 h-12 px-3 bg-white border-b border-[#1A1D1C]/[0.07] flex items-center justify-between gap-2">
+      <div className="shrink-0 h-12 px-3 bg-white border-b border-[#1D2129]/[0.07] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#135B56]/10 text-[#135B56] text-[11px] font-semibold shrink-0">
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#2563EB]/10 text-[#2563EB] text-[11px] font-semibold shrink-0">
             <LayoutTemplate className="w-3.5 h-3.5" />
             精修与排版画布
           </span>
-          <div className="flex items-center gap-0.5 border border-[#1A1D1C]/10 rounded-lg p-0.5 bg-[#FAF8F4] shrink-0">
+          <div className="flex items-center gap-0.5 border border-[#1D2129]/10 rounded-lg p-0.5 bg-[#F7F8FA] shrink-0">
             <button
               type="button"
               disabled={!histFlags.canUndo}
@@ -1395,13 +1395,13 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
               <Redo2 className="w-3.5 h-3.5" />
             </button>
           </div>
-          <span className="text-[11px] text-[#868B87] hidden xl:inline shrink-0">
+          <span className="text-[11px] text-[#86909C] hidden xl:inline shrink-0">
             {currentSpec.width} × {currentSpec.height} · 私有化开源引擎
           </span>
 
           {/* Contextual inspector when an element is selected */}
           {selectedKind !== 'none' && (
-            <div className="flex items-center gap-1.5 pl-2 ml-1 border-l border-[#1A1D1C]/10">
+            <div className="flex items-center gap-1.5 pl-2 ml-1 border-l border-[#1D2129]/10">
               {selectedKind === 'image' && (
                 <>
                   <button
@@ -1411,8 +1411,8 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
                     title="智能边缘漫水抠除纯白/浅灰背景，保留器物高光，可随时还原"
                     className={`inline-flex items-center gap-1 h-7 px-2 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
                       imgCutoutApplied
-                        ? 'bg-[#135B56] text-white'
-                        : 'bg-[#FAF8F4] border border-[#1A1D1C]/12 text-[#1A1D1C] hover:border-[#135B56]'
+                        ? 'bg-[#2563EB] text-white'
+                        : 'bg-[#F7F8FA] border border-[#1D2129]/12 text-[#1D2129] hover:border-[#2563EB]'
                     }`}
                   >
                     {removingBg ? <Loader2 className="w-3 h-3 animate-spin" /> : <Eraser className="w-3 h-3" />}
@@ -1425,17 +1425,17 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
                       onClick={() => setShowRetouchPopover((v) => !v)}
                       className={`inline-flex items-center gap-1 h-7 px-2 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
                         showRetouchPopover || imgBrightness !== 0 || imgContrast !== 0 || imgSaturation !== 0
-                          ? 'bg-[#E9F3F1] text-[#135B56] border border-[#135B56]/30'
-                          : 'bg-[#FAF8F4] border border-[#1A1D1C]/12 text-[#1A1D1C] hover:border-[#135B56]'
+                          ? 'bg-[#EFF6FF] text-[#2563EB] border border-[#2563EB]/30'
+                          : 'bg-[#F7F8FA] border border-[#1D2129]/12 text-[#1D2129] hover:border-[#2563EB]'
                       }`}
                     >
                       <SlidersHorizontal className="w-3 h-3" />
                       调色
                     </button>
                     {showRetouchPopover && (
-                      <div className="absolute left-0 top-9 z-50 w-[230px] rounded-xl bg-white border border-black/[0.1] shadow-[0_12px_32px_rgba(0,0,0,0.14)] p-3 space-y-2.5">
+                      <div className="absolute left-0 top-9 z-50 w-[230px] rounded-md bg-white border border-black/[0.1] shadow-[0_12px_32px_rgba(0,0,0,0.14)] p-3 space-y-2.5">
                         <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-semibold text-[#1A1D1C]">本地实时调色</span>
+                          <span className="text-[11px] font-semibold text-[#1D2129]">本地实时调色</span>
                           <button
                             type="button"
                             onClick={() => {
@@ -1444,7 +1444,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
                               setImgSaturation(0);
                               applyImageRetouchFilters(0, 0, 0);
                             }}
-                            className="inline-flex items-center gap-0.5 text-[10.5px] text-[#6E7370] hover:text-[#135B56] cursor-pointer"
+                            className="inline-flex items-center gap-0.5 text-[10.5px] text-[#4E5969] hover:text-[#2563EB] cursor-pointer"
                           >
                             <RotateCcw className="w-3 h-3" />
                             重置
@@ -1477,7 +1477,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
                           },
                         ].map((ctrl) => (
                           <div key={ctrl.label} className="space-y-1">
-                            <div className="flex justify-between text-[10.5px] text-[#545956]">
+                            <div className="flex justify-between text-[10.5px] text-[#4E5969]">
                               <span>{ctrl.label}</span>
                               <span className="font-mono">{ctrl.val > 0 ? `+${ctrl.val}` : ctrl.val}</span>
                             </div>
@@ -1487,7 +1487,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
                               max={60}
                               value={ctrl.val}
                               onChange={(e) => ctrl.onChange(Number(e.target.value))}
-                              className="w-full accent-[#135B56] cursor-pointer"
+                              className="w-full accent-[#2563EB] cursor-pointer"
                             />
                           </div>
                         ))}
@@ -1506,7 +1506,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
                       setSelFontFamily(val);
                       updateActiveObject((o) => o.set({ fontFamily: val }));
                     }}
-                    className="h-7 px-1.5 rounded-md border border-[#1A1D1C]/12 bg-[#FAF8F4] text-[11px] text-[#1A1D1C] outline-none"
+                    className="h-7 px-1.5 rounded-md border border-[#1D2129]/12 bg-[#F7F8FA] text-[11px] text-[#1D2129] outline-none"
                   >
                     {FONT_PRESETS.map((f) => (
                       <option key={f.label} value={f.value}>
@@ -1514,7 +1514,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
                       </option>
                     ))}
                   </select>
-                  <div className="flex items-center border border-[#1A1D1C]/12 rounded-md bg-[#FAF8F4] h-7">
+                  <div className="flex items-center border border-[#1D2129]/12 rounded-md bg-[#F7F8FA] h-7">
                     <button
                       type="button"
                       onClick={() => {
@@ -1526,7 +1526,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
                     >
                       A-
                     </button>
-                    <span className="px-1 text-[11px] text-[#545956] tabular-nums">{selFontSize}</span>
+                    <span className="px-1 text-[11px] text-[#4E5969] tabular-nums">{selFontSize}</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -1547,12 +1547,12 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
                       setSelColor(e.target.value);
                       updateActiveObject((o) => o.set({ fill: e.target.value }));
                     }}
-                    className="w-6 h-6 rounded border border-[#1A1D1C]/15 cursor-pointer bg-transparent"
+                    className="w-6 h-6 rounded border border-[#1D2129]/15 cursor-pointer bg-transparent"
                   />
                 </>
               )}
 
-              <div className="hidden md:flex items-center gap-1 px-1 text-[10px] text-[#6E7370]">
+              <div className="hidden md:flex items-center gap-1 px-1 text-[10px] text-[#4E5969]">
                 <span>透明</span>
                 <input
                   type="range"
@@ -1564,7 +1564,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
                     setSelOpacity(v);
                     updateActiveObject((o) => o.set({ opacity: v / 100 }));
                   }}
-                  className="w-12 accent-[#135B56] cursor-pointer"
+                  className="w-12 accent-[#2563EB] cursor-pointer"
                 />
               </div>
 
@@ -1624,15 +1624,15 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
             disabled={exportingPsd}
             onClick={() => void handleDownloadLayeredPsd()}
             title="将画布每个独立元素导出为真分层 .PSD（300 DPI），可直接用本地 Photoshop 打开继续精修"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#1A1D1C]/12 bg-white hover:bg-[#FAF8F4] text-[11px] font-medium text-[#1A1D1C] cursor-pointer transition-colors disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#1D2129]/12 bg-white hover:bg-[#F7F8FA] text-[11px] font-medium text-[#1D2129] cursor-pointer transition-colors disabled:opacity-50"
           >
-            {exportingPsd ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Layers className="w-3.5 h-3.5 text-[#135B56]" />}
+            {exportingPsd ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Layers className="w-3.5 h-3.5 text-[#2563EB]" />}
             导出分层 PSD
           </button>
           <button
             type="button"
             onClick={handleDownloadPng}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#1A1D1C]/12 bg-white hover:bg-[#FAF8F4] text-[11px] font-medium text-[#1A1D1C] cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#1D2129]/12 bg-white hover:bg-[#F7F8FA] text-[11px] font-medium text-[#1D2129] cursor-pointer transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
             PNG
@@ -1641,7 +1641,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
             type="button"
             disabled={saving || reviewOnlyMode}
             onClick={() => void handleSaveBack()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-[11px] font-medium disabled:opacity-45 cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium disabled:opacity-45 cursor-pointer transition-colors"
           >
             {saving ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1657,8 +1657,8 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
 
       {/* Main Split: Left Asset & Template Rail + Center Interactive Artboard */}
       <div className="flex-1 min-h-0 flex">
-        <div className="w-[236px] shrink-0 bg-white border-r border-[#1A1D1C]/[0.07] flex flex-col">
-          <div className="grid grid-cols-4 border-b border-[#1A1D1C]/[0.06] bg-[#FAF9F6] p-1 gap-0.5">
+        <div className="w-[236px] shrink-0 bg-white border-r border-[#1D2129]/[0.07] flex flex-col">
+          <div className="grid grid-cols-4 border-b border-[#1D2129]/[0.06] bg-[#F7F8FA] p-1 gap-0.5">
             {(
               [
                 { id: 'templates', label: '模板', icon: LayoutTemplate },
@@ -1675,7 +1675,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
                   type="button"
                   onClick={() => setRailTab(t.id)}
                   className={`flex flex-col items-center justify-center py-1.5 rounded-lg text-[10px] font-medium cursor-pointer transition-colors ${
-                    active ? 'bg-white text-[#135B56] shadow-xs' : 'text-[#737875] hover:text-[#1A1D1C]'
+                    active ? 'bg-white text-[#2563EB] shadow-xs' : 'text-[#737875] hover:text-[#1D2129]'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5 mb-0.5" />
@@ -1688,7 +1688,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
           <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
             {railTab === 'templates' && (
               <>
-                <div className="text-[11px] font-semibold text-[#545956]">一键套用文创版式</div>
+                <div className="text-[11px] font-semibold text-[#4E5969]">一键套用文创版式</div>
                 {TEMPLATES.map((tpl) => {
                   const isAct = activeTemplate === tpl.id;
                   return (
@@ -1697,19 +1697,19 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
                       type="button"
                       disabled={buildingTemplate}
                       onClick={() => void applyTemplate(tpl.id)}
-                      className={`w-full text-left p-2.5 rounded-xl border transition-all cursor-pointer ${
+                      className={`w-full text-left p-2.5 rounded-md border transition-all cursor-pointer ${
                         isAct
-                          ? 'border-[#135B56] bg-[#135B56]/[0.05] shadow-xs'
-                          : 'border-[#1A1D1C]/[0.08] hover:border-[#135B56]/40 bg-[#FAF9F6]'
+                          ? 'border-[#2563EB] bg-[#2563EB]/[0.05] shadow-xs'
+                          : 'border-[#1D2129]/[0.08] hover:border-[#2563EB]/40 bg-[#F7F8FA]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-[#1A1D1C]">{tpl.label}</span>
-                        <span className="px-1.5 py-0.5 rounded bg-black/[0.06] text-[10px] font-mono text-[#545956]">
+                        <span className="text-xs font-semibold text-[#1D2129]">{tpl.label}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-black/[0.06] text-[10px] font-mono text-[#4E5969]">
                           {tpl.ratioLabel}
                         </span>
                       </div>
-                      <p className="text-[11px] text-[#7A7F7C] mt-1 leading-relaxed">{tpl.desc}</p>
+                      <p className="text-[11px] text-[#64748B] mt-1 leading-relaxed">{tpl.desc}</p>
                     </button>
                   );
                 })}
@@ -1722,11 +1722,11 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
             {railTab === 'images' && (
               <>
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-[#545956]">本项目图稿（点击置入）</span>
+                  <span className="text-[11px] font-semibold text-[#4E5969]">本项目图稿（点击置入）</span>
                   <button
                     type="button"
                     onClick={() => localUploadRef.current?.click()}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#FAF8F4] border border-[#1A1D1C]/10 hover:border-[#135B56]/40 text-[10px] font-medium text-[#135B56] cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#F7F8FA] border border-[#1D2129]/10 hover:border-[#2563EB]/40 text-[10px] font-medium text-[#2563EB] cursor-pointer"
                   >
                     <Upload className="w-3 h-3" />
                     本地上传
@@ -1745,9 +1745,9 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
                       key={img.id}
                       type="button"
                       onClick={() => void addImageToCanvas(img.url, img.label)}
-                      className="group text-left rounded-xl overflow-hidden border border-[#1A1D1C]/[0.08] hover:border-[#135B56] bg-[#FAF9F6] transition-all cursor-pointer"
+                      className="group text-left rounded-md overflow-hidden border border-[#1D2129]/[0.08] hover:border-[#2563EB] bg-[#F7F8FA] transition-all cursor-pointer"
                     >
-                      <div className="aspect-square w-full bg-[#ECEAE4] overflow-hidden">
+                      <div className="aspect-square w-full bg-[#EBEDF0] overflow-hidden">
                         <img
                           src={img.url}
                           alt={img.label}
@@ -1755,8 +1755,8 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
                         />
                       </div>
                       <div className="px-1.5 py-1">
-                        <div className="text-[10px] font-medium text-[#1A1D1C] truncate">{img.label}</div>
-                        <div className="text-[9px] text-[#868B87]">{img.tag}</div>
+                        <div className="text-[10px] font-medium text-[#1D2129] truncate">{img.label}</div>
+                        <div className="text-[9px] text-[#86909C]">{img.tag}</div>
                       </div>
                     </button>
                   ))}
@@ -1767,37 +1767,37 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
             {railTab === 'elements' && (
               <div className="space-y-3">
                 <div className="space-y-1.5">
-                  <div className="text-[11px] font-semibold text-[#545956]">文字组件</div>
+                  <div className="text-[11px] font-semibold text-[#4E5969]">文字组件</div>
                   <button
                     type="button"
                     onClick={() => addTextNode('heading')}
-                    className="w-full px-3 py-2 rounded-xl border border-[#1A1D1C]/10 hover:border-[#135B56] bg-[#FAF9F6] text-left cursor-pointer"
+                    className="w-full px-3 py-2 rounded-md border border-[#1D2129]/10 hover:border-[#2563EB] bg-[#F7F8FA] text-left cursor-pointer"
                   >
-                    <div className="text-sm font-bold text-[#1A1D1C]" style={{ fontFamily: FONT_PRESETS[0].value }}>
+                    <div className="text-sm font-bold text-[#1D2129]" style={{ fontFamily: FONT_PRESETS[0].value }}>
                       添加国风主标题
                     </div>
-                    <div className="text-[10px] text-[#868B87]">宋体衬线 · 双击改字</div>
+                    <div className="text-[10px] text-[#86909C]">宋体衬线 · 双击改字</div>
                   </button>
                   <button
                     type="button"
                     onClick={() => addTextNode('subtitle')}
-                    className="w-full px-3 py-2 rounded-xl border border-[#1A1D1C]/10 hover:border-[#135B56] bg-[#FAF9F6] text-left cursor-pointer"
+                    className="w-full px-3 py-2 rounded-md border border-[#1D2129]/10 hover:border-[#2563EB] bg-[#F7F8FA] text-left cursor-pointer"
                   >
                     <div className="text-xs font-semibold text-[#3C403E]">添加馆藏副标题</div>
-                    <div className="text-[10px] text-[#868B87]">自动带入馆别与朝代</div>
+                    <div className="text-[10px] text-[#86909C]">自动带入馆别与朝代</div>
                   </button>
                   <button
                     type="button"
                     onClick={() => addTextNode('spec')}
-                    className="w-full px-3 py-2 rounded-xl border border-[#1A1D1C]/10 hover:border-[#135B56] bg-[#FAF9F6] text-left cursor-pointer"
+                    className="w-full px-3 py-2 rounded-md border border-[#1D2129]/10 hover:border-[#2563EB] bg-[#F7F8FA] text-left cursor-pointer"
                   >
-                    <div className="text-xs text-[#545956]">添加工艺材质参数</div>
-                    <div className="text-[10px] text-[#868B87]">自动带入当前项目材质</div>
+                    <div className="text-xs text-[#4E5969]">添加工艺材质参数</div>
+                    <div className="text-[10px] text-[#86909C]">自动带入当前项目材质</div>
                   </button>
                 </div>
 
-                <div className="pt-2 border-t border-[#1A1D1C]/[0.06] space-y-2">
-                  <div className="text-[11px] font-semibold text-[#545956]">朱红馆藏印章</div>
+                <div className="pt-2 border-t border-[#1D2129]/[0.06] space-y-2">
+                  <div className="text-[11px] font-semibold text-[#4E5969]">朱红馆藏印章</div>
                   <div className="flex items-center gap-1.5">
                     <input
                       type="text"
@@ -1805,7 +1805,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
                       value={sealText}
                       onChange={(e) => setSealText(e.target.value)}
                       placeholder="4字印文"
-                      className="flex-1 h-8 px-2.5 rounded-lg border border-[#1A1D1C]/12 bg-[#FAF9F6] text-xs text-[#1A1D1C] outline-none focus:border-[#135B56]"
+                      className="flex-1 h-8 px-2.5 rounded-lg border border-[#1D2129]/12 bg-[#F7F8FA] text-xs text-[#1D2129] outline-none focus:border-[#2563EB]"
                     />
                     <button
                       type="button"
@@ -1818,12 +1818,12 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
                   </div>
                 </div>
 
-                <div className="pt-2 border-t border-[#1A1D1C]/[0.06] space-y-1.5">
-                  <div className="text-[11px] font-semibold text-[#545956]">装饰与色标</div>
+                <div className="pt-2 border-t border-[#1D2129]/[0.06] space-y-1.5">
+                  <div className="text-[11px] font-semibold text-[#4E5969]">装饰与色标</div>
                   <button
                     type="button"
                     onClick={addPaletteStripNode}
-                    className="w-full flex items-center justify-between px-3 py-2 rounded-xl border border-[#1A1D1C]/10 hover:border-[#135B56] bg-[#FAF9F6] text-xs text-[#1A1D1C] cursor-pointer"
+                    className="w-full flex items-center justify-between px-3 py-2 rounded-md border border-[#1D2129]/10 hover:border-[#2563EB] bg-[#F7F8FA] text-xs text-[#1D2129] cursor-pointer"
                   >
                     <span>插入项目色卡条</span>
                     <span className="flex items-center gap-0.5">
@@ -1835,7 +1835,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
                   <button
                     type="button"
                     onClick={addGoldBorderNode}
-                    className="w-full flex items-center justify-between px-3 py-2 rounded-xl border border-[#1A1D1C]/10 hover:border-[#135B56] bg-[#FAF9F6] text-xs text-[#1A1D1C] cursor-pointer"
+                    className="w-full flex items-center justify-between px-3 py-2 rounded-md border border-[#1D2129]/10 hover:border-[#2563EB] bg-[#F7F8FA] text-xs text-[#1D2129] cursor-pointer"
                   >
                     <span>插入烫金线框</span>
                     <Sparkles className="w-3.5 h-3.5 text-[#C8A35F]" />
@@ -1846,29 +1846,29 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
 
             {railTab === 'backdrop' && (
               <div className="space-y-3">
-                <div className="text-[11px] font-semibold text-[#545956]">画布底色预设</div>
+                <div className="text-[11px] font-semibold text-[#4E5969]">画布底色预设</div>
                 <div className="grid grid-cols-2 gap-2">
                   {BG_PRESETS.map((bg) => (
                     <button
                       key={bg.name}
                       type="button"
                       onClick={() => handleChangeBg(bg.color)}
-                      className={`flex items-center gap-2 p-2 rounded-xl border text-left cursor-pointer transition-all ${
+                      className={`flex items-center gap-2 p-2 rounded-md border text-left cursor-pointer transition-all ${
                         canvasBg === bg.color
-                          ? 'border-[#135B56] bg-[#135B56]/[0.05]'
-                          : 'border-[#1A1D1C]/10 hover:border-[#135B56]/40 bg-[#FAF9F6]'
+                          ? 'border-[#2563EB] bg-[#2563EB]/[0.05]'
+                          : 'border-[#1D2129]/10 hover:border-[#2563EB]/40 bg-[#F7F8FA]'
                       }`}
                     >
                       <span
                         className="w-5 h-5 rounded-md border border-black/15 shrink-0"
                         style={{ backgroundColor: bg.color }}
                       />
-                      <span className="text-[11px] font-medium text-[#1A1D1C] truncate">{bg.name}</span>
+                      <span className="text-[11px] font-medium text-[#1D2129] truncate">{bg.name}</span>
                     </button>
                   ))}
                 </div>
-                <div className="pt-2 border-t border-[#1A1D1C]/[0.06] space-y-1.5">
-                  <div className="text-[11px] font-semibold text-[#545956]">项目特征色快捷填充</div>
+                <div className="pt-2 border-t border-[#1D2129]/[0.06] space-y-1.5">
+                  <div className="text-[11px] font-semibold text-[#4E5969]">项目特征色快捷填充</div>
                   <div className="flex flex-wrap gap-1.5">
                     {paletteColors.map((hex) => (
                       <button
@@ -1890,7 +1890,7 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
         {/* Center Interactive Fabric Stage */}
         <div
           ref={stageWrapRef}
-          className="flex-1 min-w-0 h-full overflow-hidden flex items-center justify-center relative bg-[#ECEAE4]"
+          className="flex-1 min-w-0 h-full overflow-hidden flex items-center justify-center relative bg-[#EBEDF0]"
           style={{
             backgroundImage: 'radial-gradient(rgba(26,29,28,0.08) 1px, transparent 1px)',
             backgroundSize: '18px 18px',
@@ -1898,8 +1898,8 @@ export const CanvaLayoutPanel: React.FC<CanvaLayoutPanelProps> = ({
         >
           {buildingTemplate && (
             <div className="absolute inset-0 z-20 flex items-center justify-center bg-white/60 backdrop-blur-[1px]">
-              <span className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white shadow-md border border-black/10 text-xs font-medium text-[#1A1D1C]">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#135B56]" />
+              <span className="inline-flex items-center gap-2 px-3.5 py-2 rounded-md bg-white shadow-md border border-black/10 text-xs font-medium text-[#1D2129]">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2563EB]" />
                 正在套用版式并载入当前项目图稿...
               </span>
             </div>

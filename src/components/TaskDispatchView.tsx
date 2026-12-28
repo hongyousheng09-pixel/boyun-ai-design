@@ -567,16 +567,12 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
   return (
     <div className="w-full px-6 md:px-8 xl:px-10 2xl:px-12 py-8 space-y-7">
       {/* Editorial Studio Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#1C1917]/[0.065]">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#1D2129]/[0.065]">
         <div>
-          <div className="inline-flex items-center gap-2 text-[11px] font-semibold tracking-[0.2em] uppercase text-[#B08948] mb-1.5">
-            <span className="w-5 h-[1.5px] bg-[#B08948]/70 rounded-full" />
-            PROJECT ARCHIVE
-          </div>
-          <h1 className="text-[30px] font-serif-cn font-semibold tracking-tight text-[#1A1816] leading-tight">
+          <h1 className="text-[20px] font-semibold tracking-tight text-[#1D2129] leading-snug">
             {isLead ? '项目与任务' : isReviewer ? '待审阅项目' : '我的设计项目'}
           </h1>
-          <p className="text-[13px] text-[#7A756D] mt-1.5">
+          <p className="text-[13px] text-[#64748B] mt-1.5">
             {isLead
               ? `共 ${tasks.length} 个在档文创项目 · 支持立项建档、任务转派与进度追踪`
               : isReviewer
@@ -586,20 +582,20 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2.5 shrink-0">
-          <div className="hidden 2xl:flex items-center gap-3.5 px-3.5 py-2 rounded-2xl bg-white/75 border border-[#1C1917]/[0.06] text-xs text-[#6E6A63] whitespace-nowrap shrink-0">
+          <div className="hidden 2xl:flex items-center gap-3.5 px-3.5 py-2 rounded-lg bg-white/75 border border-[#1D2129]/[0.06] text-xs text-[#4E5969] whitespace-nowrap shrink-0">
             <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#C49340]" />
-              进行中 <strong className="font-mono text-[#1A1816]">{tasks.filter((t) => t.status === 'in_progress').length}</strong>
+              <span className="w-1.5 h-1.5 rounded-full bg-[#D97706]" />
+              进行中 <strong className="font-mono text-[#1D2129]">{tasks.filter((t) => t.status === 'in_progress').length}</strong>
             </span>
-            <span className="w-px h-3.5 bg-[#1C1917]/10" />
+            <span className="w-px h-3.5 bg-[#1D2129]/10" />
             <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
               <span className="w-1.5 h-1.5 rounded-full bg-[#949895]" />
-              待开始 <strong className="font-mono text-[#1A1816]">{tasks.filter((t) => t.status === 'pending').length}</strong>
+              待开始 <strong className="font-mono text-[#1D2129]">{tasks.filter((t) => t.status === 'pending').length}</strong>
             </span>
-            <span className="w-px h-3.5 bg-[#1C1917]/10" />
+            <span className="w-px h-3.5 bg-[#1D2129]/10" />
             <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#135B56]" />
-              已交付 <strong className="font-mono text-[#1A1816]">{tasks.filter((t) => t.status === 'completed').length}</strong>
+              <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB]" />
+              已交付 <strong className="font-mono text-[#1D2129]">{tasks.filter((t) => t.status === 'completed').length}</strong>
             </span>
           </div>
 
@@ -610,7 +606,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                 setShowTrashDrawer(true);
                 void loadTrashedTasks();
               }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#1C1917]/[0.1] bg-white hover:border-[#135B56]/40 hover:text-[#135B56] text-xs font-medium text-[#5C5954] cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-[#1D2129]/[0.1] bg-white hover:border-[#2563EB]/40 hover:text-[#2563EB] text-xs font-medium text-[#4E5969] cursor-pointer transition-colors whitespace-nowrap shrink-0"
               title="误删项目可在此一键恢复"
             >
               <RotateCcw className="w-3.5 h-3.5 shrink-0" />
@@ -633,7 +629,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                     onClearSampleData();
                   }
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#1C1917]/[0.1] bg-white hover:border-[#B91C1C]/40 hover:text-[#B91C1C] text-xs font-medium text-[#5C5954] cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-[#1D2129]/[0.1] bg-white hover:border-[#B91C1C]/40 hover:text-[#B91C1C] text-xs font-medium text-[#4E5969] cursor-pointer transition-colors whitespace-nowrap shrink-0"
                 title="清空初始预置参考条目，保留真实新建项目"
               >
                 <Trash2 className="w-3.5 h-3.5 shrink-0" />
@@ -641,12 +637,12 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
               </button>
             )}
 
-          <div className="inline-flex p-1 rounded-xl bg-[#EFECE5] border border-[#1C1917]/[0.06] text-xs shrink-0">
+          <div className="inline-flex p-1 rounded-md bg-[#EBEDF0] border border-[#1D2129]/[0.06] text-xs shrink-0">
             <button
               type="button"
               onClick={() => setViewMode('projects')}
               className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer transition-all ${
-                viewMode === 'projects' ? 'bg-white text-[#1A1816] shadow-2xs' : 'text-[#656A67] hover:text-[#1A1816]'
+                viewMode === 'projects' ? 'bg-white text-[#1D2129] shadow-2xs' : 'text-[#4E5969] hover:text-[#1D2129]'
               }`}
             >
               项目列表
@@ -655,7 +651,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
               type="button"
               onClick={() => setViewMode('outcomes')}
               className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer transition-all ${
-                viewMode === 'outcomes' ? 'bg-white text-[#135B56] shadow-2xs' : 'text-[#656A67] hover:text-[#1A1816]'
+                viewMode === 'outcomes' ? 'bg-white text-[#2563EB] shadow-2xs' : 'text-[#4E5969] hover:text-[#1D2129]'
               }`}
             >
               跨项目成果总览
@@ -665,7 +661,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
           {!isReviewer && (
             <button
               onClick={openCreateModal}
-              className="studio-btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
+              className="studio-btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4 shrink-0" />
               {isLead ? '新建项目并派发' : '自建项目直接开画'}
@@ -689,9 +685,9 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
         <>
 
       {/* Frosted Editorial Filter Command Bar */}
-      <div className="studio-toolbar rounded-2xl p-2.5 flex flex-wrap items-center justify-between gap-3">
+      <div className="studio-toolbar rounded-lg p-2.5 flex flex-wrap items-center justify-between gap-3">
         {/* Status Segmented Rail */}
-        <div className="inline-flex items-center gap-1 bg-[#EFECE5]/90 p-1 rounded-xl">
+        <div className="inline-flex items-center gap-1 bg-[#EBEDF0]/90 p-1 rounded-md">
           {(
             [
               { id: 'all', label: '全部', count: tasks.length },
@@ -705,14 +701,14 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
               onClick={() => setStatusFilter(tab.id)}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 ${
                 statusFilter === tab.id
-                  ? 'bg-white text-[#1A1816] shadow-[0_1px_3px_rgba(28,25,23,0.08)]'
-                  : 'text-[#6E6A63] hover:text-[#1A1816]'
+                  ? 'bg-white text-[#1D2129] shadow-[0_1px_3px_rgba(28,25,23,0.08)]'
+                  : 'text-[#4E5969] hover:text-[#1D2129]'
               }`}
             >
               {tab.label}
               <span
                 className={`text-[11px] font-mono ${
-                  statusFilter === tab.id ? 'text-[#135B56] font-semibold' : 'text-[#8C877E]'
+                  statusFilter === tab.id ? 'text-[#2563EB] font-semibold' : 'text-[#86909C]'
                 }`}
               >
                 {tab.count}
@@ -769,13 +765,13 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
           )}
 
           <div className="relative flex-1 sm:w-64">
-            <Search className="w-3.5 h-3.5 text-[#8C877E] absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-[#86909C] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
               placeholder="搜索项目、文物或博物馆..."
-              className="w-full pl-8 pr-3 py-2 rounded-xl bg-white border border-[#1C1917]/[0.08] text-xs placeholder:text-[#9C978E] focus:outline-none focus:border-[#135B56] shadow-[0_1px_2px_rgba(28,25,23,0.02)]"
+              className="w-full pl-8 pr-3 py-2 rounded-md bg-white border border-[#1D2129]/[0.08] text-xs placeholder:text-[#9C978E] focus:outline-none focus:border-[#2563EB] shadow-[0_1px_2px_rgba(28,25,23,0.02)]"
             />
           </div>
         </div>
@@ -794,13 +790,13 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
           return (
             <div
               key={task.id}
-              className="group studio-card studio-card-hover rounded-[22px] overflow-hidden flex flex-col"
+              className="group studio-card studio-card-hover rounded-lg overflow-hidden flex flex-col"
             >
               <div className="p-6 flex gap-5">
                 {/* Large Crisp Museum Artwork Cover */}
                 <div
                   onClick={() => onOpenInWorkbench(task.id)}
-                  className="relative w-40 h-40 rounded-2xl overflow-hidden bg-[#F2EFE9] shrink-0 cursor-pointer ring-1 ring-black/[0.06]"
+                  className="relative w-40 h-40 rounded-lg overflow-hidden bg-[#EBEDF0] shrink-0 cursor-pointer ring-1 ring-black/[0.06]"
                 >
                   <img
                     src={task.concepts[0]?.image || task.artifactImage}
@@ -810,7 +806,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                   {task.authScope === 'project_only' && (
                     <span
                       title="馆方项目授权素材"
-                      className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#1A1D1C]/65 backdrop-blur-md text-white/95"
+                      className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#1D2129]/65 backdrop-blur-md text-white/95"
                     >
                       <Shield className="w-2.5 h-2.5 text-[#DFC082]" /> 馆方授权
                     </span>
@@ -840,7 +836,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                                   ? 'bg-[#EEF2FF] text-[#3730A3] border-[#C7D2FE]'
                                   : vScope === 'assignees_only'
                                     ? 'bg-[#F5F5F4] text-[#57534E] border-black/10'
-                                    : 'bg-[#E9F3F1] text-[#135B56] border-[#135B56]/20'
+                                    : 'bg-[#EFF6FF] text-[#2563EB] border-[#2563EB]/20'
                               }`}
                             >
                               {vScope === 'public_shared'
@@ -861,7 +857,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                             download={task.meetingNotesFile}
                             onClick={(e) => e.stopPropagation()}
                             title={`下载会议纪要：${task.meetingNotesFile}`}
-                            className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-[#E9F3F1] text-[#135B56] border border-[#135B56]/20 hover:bg-[#D4EAE6] transition-colors"
+                            className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-[#EFF6FF] text-[#2563EB] border border-[#2563EB]/20 hover:bg-[#DBEAFE] transition-colors"
                           >
                             <Paperclip className="w-2.5 h-2.5" />
                             会议纪要
@@ -893,18 +889,18 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                           }
                           className={`shrink-0 inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full cursor-pointer transition-colors ${
                             task.status === 'completed'
-                              ? 'bg-[#E9F3F1] text-[#135B56]'
+                              ? 'bg-[#EFF6FF] text-[#2563EB]'
                               : task.status === 'in_progress'
-                                ? 'bg-[#FBF5E8] text-[#A67C35]'
-                                : 'bg-[#F2F0EB] text-[#656A67]'
+                                ? 'bg-[#F8FAFC] text-[#A67C35]'
+                                : 'bg-[#F2F0EB] text-[#4E5969]'
                           }`}
                         >
                           <span
                             className={`w-1.5 h-1.5 rounded-full ${
                               task.status === 'completed'
-                                ? 'bg-[#135B56]'
+                                ? 'bg-[#2563EB]'
                                 : task.status === 'in_progress'
-                                  ? 'bg-[#C49340]'
+                                  ? 'bg-[#D97706]'
                                   : 'bg-[#949895]'
                             }`}
                           />
@@ -919,12 +915,12 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
 
                     <h3
                       onClick={() => onOpenInWorkbench(task.id)}
-                      className="text-[17px] font-serif-cn font-semibold text-[#1A1D1C] group-hover:text-[#135B56] transition-colors leading-snug cursor-pointer line-clamp-1"
+                      className="text-[17px] font-semibold text-[#1D2129] group-hover:text-[#2563EB] transition-colors leading-snug cursor-pointer line-clamp-1"
                     >
                       {task.title}
                     </h3>
 
-                    <p className="text-xs text-[#656A67] line-clamp-2 mt-2 leading-relaxed">
+                    <p className="text-xs text-[#4E5969] line-clamp-2 mt-2 leading-relaxed">
                       {task.brief}
                     </p>
                   </div>
@@ -937,7 +933,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                   ) : (
                     <div className="pt-4 space-y-2">
                       <div className="flex items-center justify-between text-[11px]">
-                        <span className="text-[#545956] font-medium">
+                        <span className="text-[#4E5969] font-medium">
                           {task.status === 'completed'
                             ? '全部设计阶段已完成'
                             : `当前阶段：${stageInfo.label}`}
@@ -955,7 +951,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                               title={`跳转至：${STAGE_META[st].label}`}
                               onClick={() => onOpenInWorkbench(task.id, st)}
                               className={`h-1.5 rounded-full transition-colors cursor-pointer ${
-                                filled ? 'bg-[#135B56]' : 'bg-[#EAE6DD] hover:bg-[#D5D0C5]'
+                                filled ? 'bg-[#2563EB]' : 'bg-[#EAE6DD] hover:bg-[#D5D0C5]'
                               }`}
                             />
                           );
@@ -967,7 +963,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
               </div>
 
               {/* Clean Quiet Footer */}
-              <div className="px-6 py-3.5 bg-[#FAF8F4]/90 border-t border-[#1C1917]/[0.055] flex items-center justify-between gap-3">
+              <div className="px-6 py-3.5 bg-[#F7F8FA]/90 border-t border-[#1D2129]/[0.055] flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 text-xs min-w-0">
                   <div
                     className="flex items-center gap-2 min-w-0"
@@ -977,11 +973,11 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                       {membersList.slice(0, 3).map((m, idx) => (
                         <span
                           key={m.id}
-                          className={`w-6 h-6 rounded-full text-[#FAF8F4] text-[10.5px] font-medium flex items-center justify-center ring-2 ring-[#FAF8F4] ${
+                          className={`w-6 h-6 rounded-full text-[#F7F8FA] text-[10.5px] font-medium flex items-center justify-center ring-2 ring-[#F7F8FA] ${
                             idx === 0
                               ? 'bg-gradient-to-br from-[#2B3533] to-[#1A201F]'
                               : idx === 1
-                                ? 'bg-[#135B56]'
+                                ? 'bg-[#2563EB]'
                                 : 'bg-[#7C5A2C]'
                           }`}
                         >
@@ -989,18 +985,18 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                         </span>
                       ))}
                       {membersList.length > 3 && (
-                        <span className="w-6 h-6 rounded-full bg-[#E6E2D9] text-[#545956] text-[10px] font-semibold flex items-center justify-center ring-2 ring-[#FAF8F4]">
+                        <span className="w-6 h-6 rounded-full bg-[#E6E2D9] text-[#4E5969] text-[10px] font-semibold flex items-center justify-center ring-2 ring-[#F7F8FA]">
                           +{membersList.length - 3}
                         </span>
                       )}
                     </div>
-                    <span className="font-medium text-[#1A1816] truncate">
+                    <span className="font-medium text-[#1D2129] truncate">
                       {membersList.length <= 2
                         ? membersList.map((m) => m.name).join('、')
                         : `${membersList[0].name}、${membersList[1].name} 等 ${membersList.length} 人`}
                     </span>
                     {membersList.length > 1 && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-[#E9F3F1] text-[#135B56] shrink-0">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-[#EFF6FF] text-[#2563EB] shrink-0">
                         <Users className="w-2.5 h-2.5" />
                         {membersList.length}人同画布
                       </span>
@@ -1025,8 +1021,8 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                         }}
                         className={`inline-flex items-center gap-1 text-[11px] transition-colors cursor-pointer ${
                           reassigningTaskId === task.id
-                            ? 'text-[#135B56] font-semibold'
-                            : 'text-[#656A67] hover:text-[#1A1D1C]'
+                            ? 'text-[#2563EB] font-semibold'
+                            : 'text-[#4E5969] hover:text-[#1D2129]'
                         }`}
                       >
                         <UserRoundPen className="w-3.5 h-3.5" /> 协作分配
@@ -1034,7 +1030,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                       <button
                         title="修改项目信息"
                         onClick={() => openEditModal(task)}
-                        className="text-[#8E9390] hover:text-[#135B56] transition-colors cursor-pointer"
+                        className="text-[#8E9390] hover:text-[#2563EB] transition-colors cursor-pointer"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
@@ -1052,7 +1048,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                           </button>
                           <button
                             onClick={() => setConfirmDeleteTaskId(null)}
-                            className="text-[#8E9390] hover:text-[#1A1D1C] cursor-pointer"
+                            className="text-[#8E9390] hover:text-[#1D2129] cursor-pointer"
                           >
                             取消
                           </button>
@@ -1072,7 +1068,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
 
                 <button
                   onClick={() => onOpenInWorkbench(task.id)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[#135B56] hover:bg-[#E9F3F1] px-3.5 py-1.5 rounded-xl transition-colors cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#2563EB] hover:bg-[#EFF6FF] px-3.5 py-1.5 rounded-md transition-colors cursor-pointer shrink-0"
                 >
                   {isReviewer
                     ? '进入只读审阅'
@@ -1087,9 +1083,9 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
 
               {/* Inline Multi-Designer Collaborator Picker Panel (Lead Only) */}
               {!isReviewer && isLead && reassigningTaskId === task.id && (
-                <div className="px-6 py-3.5 bg-[#F4F8F7] border-t border-[#135B56]/15 space-y-2.5">
+                <div className="px-6 py-3.5 bg-[#F4F8F7] border-t border-[#2563EB]/15 space-y-2.5">
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-medium text-[#135B56] inline-flex items-center gap-1.5">
+                    <span className="font-medium text-[#2563EB] inline-flex items-center gap-1.5">
                       <Users className="w-3.5 h-3.5" />
                       多选设计师进入同一画布协作（已选 {reassignDraftIds.length} 人，首位为主负责）
                     </span>
@@ -1097,7 +1093,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setReassigningTaskId(null)}
-                        className="px-2.5 py-1 rounded-lg text-[#656A67] hover:bg-black/[0.05] cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg text-[#4E5969] hover:bg-black/[0.05] cursor-pointer"
                       >
                         取消
                       </button>
@@ -1108,7 +1104,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                           onReassignTask(task.id, reassignDraftIds);
                           setReassigningTaskId(null);
                         }}
-                        className="px-3 py-1 rounded-lg bg-[#135B56] text-white font-medium hover:bg-[#0E4A45] disabled:opacity-40 cursor-pointer"
+                        className="px-3 py-1 rounded-lg bg-[#2563EB] text-white font-medium hover:bg-[#0E4A45] disabled:opacity-40 cursor-pointer"
                       >
                         保存协作名单
                       </button>
@@ -1131,10 +1127,10 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                               return [...prev, d.id];
                             });
                           }}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] border transition-all cursor-pointer ${
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] border transition-all cursor-pointer ${
                             checked
-                              ? 'bg-[#135B56] text-white border-[#135B56] shadow-xs'
-                              : 'bg-white text-[#4A4F4D] border-black/[0.09] hover:border-[#135B56]/40'
+                              ? 'bg-[#2563EB] text-white border-[#2563EB] shadow-xs'
+                              : 'bg-white text-[#4A4F4D] border-black/[0.09] hover:border-[#2563EB]/40'
                           }`}
                         >
                           <span
@@ -1160,7 +1156,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
       </div>
 
       {filteredTasks.length === 0 && (
-        <div className="bg-white rounded-2xl border border-black/[0.06] py-16 text-center space-y-2.5">
+        <div className="bg-white rounded-lg border border-black/[0.06] py-16 text-center space-y-2.5">
           <div className="text-sm font-medium text-[#111318]">
             {tasks.length === 0 ? '暂无文创设计项目' : '当前筛选条件下暂无匹配项目'}
           </div>
@@ -1180,7 +1176,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                 setDesignerFilter('all');
                 setSearchText('');
               }}
-              className="mt-1 inline-flex items-center px-3.5 py-1.5 rounded-xl bg-[#F5F6F8] hover:bg-[#ECEEF2] text-xs font-medium text-[#111318] cursor-pointer"
+              className="mt-1 inline-flex items-center px-3.5 py-1.5 rounded-md bg-[#F5F6F8] hover:bg-[#ECEEF2] text-xs font-medium text-[#111318] cursor-pointer"
             >
               重置筛选
             </button>
@@ -1222,7 +1218,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <label className="text-xs font-medium text-[#111318]">选择或上传文物原型图</label>
-                    <label className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F5F5B] hover:underline cursor-pointer">
+                    <label className="inline-flex items-center gap-1 text-[11px] font-medium text-[#2563EB] hover:underline cursor-pointer">
                       <Upload className="w-3.5 h-3.5" />
                       上传本地文物图
                       <input
@@ -1255,7 +1251,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                   </div>
 
                   {customArtifactUrl && (
-                    <div className="mb-3 p-2.5 rounded-xl border border-[#0F5F5B] bg-[#EBF5F4]/40 flex items-center gap-3">
+                    <div className="mb-3 p-2.5 rounded-md border border-[#2563EB] bg-[#EBF5F4]/40 flex items-center gap-3">
                       <button
                         type="button"
                         title="点击查看上传原图"
@@ -1315,13 +1311,13 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                                 title: customArtifactName || '已上传文物原图',
                               })
                             }
-                            className="text-[11px] font-medium text-[#0F5F5B] hover:underline shrink-0 cursor-pointer"
+                            className="text-[11px] font-medium text-[#2563EB] hover:underline shrink-0 cursor-pointer"
                           >
                             看原图
                           </button>
                         </div>
                         {analyzeStatusMsg && (
-                          <div className="text-[10.5px] text-[#0F5F5B] leading-snug pt-0.5">
+                          <div className="text-[10.5px] text-[#2563EB] leading-snug pt-0.5">
                             {analyzeStatusMsg}
                           </div>
                         )}
@@ -1349,9 +1345,9 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                             setPresetIdx(i);
                             setCustomArtifactUrl(null);
                           }}
-                          className={`text-left p-2 rounded-xl border transition-all cursor-pointer ${
+                          className={`text-left p-2 rounded-md border transition-all cursor-pointer ${
                             !customArtifactUrl && presetIdx === i
-                              ? 'border-[#0F5F5B] bg-[#EBF5F4]/50 ring-1 ring-[#0F5F5B]'
+                              ? 'border-[#2563EB] bg-[#EBF5F4]/50 ring-1 ring-[#2563EB]'
                               : 'border-black/[0.08] hover:border-black/20'
                           }`}
                         >
@@ -1376,7 +1372,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
                       placeholder="例：青瓷莲瓣纹 · 金属书签"
-                      className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                      className="w-full px-3 py-2 rounded-md border border-black/[0.1] text-xs focus:outline-none focus:border-[#2563EB]"
                     />
                   </div>
                   <div>
@@ -1389,7 +1385,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                             setAddingCustomCat(true);
                             setNewCatInput('');
                           }}
-                          className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#0F5F5B] hover:underline cursor-pointer"
+                          className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#2563EB] hover:underline cursor-pointer"
                         >
                           <Plus className="w-3 h-3" />
                           自定义品类
@@ -1419,7 +1415,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                             }
                           }}
                           placeholder="如：丝巾 / 香薰蜡烛"
-                          className="flex-1 min-w-0 px-2.5 py-2 rounded-xl border border-[#0F5F5B] text-xs focus:outline-none"
+                          className="flex-1 min-w-0 px-2.5 py-2 rounded-md border border-[#2563EB] text-xs focus:outline-none"
                         />
                         <button
                           type="button"
@@ -1433,14 +1429,14 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                             }
                             setAddingCustomCat(false);
                           }}
-                          className="px-2.5 py-2 rounded-xl bg-[#0F5F5B] text-white text-xs font-medium cursor-pointer shrink-0"
+                          className="px-2.5 py-2 rounded-md bg-[#2563EB] text-white text-xs font-medium cursor-pointer shrink-0"
                         >
                           确定
                         </button>
                         <button
                           type="button"
                           onClick={() => setAddingCustomCat(false)}
-                          className="p-2 rounded-xl border border-black/[0.1] text-[#868C98] hover:text-[#111318] cursor-pointer shrink-0"
+                          className="p-2 rounded-md border border-black/[0.1] text-[#868C98] hover:text-[#111318] cursor-pointer shrink-0"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
@@ -1463,7 +1459,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                       type="text"
                       value={materials}
                       onChange={(e) => setMaterials(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                      className="w-full px-3 py-2 rounded-md border border-black/[0.1] text-xs focus:outline-none focus:border-[#2563EB]"
                     />
                   </div>
                   <div>
@@ -1498,9 +1494,9 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                           key={opt.id}
                           type="button"
                           onClick={() => setStartStageMode(opt.id)}
-                          className={`text-left px-2.5 py-2 rounded-xl border transition-all cursor-pointer ${
+                          className={`text-left px-2.5 py-2 rounded-md border transition-all cursor-pointer ${
                             startStageMode === opt.id
-                              ? 'border-[#135B56] bg-[#E9F3F1] text-[#135B56]'
+                              ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
                               : 'border-black/[0.08] bg-white hover:border-black/20 text-[#525866]'
                           }`}
                         >
@@ -1518,7 +1514,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                     type="text"
                     value={constraints}
                     onChange={(e) => setConstraints(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                    className="w-full px-3 py-2 rounded-md border border-black/[0.1] text-xs focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>
 
@@ -1530,7 +1526,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                         type="button"
                         disabled={polishingBrief}
                         onClick={() => void handleAiOptimizeBriefAndPrompt('polish_all')}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#E9F3F1] hover:bg-[#DCECE9] text-[#135B56] text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#EFF6FF] hover:bg-[#DCECE9] text-[#2563EB] text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50"
                       >
                         {polishingBrief ? (
                           <Loader2 className="w-3 h-3 animate-spin" />
@@ -1555,18 +1551,18 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                     value={brief}
                     onChange={(e) => setBrief(e.target.value)}
                     placeholder="随手输入你的想法（如：想做成青花瓷便携茶具送礼），点右上角「AI 美化并联动优化」自动润色方向、匹配材质尺寸并生成提示词..."
-                    className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                    className="w-full px-3 py-2 rounded-md border border-black/[0.1] text-xs focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>
 
-                <div className="rounded-xl border border-[#135B56]/20 bg-[#F7FAF9] p-3 space-y-1.5">
+                <div className="rounded-md border border-[#2563EB]/20 bg-[#F7FAF9] p-3 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#135B56]">
+                    <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[#2563EB]">
                       <Sparkles className="w-3.5 h-3.5" />
                       立项生图提示词（设计师接单后可直接一键出图）
                     </span>
                     {readyPrompt && (
-                      <span className="text-[10px] text-[#0F5F5B] bg-white px-2 py-0.5 rounded-full border border-[#135B56]/15">
+                      <span className="text-[10px] text-[#2563EB] bg-white px-2 py-0.5 rounded-full border border-[#2563EB]/15">
                         已就绪
                       </span>
                     )}
@@ -1576,15 +1572,15 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                     value={readyPrompt}
                     onChange={(e) => setReadyPrompt(e.target.value)}
                     placeholder="上传文物图自动识别、或点上方「生成生图提示词」自动生成；派发后设计师进工作台无需重写即可一键出图..."
-                    className="w-full px-2.5 py-2 rounded-lg border border-black/[0.08] bg-white text-[11.5px] text-[#171717] focus:outline-none focus:border-[#135B56] leading-relaxed"
+                    className="w-full px-2.5 py-2 rounded-lg border border-black/[0.08] bg-white text-[11.5px] text-[#171717] focus:outline-none focus:border-[#2563EB] leading-relaxed"
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-medium text-[#111318] mb-1.5">会议纪要 / 设计要求附件（选填 · 原文件存档与下载）</label>
-                  <label className="flex items-center justify-between px-3 py-2.5 rounded-xl border border-dashed border-black/[0.15] hover:border-[#0F5F5B] bg-[#FAFBFD] text-xs text-[#525866] cursor-pointer transition-colors">
+                  <label className="flex items-center justify-between px-3 py-2.5 rounded-md border border-dashed border-black/[0.15] hover:border-[#2563EB] bg-[#FAFBFD] text-xs text-[#525866] cursor-pointer transition-colors">
                     <span className="flex items-center gap-2 truncate">
-                      <Paperclip className="w-3.5 h-3.5 text-[#0F5F5B] shrink-0" />
+                      <Paperclip className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
                       {uploadingMeetingFile
                         ? '正在上传附件至服务器...'
                         : meetingNotesFile || '上传立项会议纪要 / 馆方设计要求文档（PDF / Word / TXT / 图片）'}
@@ -1611,7 +1607,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                         }
                       }}
                     />
-                    <span className="text-[11px] font-medium text-[#0F5F5B] shrink-0 ml-2">
+                    <span className="text-[11px] font-medium text-[#2563EB] shrink-0 ml-2">
                       {uploadingMeetingFile ? '上传中...' : '选择文件'}
                     </span>
                   </label>
@@ -1623,7 +1619,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                           download={meetingNotesFile}
                           target="_blank"
                           rel="noreferrer"
-                          className="text-[#0F5F5B] font-medium hover:underline"
+                          className="text-[#2563EB] font-medium hover:underline"
                         >
                           下载 / 查看已上传附件 ↗
                         </a>
@@ -1648,14 +1644,14 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label className="text-xs font-medium text-[#111318] inline-flex items-center gap-1.5">
-                        <Users className="w-3.5 h-3.5 text-[#135B56]" />
+                        <Users className="w-3.5 h-3.5 text-[#2563EB]" />
                         {isLead ? '指派负责与协作设计师（可多选，共同进入同一画布）' : '协作设计师（可勾选同事共同进入画布）'}
                       </label>
-                      <span className="text-[11px] text-[#135B56] font-medium">
+                      <span className="text-[11px] text-[#2563EB] font-medium">
                         已选 {assigneeIds.length} 人
                       </span>
                     </div>
-                    <div className="flex flex-wrap gap-1.5 p-2.5 rounded-xl border border-black/[0.08] bg-[#FAF9F6]">
+                    <div className="flex flex-wrap gap-1.5 p-2.5 rounded-md border border-black/[0.08] bg-[#F7F8FA]">
                       {assignableDesigners.map((d) => {
                         const idx = assigneeIds.indexOf(d.id);
                         const checked = idx >= 0;
@@ -1668,8 +1664,8 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                             onClick={() => toggleFormAssignee(d.id)}
                             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] border transition-all ${
                               checked
-                                ? 'bg-[#135B56] text-white border-[#135B56] shadow-xs'
-                                : 'bg-white text-[#4A4F4D] border-black/[0.09] hover:border-[#135B56]/40'
+                                ? 'bg-[#2563EB] text-white border-[#2563EB] shadow-xs'
+                                : 'bg-white text-[#4A4F4D] border-black/[0.09] hover:border-[#2563EB]/40'
                             } ${lockedSelf ? 'opacity-90 cursor-default' : 'cursor-pointer'}`}
                           >
                             <span
@@ -1704,10 +1700,10 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                           key={opt.id}
                           type="button"
                           onClick={() => setVisibilityScope(opt.id)}
-                          className={`px-2.5 py-2 rounded-xl border text-left transition-all cursor-pointer ${
+                          className={`px-2.5 py-2 rounded-md border text-left transition-all cursor-pointer ${
                             visibilityScope === opt.id
-                              ? 'bg-[#E9F3F1] border-[#135B56] text-[#135B56]'
-                              : 'bg-white border-black/[0.09] text-[#4A4F4D] hover:border-[#135B56]/40'
+                              ? 'bg-[#EFF6FF] border-[#2563EB] text-[#2563EB]'
+                              : 'bg-white border-black/[0.09] text-[#4A4F4D] hover:border-[#2563EB]/40'
                           }`}
                         >
                           <div className="text-[11.5px] font-semibold">{opt.title}</div>
@@ -1736,7 +1732,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                         type="date"
                         value={dueDate}
                         onChange={(e) => setDueDate(e.target.value)}
-                        className="w-full px-2.5 py-2 rounded-xl border border-black/[0.1] text-xs bg-white"
+                        className="w-full px-2.5 py-2 rounded-md border border-black/[0.1] text-xs bg-white"
                       />
                     </div>
                   </div>
@@ -1748,14 +1744,14 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowCreateDrawer(false)}
-                className="px-4 py-2 rounded-xl border border-black/[0.1] text-xs font-medium text-[#525866] hover:bg-white cursor-pointer"
+                className="px-4 py-2 rounded-md border border-black/[0.1] text-xs font-medium text-[#525866] hover:bg-white cursor-pointer"
               >
                 取消
               </button>
               <button
                 type="submit"
                 form="create-task-form"
-                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[#0F5F5B] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-md bg-[#2563EB] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5" />
                 {editingTaskId ? '保存修改' : isLead ? '建档并派发' : '建档并开始创作'}
@@ -1777,7 +1773,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
             <div className="px-5 py-4 border-b border-black/[0.07] flex items-center justify-between">
               <div>
                 <div className="text-[14px] font-semibold text-[#171717] flex items-center gap-2">
-                  <RotateCcw className="w-4 h-4 text-[#135B56]" />
+                  <RotateCcw className="w-4 h-4 text-[#2563EB]" />
                   项目回收站（误删可一键恢复）
                 </div>
                 <p className="text-[11px] text-[#6B7280] mt-0.5">
@@ -1795,7 +1791,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
 
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
               {loadingTrash ? (
-                <div className="py-12 text-center text-xs text-[#8C877E] flex items-center justify-center gap-2">
+                <div className="py-12 text-center text-xs text-[#86909C] flex items-center justify-center gap-2">
                   <Loader2 className="w-4 h-4 animate-spin" />
                   正在读取回收站...
                 </div>
@@ -1810,7 +1806,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                 trashedItems.map((item) => (
                   <div
                     key={item.id}
-                    className="rounded-2xl border border-black/[0.08] bg-[#FAFAFA] p-3.5 space-y-2.5"
+                    className="rounded-lg border border-black/[0.08] bg-[#FAFAFA] p-3.5 space-y-2.5"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -1852,7 +1848,7 @@ export const TaskDispatchView: React.FC<TaskDispatchViewProps> = ({
                             // ignore
                           }
                         }}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0B4A47] text-white text-[11.5px] font-medium transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#0B4A47] text-white text-[11.5px] font-medium transition-colors cursor-pointer"
                       >
                         <RotateCcw className="w-3 h-3" />
                         一键恢复项目

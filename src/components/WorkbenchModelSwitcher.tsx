@@ -259,10 +259,10 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
             ? `已按「${autoRouteReason || '当前环节'}」自动匹配最适模型（点击可手动指定并锁定）`
             : '已锁定你手动选择的模型，后续不会自动切换（点此可更换或恢复自动）'
         }
-        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs transition-all cursor-pointer select-none ${
+        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-md border text-xs transition-all cursor-pointer select-none ${
           open
-            ? 'border-[#135B56] bg-white shadow-[0_4px_14px_rgba(19,91,86,0.12)]'
-            : 'border-[#1C1917]/[0.1] bg-white/95 hover:border-[#135B56]/45 hover:bg-white'
+            ? 'border-[#2563EB] bg-white shadow-[0_4px_14px_rgba(19,91,86,0.12)]'
+            : 'border-[#1D2129]/[0.1] bg-white/95 hover:border-[#2563EB]/45 hover:bg-white'
         }`}
       >
         <span className={currentProviderHasKey ? '' : 'grayscale opacity-65'}>
@@ -275,14 +275,14 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
         </span>
         <span
           className={`font-medium max-w-[132px] truncate ${
-            currentProviderHasKey ? 'text-[#1A1816]' : 'text-[#7A756D]'
+            currentProviderHasKey ? 'text-[#1D2129]' : 'text-[#64748B]'
           }`}
         >
           {activeLabel}
         </span>
-        <span className="text-[11px] text-[#8C877E] font-normal shrink-0">{thinkingEffort}</span>
+        <span className="text-[11px] text-[#86909C] font-normal shrink-0">{thinkingEffort}</span>
         {isAutoRouted ? (
-          <span className="px-1.5 py-0.2 rounded-full bg-[#E9F3F1] text-[#135B56] text-[9.5px] font-medium shrink-0">
+          <span className="px-1.5 py-0.2 rounded-full bg-[#EFF6FF] text-[#2563EB] text-[9.5px] font-medium shrink-0">
             自动
           </span>
         ) : (
@@ -291,8 +291,8 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
           </span>
         )}
         <ChevronDown
-          className={`w-3.5 h-3.5 text-[#7A756D] transition-transform shrink-0 ${
-            open ? 'rotate-180 text-[#135B56]' : ''
+          className={`w-3.5 h-3.5 text-[#64748B] transition-transform shrink-0 ${
+            open ? 'rotate-180 text-[#2563EB]' : ''
           }`}
         />
       </button>
@@ -309,14 +309,14 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
                 width: pos.width,
                 maxHeight: 'min(440px, calc(100vh - 28px))',
               }}
-              className="fixed z-[9998] flex flex-col rounded-2xl bg-white/98 text-[#171717] border border-black/[0.1] shadow-[0_18px_48px_rgba(0,0,0,0.14)] overflow-hidden backdrop-blur-xl"
+              className="fixed z-[9998] flex flex-col rounded-lg bg-white/98 text-[#171717] border border-black/[0.1] shadow-[0_18px_48px_rgba(0,0,0,0.14)] overflow-hidden backdrop-blur-xl"
             >
               {/* Header */}
-              <div className="px-3.5 pt-2.5 pb-2 flex items-center justify-between gap-2 border-b border-[#1C1917]/[0.06]">
+              <div className="px-3.5 pt-2.5 pb-2 flex items-center justify-between gap-2 border-b border-[#1D2129]/[0.06]">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="text-[11.5px] font-medium text-[#8C877E] shrink-0">模型</span>
+                  <span className="text-[11.5px] font-medium text-[#86909C] shrink-0">模型</span>
                   {isAutoRouted && autoRouteReason ? (
-                    <span className="text-[10.5px] text-[#135B56] bg-[#E9F3F1] px-1.5 py-0.5 rounded-md truncate">
+                    <span className="text-[10.5px] text-[#2563EB] bg-[#EFF6FF] px-1.5 py-0.5 rounded-md truncate">
                       按「{autoRouteReason}」自动匹配
                     </span>
                   ) : !isAutoRouted && onResetAutoRoute ? (
@@ -326,7 +326,7 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
                         onResetAutoRoute();
                         setOpen(false);
                       }}
-                      className="text-[10.5px] text-[#135B56] hover:underline cursor-pointer truncate"
+                      className="text-[10.5px] text-[#2563EB] hover:underline cursor-pointer truncate"
                     >
                       恢复自动匹配
                     </button>
@@ -337,7 +337,7 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
                   onClick={loadAvailable}
                   disabled={loading}
                   title="刷新可用模型列表"
-                  className="inline-flex items-center gap-1 text-[10.5px] text-[#8C877E] hover:text-[#135B56] cursor-pointer disabled:opacity-50 shrink-0"
+                  className="inline-flex items-center gap-1 text-[10.5px] text-[#86909C] hover:text-[#2563EB] cursor-pointer disabled:opacity-50 shrink-0"
                 >
                   <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
                 </button>
@@ -345,7 +345,7 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
 
               {/* Search input only when many models returned */}
               {allItems.length > 9 && (
-                <div className="px-2.5 py-2 border-b border-[#1C1917]/[0.06]">
+                <div className="px-2.5 py-2 border-b border-[#1D2129]/[0.06]">
                   <div className="relative">
                     <Search className="w-3.5 h-3.5 text-[#9C968E] absolute left-2.5 top-1/2 -translate-y-1/2" />
                     <input
@@ -353,7 +353,7 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
                       placeholder="筛选模型..."
-                      className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-[#F4F1EA] border border-[#1C1917]/[0.06] text-xs text-[#1A1816] placeholder:text-[#9C968E] focus:outline-none focus:border-[#135B56]"
+                      className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-[#F4F1EA] border border-[#1D2129]/[0.06] text-xs text-[#1D2129] placeholder:text-[#9C968E] focus:outline-none focus:border-[#2563EB]"
                     />
                   </div>
                 </div>
@@ -363,7 +363,7 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
               <div className="max-h-[340px] overflow-y-auto py-1.5 px-1.5 space-y-0.5">
                 {filteredItems.length === 0 ? (
                   <div className="p-2 text-center space-y-2">
-                    <div className="text-xs text-[#8C877E]">列表中暂无此模型</div>
+                    <div className="text-xs text-[#86909C]">列表中暂无此模型</div>
                     {query.trim() && (
                       <button
                         type="button"
@@ -374,7 +374,7 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
                           setQuery('');
                           setOpen(false);
                         }}
-                        className="w-full px-2.5 py-2 rounded-xl bg-[#E9F3F1] hover:bg-[#DCECE9] text-[#135B56] text-xs font-medium cursor-pointer transition-colors truncate"
+                        className="w-full px-2.5 py-2 rounded-md bg-[#EFF6FF] hover:bg-[#DCECE9] text-[#2563EB] text-xs font-medium cursor-pointer transition-colors truncate"
                       >
                         直接使用新模型「{query.trim()}」
                       </button>
@@ -431,14 +431,14 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
                           );
                           setOpen(false);
                         }}
-                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors ${
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-md text-left transition-colors ${
                           !isAvailable
                             ? 'opacity-45 grayscale text-[#9CA3AF] cursor-not-allowed'
                             : isSelected
-                              ? 'bg-[#E9F3F1] text-[#135B56] cursor-pointer'
+                              ? 'bg-[#EFF6FF] text-[#2563EB] cursor-pointer'
                               : isHovered
-                                ? 'bg-[#F3F0E9] text-[#1A1816] cursor-pointer'
-                                : 'text-[#1A1816] hover:bg-[#F3F0E9] cursor-pointer'
+                                ? 'bg-[#F3F0E9] text-[#1D2129] cursor-pointer'
+                                : 'text-[#1D2129] hover:bg-[#F3F0E9] cursor-pointer'
                         }`}
                       >
                         <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -453,17 +453,17 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
                               !isAvailable
                                 ? 'font-normal text-[#9CA3AF]'
                                 : isSelected
-                                  ? 'font-semibold text-[#135B56]'
-                                  : 'font-medium text-[#1A1816]'
+                                  ? 'font-semibold text-[#2563EB]'
+                                  : 'font-medium text-[#1D2129]'
                             }`}
                           >
                             {item.label}
                           </span>
                           {isAvailable && (
-                            <span className="text-[11px] text-[#8C877E] shrink-0">{displayEffort}</span>
+                            <span className="text-[11px] text-[#86909C] shrink-0">{displayEffort}</span>
                           )}
                           {isAvailable && item.isNew && (
-                            <span className="px-1.5 py-0.2 rounded-full bg-[#EFECE5] text-[#5C5954] text-[9.5px] font-medium shrink-0">
+                            <span className="px-1.5 py-0.2 rounded-full bg-[#EBEDF0] text-[#4E5969] text-[9.5px] font-medium shrink-0">
                               新
                             </span>
                           )}
@@ -474,7 +474,7 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
                             <>
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" title="已接入 Key" />
                               {isSelected && !isHovered ? (
-                                <Check className="w-3.5 h-3.5 text-[#135B56]" />
+                                <Check className="w-3.5 h-3.5 text-[#2563EB]" />
                               ) : (
                                 <ChevronRight className="w-3.5 h-3.5 text-[#A59F95]" />
                               )}
@@ -492,7 +492,7 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
               </div>
 
               {/* Minimal Footer */}
-              <div className="border-t border-[#1C1917]/[0.07] p-1.5 bg-[#F7F5EF]/80">
+              <div className="border-t border-[#1D2129]/[0.07] p-1.5 bg-[#F7F5EF]/80">
                 <button
                   type="button"
                   onMouseEnter={() => setHoveredItem(null)}
@@ -500,10 +500,10 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
                     setOpen(false);
                     onOpenModelCenter();
                   }}
-                  className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs text-[#5C5954] hover:text-[#1A1816] hover:bg-[#EFECE5]/80 cursor-pointer transition-colors"
+                  className="w-full flex items-center justify-between px-2.5 py-2 rounded-md text-xs text-[#4E5969] hover:text-[#1D2129] hover:bg-[#EBEDF0]/80 cursor-pointer transition-colors"
                 >
                   <span className="inline-flex items-center gap-2 font-medium">
-                    <Gauge className="w-3.5 h-3.5 text-[#135B56]" />
+                    <Gauge className="w-3.5 h-3.5 text-[#2563EB]" />
                     配置 Key 与查看用量
                   </span>
                   <ChevronRight className="w-3.5 h-3.5 text-[#A59F95]" />
@@ -520,10 +520,10 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
                   left: subLeft,
                   width: subWidth,
                 }}
-                className="fixed z-[9999] rounded-2xl bg-white/98 text-[#171717] border border-black/[0.1] shadow-[0_18px_48px_rgba(0,0,0,0.14)] overflow-hidden backdrop-blur-xl"
+                className="fixed z-[9999] rounded-lg bg-white/98 text-[#171717] border border-black/[0.1] shadow-[0_18px_48px_rgba(0,0,0,0.14)] overflow-hidden backdrop-blur-xl"
               >
-                <div className="px-3.5 pt-2.5 pb-1.5 border-b border-[#1C1917]/[0.06] flex items-center justify-between">
-                  <span className="text-[11px] font-medium text-[#8C877E]">思考深度</span>
+                <div className="px-3.5 pt-2.5 pb-1.5 border-b border-[#1D2129]/[0.06] flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-[#86909C]">思考深度</span>
                 </div>
                 <div className="p-1.5 space-y-0.5">
                   {THINKING_LEVELS.map((level) => {
@@ -546,14 +546,14 @@ export const WorkbenchModelSwitcher: React.FC<WorkbenchModelSwitcherProps> = ({
                           );
                           setOpen(false);
                         }}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs cursor-pointer transition-colors ${
+                        className={`w-full flex items-center justify-between px-3 py-2 rounded-md text-xs cursor-pointer transition-colors ${
                           checked
-                            ? 'bg-[#E9F3F1] text-[#135B56] font-semibold'
-                            : 'text-[#1A1816] hover:bg-[#F3F0E9]'
+                            ? 'bg-[#EFF6FF] text-[#2563EB] font-semibold'
+                            : 'text-[#1D2129] hover:bg-[#F3F0E9]'
                         }`}
                       >
                         <span>{level}</span>
-                        {checked && <Check className="w-3.5 h-3.5 text-[#135B56]" />}
+                        {checked && <Check className="w-3.5 h-3.5 text-[#2563EB]" />}
                       </button>
                     );
                   })}

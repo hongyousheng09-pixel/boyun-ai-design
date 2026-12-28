@@ -106,25 +106,25 @@ export const StudioSelect: React.FC<StudioSelectProps> = ({
           setOpen(next);
           if (!next) onClose?.();
         }}
-        className={`w-full inline-flex items-center justify-between gap-2 rounded-xl bg-white border transition-all cursor-pointer select-none ${
+        className={`w-full inline-flex items-center justify-between gap-2 rounded-md bg-white border transition-all cursor-pointer select-none ${
           open
-            ? 'border-[#135B56] ring-2 ring-[#135B56]/12'
-            : 'border-[#1A1D1C]/[0.09] hover:border-[#1A1D1C]/22'
+            ? 'border-[#2563EB] ring-2 ring-[#2563EB]/12'
+            : 'border-[#1D2129]/[0.09] hover:border-[#1D2129]/22'
         } ${
           size === 'sm' ? 'px-2.5 py-1.5 text-[11px]' : 'px-3 py-2 text-xs'
-        } text-[#1A1D1C] shadow-[0_1px_2px_rgba(26,29,28,0.02)] ${buttonClassName}`}
+        } text-[#1D2129] shadow-[0_1px_2px_rgba(26,29,28,0.02)] ${buttonClassName}`}
       >
         <span className="flex items-center gap-1.5 min-w-0 truncate">
           {selected?.avatar && (
-            <span className="w-4 h-4 rounded-full bg-[#135B56] text-white text-[9px] font-medium flex items-center justify-center shrink-0">
+            <span className="w-4 h-4 rounded-full bg-[#2563EB] text-white text-[9px] font-medium flex items-center justify-center shrink-0">
               {selected.avatar}
             </span>
           )}
           <span className="truncate font-medium">{selected ? selected.label : placeholder}</span>
         </span>
         <ChevronDown
-          className={`w-3.5 h-3.5 text-[#868B87] shrink-0 transition-transform duration-150 ${
-            open ? 'rotate-180 text-[#135B56]' : ''
+          className={`w-3.5 h-3.5 text-[#86909C] shrink-0 transition-transform duration-150 ${
+            open ? 'rotate-180 text-[#2563EB]' : ''
           }`}
         />
       </button>
@@ -142,7 +142,7 @@ export const StudioSelect: React.FC<StudioSelectProps> = ({
               maxWidth: 280,
               zIndex: 9999,
             }}
-            className="rounded-2xl bg-white/98 backdrop-blur-xl border border-[#1A1D1C]/[0.08] shadow-[0_16px_44px_rgba(26,29,28,0.14),0_2px_8px_rgba(26,29,28,0.06)] p-1.5 max-h-64 overflow-y-auto"
+            className="rounded-lg bg-white/98 backdrop-blur-xl border border-[#1D2129]/[0.08] shadow-[0_16px_44px_rgba(26,29,28,0.14),0_2px_8px_rgba(26,29,28,0.06)] p-1.5 max-h-64 overflow-y-auto"
           >
             {options.map((opt) => {
               const active = opt.value === value;
@@ -155,17 +155,17 @@ export const StudioSelect: React.FC<StudioSelectProps> = ({
                     setOpen(false);
                     onClose?.();
                   }}
-                  className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs transition-colors cursor-pointer ${
+                  className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-md text-left text-xs transition-colors cursor-pointer ${
                     active
-                      ? 'bg-[#E9F3F1] text-[#135B56] font-medium'
-                      : 'text-[#1A1D1C] hover:bg-[#F5F3EE]'
+                      ? 'bg-[#EFF6FF] text-[#2563EB] font-medium'
+                      : 'text-[#1D2129] hover:bg-[#F4F5F7]'
                   }`}
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     {opt.avatar && (
                       <span
                         className={`w-5 h-5 rounded-full text-[10px] font-medium flex items-center justify-center shrink-0 ${
-                          active ? 'bg-[#135B56] text-white' : 'bg-[#EAE6DD] text-[#1A1D1C]'
+                          active ? 'bg-[#2563EB] text-white' : 'bg-[#EAE6DD] text-[#1D2129]'
                         }`}
                       >
                         {opt.avatar}
@@ -174,13 +174,13 @@ export const StudioSelect: React.FC<StudioSelectProps> = ({
                     <span className="min-w-0">
                       <span className="block truncate">{opt.label}</span>
                       {opt.sublabel && (
-                        <span className="block text-[10px] text-[#868B87] truncate">
+                        <span className="block text-[10px] text-[#86909C] truncate">
                           {opt.sublabel}
                         </span>
                       )}
                     </span>
                   </span>
-                  {active && <Check className="w-3.5 h-3.5 text-[#135B56] shrink-0" />}
+                  {active && <Check className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />}
                 </button>
               );
             })}

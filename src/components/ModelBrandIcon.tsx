@@ -59,7 +59,7 @@ export const ModelBrandIcon: React.FC<ModelBrandIconProps> = ({
     return (
       <Sparkles
         style={{ width: size, height: size }}
-        className={`text-[#135B56] shrink-0 ${className}`}
+        className={`text-[#2563EB] shrink-0 ${className}`}
       />
     );
   }

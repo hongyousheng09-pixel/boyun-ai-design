@@ -179,7 +179,7 @@ const CANVAS_STAGE_DEFS: {
 }[] = [
   { key: '01_source', label: '01 文物与基因', bg: 'rgba(244, 240, 232, 0.72)', border: 'rgba(138, 121, 93, 0.22)', accent: '#6B5B45' },
   { key: '02_lineart', label: '02 线稿与纹样', bg: 'rgba(238, 242, 246, 0.72)', border: 'rgba(71, 85, 105, 0.2)', accent: '#334155' },
-  { key: '03_concept', label: '03 创意与方案', bg: 'rgba(233, 243, 241, 0.68)', border: 'rgba(19, 91, 86, 0.22)', accent: '#135B56' },
+  { key: '03_concept', label: '03 创意与方案', bg: 'rgba(233, 243, 241, 0.68)', border: 'rgba(19, 91, 86, 0.22)', accent: '#2563EB' },
   { key: '04_views', label: '04 三视图与展陈', bg: 'rgba(251, 245, 232, 0.72)', border: 'rgba(181, 142, 73, 0.25)', accent: '#9A6E26' },
   { key: '05_proofing', label: '05 打样与提案', bg: 'rgba(239, 239, 248, 0.72)', border: 'rgba(91, 82, 163, 0.2)', accent: '#4C4391' },
 ];
@@ -1862,7 +1862,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       if (!targetImg) onNotify('请先向画布上传或拖入一张文物原图');
       return;
     }
-    if (!ensureOutboundAllowed('AI 深度识图与基因解构', () => void handleAnalyzeArtifactDna())) {
+    if (!ensureOutboundAllowed('图像特征识别分析', () => void handleAnalyzeArtifactDna())) {
       return;
     }
     setAnalyzingDna(true);
@@ -1885,7 +1885,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         setNodes((prev) =>
           prev.map((n) => (n.type === 'dna' ? { ...n, dna: nextDna } : n))
         );
-        onNotify(`AI 已解构「${res.dna.artifactName}」核心纹样与色卡，并生成 4 个爆款文创方向！`);
+        onNotify(`AI 已解构「${res.dna.artifactName}」核心纹样与色卡，并生成 4 个参考设计方向`);
       }
     } catch (err) {
       onNotify(err instanceof Error ? `文物基因解析失败：${err.message}` : '文物基因解析失败');
@@ -3067,17 +3067,17 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 <meta charset="utf-8" />
 <title>${safe(task.title)} · 博物馆文创提案板</title>
 <style>
-  body { font-family: "Songti SC", "PingFang SC", "Microsoft YaHei", serif; background: #F5F2EA; color: #1A1D1C; margin: 0; padding: 36px; }
+  body { font-family: "Songti SC", "PingFang SC", "Microsoft YaHei", serif; background: #F2F3F5; color: #1D2129; margin: 0; padding: 36px; }
   .board { max-width: 1020px; margin: 0 auto; background: #FFFDF9; border: 1px solid #D8CEBC; padding: 40px 44px; box-shadow: 0 12px 40px rgba(0,0,0,0.06); }
-  .eyebrow { font-family: sans-serif; font-size: 11px; letter-spacing: 3px; color: #B58E49; text-transform: uppercase; }
+  .eyebrow { font-family: sans-serif; font-size: 11px; letter-spacing: 3px; color: #2563EB; text-transform: uppercase; }
   h1 { font-size: 30px; margin: 8px 0 6px; letter-spacing: 1px; }
   .meta { font-family: sans-serif; font-size: 13px; color: #6A6E6B; border-bottom: 1px solid #E8E1D3; padding-bottom: 16px; margin-bottom: 24px; }
   .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 20px 0; }
   .card { border: 1px solid #E5DFD3; background: #fff; padding: 10px; border-radius: 8px; }
   .card img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 4px; display: block; }
   .card .cap { font-family: sans-serif; font-size: 12px; font-weight: 600; margin-top: 8px; }
-  .card .sub { font-family: sans-serif; font-size: 11px; color: #7A7F7C; }
-  .story { background: #FAF7F0; border-left: 3px solid #135B56; padding: 16px 20px; margin: 20px 0; font-size: 14px; line-height: 1.8; }
+  .card .sub { font-family: sans-serif; font-size: 11px; color: #64748B; }
+  .story { background: #FAF7F0; border-left: 3px solid #2563EB; padding: 16px 20px; margin: 20px 0; font-size: 14px; line-height: 1.8; }
   .swatches { display: flex; gap: 10px; margin-top: 12px; font-family: sans-serif; font-size: 11px; flex-wrap: wrap; }
   .sw { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid #E5DFD3; border-radius: 99px; background: #fff; }
   .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
@@ -3873,9 +3873,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     {
       title: guideProgress.hasArtifact ? '识图解构文物基因' : '上传文物原型图',
       desc: guideProgress.hasArtifact
-        ? '文物原图已就位！点「AI 深度识图」拆解核心纹样基因与传统色卡，后续生图会自动锚定。'
+        ? '文物原图已就位！点「图像识别」拆解核心纹样基因与传统色卡，后续生图会自动锚定。'
         : '先点击右上角「拖入参考图」或直接把电脑里的文物图片拖进画布开始创作。',
-      ctaLabel: guideProgress.hasArtifact ? (analyzingDna ? '正在识图...' : '立即 AI 深度识图') : '上传文物原图',
+      ctaLabel: guideProgress.hasArtifact ? (analyzingDna ? '正在识图...' : '立即 图像识别') : '上传文物原图',
       disabled: analyzingDna || reviewOnlyMode,
       onAction: () => {
         if (!guideProgress.hasArtifact) {
@@ -3945,7 +3945,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 
   return (
     <div
-      className="h-full w-full flex flex-col bg-[#F4F3EF] relative overflow-hidden select-none"
+      className="h-full w-full flex flex-col bg-[#F2F3F5] relative overflow-hidden select-none"
       onDragEnter={(e) => {
         e.preventDefault();
         dragDepthRef.current += 1;
@@ -3967,12 +3967,12 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       }}
     >
       {/* ==================== TOP SLIM FLOATING HEADER ==================== */}
-      <header className="h-12 shrink-0 px-3 bg-white/95 backdrop-blur-md border-b border-[#1A1D1C]/[0.07] flex items-center justify-between gap-2 z-30">
+      <header className="h-12 shrink-0 px-3 bg-white/95 backdrop-blur-md border-b border-[#1D2129]/[0.07] flex items-center justify-between gap-2 z-30">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={onBackToHub}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-[#545956] hover:text-[#1A1D1C] hover:bg-black/[0.04] cursor-pointer shrink-0 whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs text-[#4E5969] hover:text-[#1D2129] hover:bg-black/[0.04] cursor-pointer shrink-0 whitespace-nowrap"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             返回
@@ -3982,11 +3982,11 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             <div className="flex items-center gap-1.5 min-w-0">
               <span
                 title={task.title}
-                className="text-xs font-semibold text-[#1A1D1C] truncate max-w-[120px] lg:max-w-[180px] 2xl:max-w-[280px]"
+                className="text-xs font-semibold text-[#1D2129] truncate max-w-[120px] lg:max-w-[180px] 2xl:max-w-[280px]"
               >
                 {task.title}
               </span>
-              <span className="hidden xl:inline-flex px-1.5 py-0.5 rounded bg-[#135B56]/10 text-[#135B56] text-[10px] font-semibold shrink-0 whitespace-nowrap">
+              <span className="hidden xl:inline-flex px-1.5 py-0.5 rounded bg-[#2563EB]/10 text-[#2563EB] text-[10px] font-semibold shrink-0 whitespace-nowrap">
                 自由画布
               </span>
             </div>
@@ -4030,7 +4030,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         {/* Right Clean Utility Strip (collaborators + actions) */}
         <div className="flex items-center gap-1.5 shrink-0">
           {!isQuickMode && (onlineCollaborators.length > 0 || taskCollaborators.length > 1) && (
-            <div className="hidden lg:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#F4F8F7] border border-[#135B56]/18 text-[11px] text-[#135B56]">
+            <div className="hidden lg:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#F4F8F7] border border-[#2563EB]/18 text-[11px] text-[#2563EB]">
               <div className="flex items-center -space-x-1">
                 {(onlineCollaborators.length > 0
                   ? onlineCollaborators.slice(0, 5).map((c) => ({
@@ -4046,7 +4046,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       id: m.id,
                       name: m.name,
                       initials: m.avatarInitials,
-                      color: idx === 0 ? '#1A201F' : '#135B56',
+                      color: idx === 0 ? '#1A201F' : '#2563EB',
                       online: false,
                       isSelf: m.id === currentUserId,
                       collab: null as CanvasCollaborator | null,
@@ -4081,7 +4081,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       style={{ backgroundColor: item.color }}
                       className={`relative w-5 h-5 rounded-full text-white text-[9.5px] font-semibold flex items-center justify-center transition-transform ${
                         isFollowing
-                          ? 'ring-2 ring-offset-1 ring-[#135B56] scale-110 z-10 cursor-pointer'
+                          ? 'ring-2 ring-offset-1 ring-[#2563EB] scale-110 z-10 cursor-pointer'
                           : item.online && !item.isSelf
                             ? 'ring-2 ring-white hover:scale-110 hover:z-10 cursor-pointer'
                             : 'ring-2 ring-white cursor-default'
@@ -4124,8 +4124,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 title={showCollabCursors ? '隐藏协作者实时鼠标光标' : '显示协作者实时鼠标光标'}
                 className={`ml-0.5 p-1 rounded-md transition-colors cursor-pointer ${
                   showCollabCursors
-                    ? 'bg-[#135B56]/12 text-[#135B56] hover:bg-[#135B56]/20'
-                    : 'text-[#8C877E] hover:bg-black/[0.05]'
+                    ? 'bg-[#2563EB]/12 text-[#2563EB] hover:bg-[#2563EB]/20'
+                    : 'text-[#86909C] hover:bg-black/[0.05]'
                 }`}
               >
                 <MousePointer2 className="w-3 h-3" />
@@ -4149,7 +4149,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
                 reviewOnlyMode
                   ? 'bg-[#FEF3C7] text-[#B45309] border border-[#F59E0B]/40'
-                  : 'bg-[#E9F3F1] text-[#135B56] border border-[#135B56]/25'
+                  : 'bg-[#EFF6FF] text-[#2563EB] border border-[#2563EB]/25'
               }`}
             >
               <Lock className="w-3 h-3" />
@@ -4173,9 +4173,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium text-[#1A1D1C] bg-[#FAF8F4] border border-black/[0.08] hover:border-[#135B56]/40 cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium text-[#1D2129] bg-[#F7F8FA] border border-black/[0.08] hover:border-[#2563EB]/40 cursor-pointer whitespace-nowrap"
             >
-              <ImagePlus className="w-3.5 h-3.5 text-[#135B56]" />
+              <ImagePlus className="w-3.5 h-3.5 text-[#2563EB]" />
               <span className="hidden xl:inline">拖入参考图</span>
               <span className="xl:hidden">传图</span>
             </button>
@@ -4211,7 +4211,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               rel="noreferrer"
               download={task.meetingNotesFile}
               title={`下载会议纪要 / 设计要求：${task.meetingNotesFile}`}
-              className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium text-[#135B56] bg-[#E9F3F1]/80 hover:bg-[#D4EAE6] border border-[#135B56]/15 max-w-[150px]"
+              className="hidden xl:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium text-[#2563EB] bg-[#EFF6FF]/80 hover:bg-[#DBEAFE] border border-[#2563EB]/15 max-w-[150px]"
             >
               <Paperclip className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">会议纪要</span>
@@ -4229,12 +4229,12 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 type="button"
                 onClick={() => setShowKnowledgeDrawer(true)}
                 title={relatedCount > 0 ? `已匹配 ${relatedCount} 份同馆/同品类参考资产，点击查看并引入` : '打开知识库抽屉'}
-                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium text-[#545956] hover:text-[#1A1D1C] hover:bg-black/[0.04] cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium text-[#4E5969] hover:text-[#1D2129] hover:bg-black/[0.04] cursor-pointer whitespace-nowrap"
               >
                 <BookOpen className="w-3.5 h-3.5" />
                 知识库
                 {relatedCount > 0 && (
-                  <span className="hidden 2xl:inline px-1.5 py-0.2 rounded-full bg-[#E9F3F1] text-[#135B56] text-[10px] font-semibold">
+                  <span className="hidden 2xl:inline px-1.5 py-0.2 rounded-full bg-[#EFF6FF] text-[#2563EB] text-[10px] font-semibold">
                     推荐 {relatedCount}
                   </span>
                 )}
@@ -4249,7 +4249,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 setQuickArchiveTargetId(tasks[0]?.id || '');
                 setShowQuickArchiveModal(true);
               }}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium text-[#135B56] bg-[#E9F3F1] hover:bg-[#D4EAE6] cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium text-[#2563EB] bg-[#EFF6FF] hover:bg-[#DBEAFE] cursor-pointer"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
               归档到项目
@@ -4261,13 +4261,13 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               <button
                 type="button"
                 onClick={() => setShowRefMaterialDrawer(true)}
-                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium text-[#545956] hover:text-[#135B56] hover:bg-[#135B56]/[0.06] cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium text-[#4E5969] hover:text-[#2563EB] hover:bg-[#2563EB]/[0.06] cursor-pointer whitespace-nowrap"
                 title="管理本项目参考素材（批量上传、来源说明、正/侧/细节视角标记与检索带入画布）"
               >
                 <Layers className="w-3.5 h-3.5" />
                 <span>参考素材</span>
                 {(task.referenceMaterials?.length || 0) > 0 && (
-                  <span className="px-1.5 py-0.2 rounded-full bg-[#135B56]/10 text-[#135B56] text-[10px] font-semibold">
+                  <span className="px-1.5 py-0.2 rounded-full bg-[#2563EB]/10 text-[#2563EB] text-[10px] font-semibold">
                     {task.referenceMaterials?.length}
                   </span>
                 )}
@@ -4276,7 +4276,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               <button
                 type="button"
                 onClick={() => setShowReviewProofingDrawer(true)}
-                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium text-[#545956] hover:text-[#135B56] hover:bg-[#135B56]/[0.06] cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium text-[#4E5969] hover:text-[#2563EB] hover:bg-[#2563EB]/[0.06] cursor-pointer whitespace-nowrap"
                 title="管理正式稿版本、公司/馆方评审结论与多轮工厂打样定样台账"
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
@@ -4303,7 +4303,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   setShowSnapshotsDrawer(true);
                   void loadSnapshots();
                 }}
-                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium text-[#545956] hover:text-[#1A1D1C] hover:bg-black/[0.04] cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium text-[#4E5969] hover:text-[#1D2129] hover:bg-black/[0.04] cursor-pointer whitespace-nowrap"
               >
                 <History className="w-3.5 h-3.5" />
                 <span className="hidden xl:inline">历史回滚</span>
@@ -4317,37 +4317,37 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               type="button"
               disabled={packingZip}
               onClick={() => setShowExportMenu((v) => !v)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-[11px] font-medium cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium cursor-pointer disabled:opacity-60 whitespace-nowrap"
             >
               {packingZip ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Archive className="w-3.5 h-3.5" />}
               {packingZip ? '打包中...' : '导出 / 打包'}
               <ChevronDown className="w-3 h-3 opacity-80" />
             </button>
             {showExportMenu && (
-              <div className="absolute right-0 top-10 w-[260px] rounded-2xl bg-white text-[#1A1D1C] shadow-2xl border border-black/10 p-1.5 space-y-1 z-50">
+              <div className="absolute right-0 top-10 w-[260px] rounded-lg bg-white text-[#1D2129] shadow-2xl border border-black/10 p-1.5 space-y-1 z-50">
                 <button
                   type="button"
                   onClick={() => void handleExportReviewZip()}
-                  className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-[#E9F3F1] cursor-pointer group"
+                  className="w-full text-left px-3 py-2.5 rounded-md hover:bg-[#EFF6FF] cursor-pointer group"
                 >
-                  <div className="text-xs font-semibold text-[#135B56] flex items-center gap-1.5">
+                  <div className="text-xs font-semibold text-[#2563EB] flex items-center gap-1.5">
                     <Archive className="w-3.5 h-3.5" />
                     一键打包送审资料包（.ZIP）
                   </div>
-                  <div className="text-[10.5px] text-[#545956] mt-0.5 leading-snug">
+                  <div className="text-[10.5px] text-[#4E5969] mt-0.5 leading-snug">
                     含提案板、高清方案图、线稿、工艺批注清单与 PSD，直接外发走线下审批/打样
                   </div>
                 </button>
                 <button
                   type="button"
                   onClick={handleExportProposalBoard}
-                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#F4F3EF] cursor-pointer"
+                  className="w-full text-left px-3 py-2 rounded-md hover:bg-[#F2F3F5] cursor-pointer"
                 >
-                  <div className="text-xs font-semibold text-[#1A1D1C] flex items-center gap-1.5">
-                    <FileText className="w-3.5 h-3.5 text-[#545956]" />
-                    仅导出馆长提案板（HTML / 打印 PDF）
+                  <div className="text-xs font-semibold text-[#1D2129] flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-[#4E5969]" />
+                    导出项目提案板（HTML / 打印 PDF）
                   </div>
-                  <div className="text-[10.5px] text-[#7A7F7C] mt-0.5">
+                  <div className="text-[10.5px] text-[#64748B] mt-0.5">
                     A4 排版汇总文化叙事、传统色标与核心方案
                   </div>
                 </button>
@@ -4366,7 +4366,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           isDraggingCanvas ? 'cursor-grabbing' : pinMode ? 'cursor-crosshair' : 'cursor-grab'
         }`}
         style={{
-          backgroundColor: '#F3F1EC',
+          backgroundColor: '#F2F3F5',
           backgroundImage: 'radial-gradient(rgba(26,29,28,0.12) 1.15px, transparent 1.15px)',
           backgroundSize: `${Math.max(10, Math.round(22 * zoom))}px ${Math.max(10, Math.round(22 * zoom))}px`,
           backgroundPosition: `${pan.x}px ${pan.y}px`,
@@ -4392,7 +4392,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               <button
                 type="button"
                 onClick={() => setFollowingUserId(null)}
-                className="px-2 py-0.5 rounded-full bg-white/90 text-[#1A1D1C] text-[10.5px] hover:bg-white cursor-pointer border border-black/10"
+                className="px-2 py-0.5 rounded-full bg-white/90 text-[#1D2129] text-[10.5px] hover:bg-white cursor-pointer border border-black/10"
               >
                 退出跟随
               </button>
@@ -4402,12 +4402,12 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 
         {/* Subtle top-left quick stats & multi-person focus filter bar */}
         <div data-canvas-ui="true" className="absolute top-3 left-3.5 z-20 flex flex-col items-start gap-1.5 pointer-events-none">
-          <div className="pointer-events-auto inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/90 backdrop-blur-md border border-black/[0.07] shadow-xs text-[11px] text-[#545956]">
-            <span>画布节点 <strong className="text-[#1A1D1C]">{nodes.length}</strong></span>
+          <div className="pointer-events-auto inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/90 backdrop-blur-md border border-black/[0.07] shadow-xs text-[11px] text-[#4E5969]">
+            <span>画布节点 <strong className="text-[#1D2129]">{nodes.length}</strong></span>
             {loadingNodeCount > 0 && (
               <>
                 <span className="w-px h-3 bg-black/10" />
-                <span className="inline-flex items-center gap-1 text-[#135B56] font-semibold">
+                <span className="inline-flex items-center gap-1 text-[#2563EB] font-semibold">
                   <Loader2 className="w-3 h-3 animate-spin" />
                   生成中 {loadingNodeCount} 张
                 </span>
@@ -4425,7 +4425,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             {!isQuickMode && cloudSyncState === 'saved' && (
               <>
                 <span className="w-px h-3 bg-black/10" />
-                <span className="inline-flex items-center gap-1 text-[#135B56] font-medium" title="画布排布、连线与工艺文字卡已保存至服务器，换电脑或主管打开自动同步">
+                <span className="inline-flex items-center gap-1 text-[#2563EB] font-medium" title="画布排布、连线与工艺文字卡已保存至服务器，换电脑或主管打开自动同步">
                   <Cloud className="w-3 h-3" />
                   已云端同步
                 </span>
@@ -4444,7 +4444,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   type="button"
                   onClick={() => setShowFeatureProfileModal(true)}
                   className={`inline-flex items-center gap-1 font-medium cursor-pointer hover:underline ${
-                    task.consistency?.locked ? 'text-[#B45309]' : 'text-[#545956]'
+                    task.consistency?.locked ? 'text-[#B45309]' : 'text-[#4E5969]'
                   }`}
                   title="查看或编辑 7 项产品特征档案（锁定后生图自动注入一致性约束）"
                 >
@@ -4454,13 +4454,13 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               </>
             )}
             <span className="w-px h-3 bg-black/10 hidden sm:inline" />
-            <span className="text-[#868B87] hidden sm:inline">
+            <span className="text-[#86909C] hidden sm:inline">
               滚轮缩放 · 拖拽空白平移 · Shift 拖框多选 · 空格看大图
             </span>
           </div>
           {!isQuickMode && (taskCollaborators.length > 1 || distinctCardAuthors.length > 1) && (
             <div className="pointer-events-auto inline-flex items-center gap-1 px-2 py-1 rounded-full bg-white/92 backdrop-blur-md border border-black/[0.07] shadow-xs text-[10.5px]">
-              <span className="text-[#868B87] pl-1 pr-0.5">视角降噪:</span>
+              <span className="text-[#86909C] pl-1 pr-0.5">视图筛选:</span>
               {[
                 { id: 'all', label: '全部' },
                 { id: 'mine', label: '只看我的' },
@@ -4478,8 +4478,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     onClick={() => setAuthorFilter(pill.id)}
                     className={`px-2 py-0.5 rounded-full font-medium cursor-pointer transition-colors ${
                       active
-                        ? 'bg-[#135B56] text-white'
-                        : 'text-[#545956] hover:bg-black/[0.05]'
+                        ? 'bg-[#2563EB] text-white'
+                        : 'text-[#4E5969] hover:bg-black/[0.05]'
                     }`}
                   >
                     {pill.label}
@@ -4494,11 +4494,11 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         {guideVisible && !reviewOnlyMode && (
           <div
             data-canvas-ui="true"
-            className="absolute top-[52px] left-3.5 z-20 w-[288px] rounded-2xl bg-white/95 backdrop-blur-md border border-[#135B56]/20 shadow-[0_10px_30px_rgba(26,29,28,0.1)] p-3.5 space-y-2.5"
+            className="absolute top-[52px] left-3.5 z-20 w-[288px] rounded-lg bg-white/95 backdrop-blur-md border border-[#2563EB]/20 shadow-[0_10px_30px_rgba(26,29,28,0.1)] p-3.5 space-y-2.5"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
-                <span className="px-1.5 py-0.5 rounded-md bg-[#E9F3F1] text-[#135B56] text-[10px] font-bold shrink-0">
+                <span className="px-1.5 py-0.5 rounded-md bg-[#EFF6FF] text-[#2563EB] text-[10px] font-bold shrink-0">
                   新手引导 {activeGuideIdx + 1}/6
                 </span>
                 {guideProgress.stepDone[activeGuideIdx] && (
@@ -4517,7 +4517,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     }
                     onNotify('已关闭新手引导，随时可点右上角「?」重新打开');
                   }}
-                  className="text-[10.5px] text-[#868B87] hover:text-[#1A1D1C] cursor-pointer"
+                  className="text-[10.5px] text-[#86909C] hover:text-[#1D2129] cursor-pointer"
                 >
                   不再提示
                 </button>
@@ -4525,7 +4525,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   type="button"
                   title="暂时关闭引导"
                   onClick={() => setGuideVisible(false)}
-                  className="p-0.5 rounded hover:bg-black/5 text-[#868B87] hover:text-[#1A1D1C] cursor-pointer"
+                  className="p-0.5 rounded hover:bg-black/5 text-[#86909C] hover:text-[#1D2129] cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -4545,9 +4545,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     onClick={() => setGuideManualStep(i)}
                     className={`h-1.5 rounded-full transition-all cursor-pointer ${
                       isCur
-                        ? 'bg-[#135B56]'
+                        ? 'bg-[#2563EB]'
                         : isDone
-                          ? 'bg-[#135B56]/45 hover:bg-[#135B56]/70'
+                          ? 'bg-[#2563EB]/45 hover:bg-[#2563EB]/70'
                           : 'bg-black/10 hover:bg-black/20'
                     }`}
                   />
@@ -4556,8 +4556,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             </div>
 
             <div>
-              <div className="text-xs font-bold text-[#1A1D1C]">{currentGuideStep.title}</div>
-              <p className="text-[11px] text-[#545956] leading-relaxed mt-1">{currentGuideStep.desc}</p>
+              <div className="text-xs font-bold text-[#1D2129]">{currentGuideStep.title}</div>
+              <p className="text-[11px] text-[#4E5969] leading-relaxed mt-1">{currentGuideStep.desc}</p>
             </div>
 
             <div className="flex items-center justify-between gap-2 pt-0.5">
@@ -4565,7 +4565,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 type="button"
                 disabled={currentGuideStep.disabled}
                 onClick={currentGuideStep.onAction}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-45 transition-colors"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-45 transition-colors"
               >
                 <Sparkles className="w-3 h-3" />
                 {currentGuideStep.ctaLabel}
@@ -4576,7 +4576,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   disabled={activeGuideIdx === 0}
                   title="上一步提示"
                   onClick={() => setGuideManualStep(Math.max(0, activeGuideIdx - 1))}
-                  className="p-1 rounded-lg hover:bg-black/5 text-[#545956] disabled:opacity-30 cursor-pointer"
+                  className="p-1 rounded-lg hover:bg-black/5 text-[#4E5969] disabled:opacity-30 cursor-pointer"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
@@ -4585,7 +4585,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   disabled={activeGuideIdx === guideStepItems.length - 1}
                   title="下一步提示"
                   onClick={() => setGuideManualStep(Math.min(guideStepItems.length - 1, activeGuideIdx + 1))}
-                  className="p-1 rounded-lg hover:bg-black/5 text-[#545956] disabled:opacity-30 cursor-pointer"
+                  className="p-1 rounded-lg hover:bg-black/5 text-[#4E5969] disabled:opacity-30 cursor-pointer"
                 >
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
@@ -4597,7 +4597,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         {/* Always-Visible Top-Right Undo/Redo, Zoom & Fit Controls */}
         <div
           data-canvas-ui="true"
-          className="absolute top-3 right-3.5 z-20 flex items-center gap-1 bg-white/95 backdrop-blur-md rounded-xl border border-black/[0.08] shadow-sm p-1 text-[11px] text-[#545956]"
+          className="absolute top-3 right-3.5 z-20 flex items-center gap-1 bg-white/95 backdrop-blur-md rounded-md border border-black/[0.08] shadow-sm p-1 text-[11px] text-[#4E5969]"
         >
           <button
             type="button"
@@ -4650,18 +4650,18 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             <div className="relative">
               <button type="button" disabled={exportingSelection} aria-expanded={openMenu === 'exportSelected'}
                 onClick={() => setOpenMenu((menu) => menu === 'exportSelected' ? 'none' : 'exportSelected')}
-                className="flex h-7 items-center gap-1 whitespace-nowrap rounded-lg px-2 font-medium text-[#135B56] hover:bg-[#E9F3F1] disabled:opacity-50">
+                className="flex h-7 items-center gap-1 whitespace-nowrap rounded-lg px-2 font-medium text-[#2563EB] hover:bg-[#EFF6FF] disabled:opacity-50">
                 {exportingSelection ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
                 导出选中（{selectedImages.length}）
               </button>
               {openMenu === 'exportSelected' && (
-                <div className="absolute right-0 top-9 z-50 w-52 rounded-xl border border-black/10 bg-white p-1.5 shadow-xl">
+                <div className="absolute right-0 top-9 z-50 w-52 rounded-md border border-black/10 bg-white p-1.5 shadow-xl">
                   <button type="button" onClick={() => void handleExportSelected('zip')}
-                    className="block w-full rounded-lg px-3 py-2 text-left text-xs font-medium hover:bg-[#E9F3F1]">
+                    className="block w-full rounded-lg px-3 py-2 text-left text-xs font-medium hover:bg-[#EFF6FF]">
                     合并为 ZIP
                   </button>
                   <button type="button" onClick={() => void handleExportSelected('individual')}
-                    className="block w-full rounded-lg px-3 py-2 text-left text-xs font-medium hover:bg-[#E9F3F1]">
+                    className="block w-full rounded-lg px-3 py-2 text-left text-xs font-medium hover:bg-[#EFF6FF]">
                     逐张下载
                     <span className="mt-1 block text-[11px] font-normal text-[#6B706D]">将保存到浏览器下载目录</span>
                   </button>
@@ -4675,7 +4675,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               title="选择画布整理排布方式"
               onClick={() => setOpenMenu((m) => (m === 'tidy' ? 'none' : 'tidy'))}
               className={`px-2 h-7 rounded-lg flex items-center gap-1 cursor-pointer transition-colors ${
-                openMenu === 'tidy' ? 'bg-[#E9F3F1] text-[#135B56] font-medium' : 'hover:bg-black/5'
+                openMenu === 'tidy' ? 'bg-[#EFF6FF] text-[#2563EB] font-medium' : 'hover:bg-black/5'
               }`}
             >
               <LayoutGrid className="w-3.5 h-3.5" />
@@ -4683,47 +4683,47 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               <ChevronDown className="w-3 h-3 opacity-60" />
             </button>
             {openMenu === 'tidy' && (
-              <div className="absolute right-0 top-9 w-[225px] rounded-2xl bg-white shadow-2xl border border-black/10 p-1.5 space-y-0.5 z-50">
+              <div className="absolute right-0 top-9 w-[225px] rounded-lg bg-white shadow-2xl border border-black/10 p-1.5 space-y-0.5 z-50">
                 <button
                   type="button"
                   onClick={() => handleTidySelectedOrAll(false, 'author')}
-                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#EEF2FF] cursor-pointer"
+                  className="w-full text-left px-3 py-2 rounded-md hover:bg-[#EEF2FF] cursor-pointer"
                 >
                   <div className="text-xs font-semibold text-[#3730A3]">按协作者分工作区（多人防乱）</div>
-                  <div className="text-[10px] text-[#6E7370]">公共交付区 + 每位设计师专属分区</div>
+                  <div className="text-[10px] text-[#4E5969]">公共交付区 + 每位设计师专属分区</div>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleTidySelectedOrAll(false, 'grid', true)}
-                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#F4F3EF] cursor-pointer"
+                  className="w-full text-left px-3 py-2 rounded-md hover:bg-[#F2F3F5] cursor-pointer"
                 >
-                  <div className="text-xs font-semibold text-[#1A1D1C]">仅整理我创建的卡片</div>
-                  <div className="text-[10px] text-[#6E7370]">只排自己的草稿，不打乱同事布局</div>
+                  <div className="text-xs font-semibold text-[#1D2129]">仅整理我创建的卡片</div>
+                  <div className="text-[10px] text-[#4E5969]">只排自己的草稿，不打乱同事布局</div>
                 </button>
                 <div className="my-1 border-t border-black/[0.06]" />
                 <button
                   type="button"
                   onClick={() => handleTidySelectedOrAll(false, 'stage')}
-                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#E9F3F1] cursor-pointer"
+                  className="w-full text-left px-3 py-2 rounded-md hover:bg-[#EFF6FF] cursor-pointer"
                 >
-                  <div className="text-xs font-semibold text-[#135B56]">按阶段分列（推荐）</div>
-                  <div className="text-[10px] text-[#6E7370]">文物→线稿→方案→三视图→打样</div>
+                  <div className="text-xs font-semibold text-[#2563EB]">按阶段分列（推荐）</div>
+                  <div className="text-[10px] text-[#4E5969]">文物→线稿→方案→三视图→打样</div>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleTidySelectedOrAll(false, 'tree')}
-                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#F4F3EF] cursor-pointer"
+                  className="w-full text-left px-3 py-2 rounded-md hover:bg-[#F2F3F5] cursor-pointer"
                 >
-                  <div className="text-xs font-semibold text-[#1A1D1C]">按父子脉络展开</div>
-                  <div className="text-[10px] text-[#6E7370]">思维导图式左→右树状防交叉</div>
+                  <div className="text-xs font-semibold text-[#1D2129]">按父子脉络展开</div>
+                  <div className="text-[10px] text-[#4E5969]">思维导图式左→右树状防交叉</div>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleTidySelectedOrAll(false, 'grid')}
-                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#F4F3EF] cursor-pointer"
+                  className="w-full text-left px-3 py-2 rounded-md hover:bg-[#F2F3F5] cursor-pointer"
                 >
-                  <div className="text-xs font-semibold text-[#1A1D1C]">紧凑网格平铺</div>
-                  <div className="text-[10px] text-[#6E7370]">按实际高度瀑布流并排对比</div>
+                  <div className="text-xs font-semibold text-[#1D2129]">紧凑网格平铺</div>
+                  <div className="text-[10px] text-[#4E5969]">按实际高度瀑布流并排对比</div>
                 </button>
                 {stageSections.length > 0 && (
                   <>
@@ -4734,7 +4734,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         setStageSections([]);
                         setOpenMenu('none');
                       }}
-                      className="w-full text-left px-3 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-[11px] text-[#6E7370] cursor-pointer"
+                      className="w-full text-left px-3 py-1.5 rounded-md hover:bg-[#F2F3F5] text-[11px] text-[#4E5969] cursor-pointer"
                     >
                       隐藏阶段分组背景框
                     </button>
@@ -4757,7 +4757,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               edgeMode === 'hidden'
                 ? 'text-[#9CA3AF] hover:bg-black/5'
                 : edgeMode === 'all'
-                  ? 'bg-[#E9F3F1] text-[#135B56] font-medium'
+                  ? 'bg-[#EFF6FF] text-[#2563EB] font-medium'
                   : 'hover:bg-black/5'
             }`}
           >
@@ -4783,7 +4783,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 }
               }}
               className={`w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
-                guideVisible ? 'bg-[#E9F3F1] text-[#135B56]' : 'hover:bg-black/5 text-[#545956]'
+                guideVisible ? 'bg-[#EFF6FF] text-[#2563EB]' : 'hover:bg-black/5 text-[#4E5969]'
               }`}
             >
               <HelpCircle className="w-3.5 h-3.5" />
@@ -4793,7 +4793,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 
         {/* Pin mode active banner */}
         {pinMode && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1A1D1C] text-white text-xs shadow-lg">
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1D2129] text-white text-xs shadow-lg">
             <MapPin className="w-3.5 h-3.5 text-[#FBBF24]" />
             <span>请直接点击任意图片卡片上的具体位置扎钉批注</span>
             <select
@@ -4838,7 +4838,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 backgroundColor: sec.bg,
                 borderColor: sec.border,
               }}
-              className="absolute rounded-[24px] border pointer-events-none"
+              className="absolute rounded-lg border pointer-events-none"
             >
               <div className="px-5 pt-3.5 flex items-center gap-2">
                 <span
@@ -4932,12 +4932,12 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   <path
                     d={path}
                     fill="none"
-                    stroke={isHighlighted ? '#135B56' : '#A8A29E'}
+                    stroke={isHighlighted ? '#2563EB' : '#A8A29E'}
                     strokeWidth={isHighlighted ? 2.2 : 1.35}
                     strokeDasharray={edge.label === '混搭参考' ? '6 4' : undefined}
                   />
-                  <circle cx={x1} cy={y1} r={isHighlighted ? 3.2 : 2.2} fill={isHighlighted ? '#135B56' : '#A8A29E'} />
-                  <circle cx={x2} cy={y2} r={isHighlighted ? 4 : 2.8} fill={isHighlighted ? '#135B56' : '#A8A29E'} />
+                  <circle cx={x1} cy={y1} r={isHighlighted ? 3.2 : 2.2} fill={isHighlighted ? '#2563EB' : '#A8A29E'} />
+                  <circle cx={x2} cy={y2} r={isHighlighted ? 4 : 2.8} fill={isHighlighted ? '#2563EB' : '#A8A29E'} />
                   {showLabel && edge.label && (
                     <g transform={`translate(${labelX}, ${labelY})`}>
                       <rect
@@ -4947,7 +4947,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         height={22}
                         rx={11}
                         fill="#FFFFFF"
-                        stroke={isHighlighted ? '#135B56' : '#DDD7CA'}
+                        stroke={isHighlighted ? '#2563EB' : '#DDD7CA'}
                         strokeWidth={1}
                       />
                       <text
@@ -4955,7 +4955,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         y={4}
                         textAnchor="middle"
                         fontSize={10.5}
-                        fill={isHighlighted ? '#135B56' : '#6A6E6B'}
+                        fill={isHighlighted ? '#2563EB' : '#6A6E6B'}
                         fontWeight={600}
                       >
                         {edge.label.slice(0, 6)}
@@ -5053,13 +5053,13 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     ? { boxShadow: `0 0 0 2px ${firstOtherCollab.color}, 0 10px 28px rgba(0,0,0,0.09)` }
                     : {}),
                 }}
-                className={`absolute pointer-events-auto rounded-2xl bg-white transition-all cursor-grab active:cursor-grabbing ${
+                className={`absolute pointer-events-auto rounded-lg bg-white transition-all cursor-grab active:cursor-grabbing ${
                   node.isMaster
                     ? isSel
                       ? 'ring-2 ring-[#C8A35F] shadow-[0_14px_38px_rgba(200,163,95,0.28)]'
                       : 'ring-2 ring-[#C8A35F]/75 shadow-[0_10px_28px_rgba(200,163,95,0.18)]'
                     : isSel
-                      ? 'ring-2 ring-[#135B56] shadow-[0_14px_38px_rgba(19,91,86,0.18)]'
+                      ? 'ring-2 ring-[#2563EB] shadow-[0_14px_38px_rgba(19,91,86,0.18)]'
                       : 'ring-1 ring-black/[0.08] shadow-[0_6px_22px_rgba(26,29,28,0.07)] hover:ring-black/20'
                 }`}
               >
@@ -5076,7 +5076,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 {/* Draggable Card Header */}
                 <div
                   onPointerDown={startDragNode}
-                  className="px-3 py-2 border-b border-black/[0.06] flex items-center justify-between gap-2 cursor-move rounded-t-2xl bg-[#FAF9F6]"
+                  className="px-3 py-2 border-b border-black/[0.06] flex items-center justify-between gap-2 cursor-move rounded-t-2xl bg-[#F7F8FA]"
                 >
                   <div className="flex items-center gap-1.5 min-w-0">
                     <button
@@ -5089,7 +5089,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         );
                       }}
                       className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 cursor-pointer ${
-                        isSel ? 'bg-[#135B56] border-[#135B56] text-white' : 'border-black/20 bg-white'
+                        isSel ? 'bg-[#2563EB] border-[#2563EB] text-white' : 'border-black/20 bg-white'
                       }`}
                     >
                       {isSel && <Check className="w-2.5 h-2.5" />}
@@ -5099,10 +5099,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         node.isMaster
                           ? 'bg-[#FEF3C7] text-[#B45309]'
                           : node.type === 'artifact'
-                            ? 'bg-[#1A1D1C] text-[#F6EBD4]'
+                            ? 'bg-[#1D2129] text-[#F6EBD4]'
                             : node.type === 'dna'
-                              ? 'bg-[#135B56] text-white'
-                              : 'bg-[#E9F3F1] text-[#135B56]'
+                              ? 'bg-[#2563EB] text-white'
+                              : 'bg-[#EFF6FF] text-[#2563EB]'
                       }`}
                     >
                       {node.badge}
@@ -5120,7 +5120,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           seed: node.seed != null ? String(node.seed) : '',
                         });
                       }}
-                      className="text-[11.5px] font-semibold text-[#1A1D1C] hover:text-[#135B56] truncate text-left cursor-pointer"
+                      className="text-[11.5px] font-semibold text-[#1D2129] hover:text-[#2563EB] truncate text-left cursor-pointer"
                     >
                       {node.title}
                     </button>
@@ -5156,7 +5156,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         className={`px-1 py-0.5 rounded text-[9.5px] font-medium cursor-pointer transition-colors ${
                           node.inPublicZone || node.isMaster
                             ? 'bg-[#FEF3C7] text-[#B45309]'
-                            : 'text-[#8C877E] hover:bg-black/5 hover:text-[#135B56]'
+                            : 'text-[#86909C] hover:bg-black/5 hover:text-[#2563EB]'
                         }`}
                       >
                         {node.inPublicZone || node.isMaster ? '公共区' : '推公共'}
@@ -5171,7 +5171,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                             e.stopPropagation();
                             setLightboxImage({ src: node.imageUrl!, title: node.title });
                           }}
-                          className="p-1 rounded hover:bg-black/5 text-[#6E7370] cursor-pointer"
+                          className="p-1 rounded hover:bg-black/5 text-[#4E5969] cursor-pointer"
                         >
                           <Maximize2 className="w-3 h-3" />
                         </button>
@@ -5190,7 +5190,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                                 tags: [task.dynasty, task.category, node.badge].filter(Boolean).join('、'),
                               });
                             }}
-                            className="p-1 rounded hover:bg-black/5 text-[#B58E49] cursor-pointer"
+                            className="p-1 rounded hover:bg-black/5 text-[#2563EB] cursor-pointer"
                           >
                             <BookmarkPlus className="w-3 h-3" />
                           </button>
@@ -5223,8 +5223,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   <div className="p-3.5 space-y-3 text-xs">
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="font-bold text-[#1A1D1C] text-[13px]">{node.dna.artifactName}</div>
-                        <div className="text-[11px] text-[#7A7F7C] mt-0.5">{node.dna.dynasty} · {node.dna.silhouette}</div>
+                        <div className="font-bold text-[#1D2129] text-[13px]">{node.dna.artifactName}</div>
+                        <div className="text-[11px] text-[#64748B] mt-0.5">{node.dna.dynasty} · {node.dna.silhouette}</div>
                       </div>
                       <button
                         type="button"
@@ -5233,20 +5233,20 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           e.stopPropagation();
                           void handleAnalyzeArtifactDna();
                         }}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] text-[10.5px] font-semibold cursor-pointer shrink-0 disabled:opacity-50"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#2563EB] text-[10.5px] font-semibold cursor-pointer shrink-0 disabled:opacity-50"
                       >
                         {analyzingDna ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
-                        {node.dna.analyzedByAi ? '重析基因' : 'AI 深度识图'}
+                        {node.dna.analyzedByAi ? '重新识别' : '图像识别'}
                       </button>
                     </div>
 
-                    <p className="text-[11px] text-[#545956] leading-relaxed bg-[#FAF8F4] p-2 rounded-xl border border-black/[0.04]">
+                    <p className="text-[11px] text-[#4E5969] leading-relaxed bg-[#F7F8FA] p-2 rounded-md border border-black/[0.04]">
                       {node.dna.culturalStory}
                     </p>
 
                     {/* Toggleable Motif DNA Chips */}
                     <div>
-                      <div className="text-[10.5px] font-semibold text-[#6E7370] mb-1.5">
+                      <div className="text-[10.5px] font-semibold text-[#4E5969] mb-1.5">
                         核心纹样基因（点击开关，生图自动锚定）
                       </div>
                       <div className="flex flex-wrap gap-1">
@@ -5274,8 +5274,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                               }}
                               className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium cursor-pointer transition-all ${
                                 active
-                                  ? 'bg-[#135B56] text-white'
-                                  : 'bg-[#F3F2EE] text-[#7A7F7C] line-through'
+                                  ? 'bg-[#2563EB] text-white'
+                                  : 'bg-[#F3F2EE] text-[#64748B] line-through'
                               }`}
                             >
                               {m}
@@ -5317,7 +5317,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                               value={customMotifInput}
                               onChange={(e) => setCustomMotifInput(e.target.value)}
                               placeholder="+ 标注元素"
-                              className="w-20 focus:w-28 transition-all px-2 py-0.5 rounded-full border border-dashed border-black/20 text-[10px] outline-none focus:border-[#135B56] bg-white"
+                              className="w-20 focus:w-28 transition-all px-2 py-0.5 rounded-full border border-dashed border-black/20 text-[10px] outline-none focus:border-[#2563EB] bg-white"
                             />
                           </form>
                         )}
@@ -5329,7 +5329,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       {node.dna.colorPalette.map((c) => (
                         <span
                           key={`${c.name}-${c.hex}`}
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#FAF8F4] border border-black/[0.06] text-[10px] text-[#545956]"
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#F7F8FA] border border-black/[0.06] text-[10px] text-[#4E5969]"
                         >
                           <span className="w-2.5 h-2.5 rounded-full border border-black/15" style={{ backgroundColor: c.hex }} />
                           {c.name}
@@ -5339,9 +5339,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 
                     {/* 4 One-Click Cultural-Creative Direction Cards */}
                     <div className="pt-1 border-t border-black/[0.06] space-y-1.5">
-                      <div className="text-[10.5px] font-semibold text-[#135B56] flex items-center gap-1">
+                      <div className="text-[10.5px] font-semibold text-[#2563EB] flex items-center gap-1">
                         <Sparkles className="w-3 h-3" />
-                        点一下直接出高审美爆款成品（免写长提示词）
+                        快捷方案预设
                       </div>
                       {node.dna.proposals.map((prop: ArtifactProposal, idx: number) => (
                         <button
@@ -5366,19 +5366,19 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                               stageHint: 'concept',
                             });
                           }}
-                          className="w-full text-left p-2 rounded-xl border border-black/[0.08] hover:border-[#135B56] hover:bg-[#135B56]/[0.04] transition-all cursor-pointer group"
+                          className="w-full text-left p-2 rounded-md border border-black/[0.08] hover:border-[#2563EB] hover:bg-[#2563EB]/[0.04] transition-all cursor-pointer group"
                         >
                           <div className="flex items-center justify-between gap-1">
-                            <span className="font-semibold text-[#1A1D1C] group-hover:text-[#135B56] text-[11.5px]">
+                            <span className="font-semibold text-[#1D2129] group-hover:text-[#2563EB] text-[11.5px]">
                               {prop.name}
                             </span>
                             {prop.category && (
-                              <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-[#F4F3EF] text-[#545956] font-medium shrink-0">
+                              <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-[#F2F3F5] text-[#4E5969] font-medium shrink-0">
                                 {prop.category.split('/')[0].trim().slice(0, 8)}
                               </span>
                             )}
                           </div>
-                          <div className="text-[10.5px] text-[#6E7370] mt-0.5 line-clamp-2">{prop.hook}</div>
+                          <div className="text-[10.5px] text-[#4E5969] mt-0.5 line-clamp-2">{prop.hook}</div>
                         </button>
                       ))}
                     </div>
@@ -5389,14 +5389,14 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 {node.type === 'narrative' && (
                   <div className="p-3.5 text-xs space-y-2.5">
                     {node.loading ? (
-                      <div className="py-10 flex flex-col items-center gap-2 text-[#135B56]">
+                      <div className="py-10 flex flex-col items-center gap-2 text-[#2563EB]">
                         <Loader2 className="w-5 h-5 animate-spin" />
                         <span>{node.loadingText}</span>
                       </div>
                     ) : node.narrative ? (
                       <>
                         <div>
-                          <div className="text-[10px] font-semibold text-[#B58E49] uppercase">推荐雅致系列命名</div>
+                          <div className="text-[10px] font-semibold text-[#2563EB] uppercase">推荐雅致系列命名</div>
                           <div className="flex flex-wrap gap-1 mt-1">
                             {(node.narrative.seriesNames || []).map((nm) => (
                               <span key={nm} className="px-2 py-0.5 rounded-md bg-[#FAF3E3] text-[#7A571A] font-semibold text-[11px]">
@@ -5405,22 +5405,22 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                             ))}
                           </div>
                         </div>
-                        <div className="bg-[#FAF8F4] p-2.5 rounded-xl text-[11px] leading-relaxed text-[#3C403E]">
+                        <div className="bg-[#F7F8FA] p-2.5 rounded-md text-[11px] leading-relaxed text-[#3C403E]">
                           <strong>文物典故背书：</strong>{node.narrative.culturalOrigin}
                         </div>
-                        <div className="text-[11px] leading-relaxed text-[#545956]">
+                        <div className="text-[11px] leading-relaxed text-[#4E5969]">
                           <strong>当代转译：</strong>{node.narrative.designTranslation}
                         </div>
                         <div className="space-y-1">
                           {(node.narrative.sellingPoints || []).map((pt, i) => (
-                            <div key={i} className="text-[11px] text-[#135B56] flex items-start gap-1">
+                            <div key={i} className="text-[11px] text-[#2563EB] flex items-start gap-1">
                               <span>✦</span>
                               <span>{pt}</span>
                             </div>
                           ))}
                         </div>
                         {node.narrative.socialCopy && (
-                          <div className="p-2 rounded-lg bg-[#F4F3EF] text-[10.5px] text-[#545956] leading-relaxed">
+                          <div className="p-2 rounded-lg bg-[#F2F3F5] text-[10.5px] text-[#4E5969] leading-relaxed">
                             <strong>种草文案：</strong>{node.narrative.socialCopy}
                           </div>
                         )}
@@ -5441,7 +5441,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                                 e.stopPropagation();
                                 void handleSpawnNarrativeOrProofing('pitch', node.id);
                               }}
-                              className="px-3 py-1 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-[11px] font-medium cursor-pointer"
+                              className="px-3 py-1 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium cursor-pointer"
                             >
                               重新生成
                             </button>
@@ -5454,7 +5454,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                                 setNodes((prev) => prev.filter((x) => x.id !== node.id));
                                 setEdges((prev) => prev.filter((ed) => ed.from !== node.id && ed.to !== node.id));
                               }}
-                              className="px-2.5 py-1 rounded-lg bg-white border border-black/15 hover:border-[#B91C1C] hover:text-[#B91C1C] text-[#545956] text-[11px] cursor-pointer"
+                              className="px-2.5 py-1 rounded-lg bg-white border border-black/15 hover:border-[#B91C1C] hover:text-[#B91C1C] text-[#4E5969] text-[11px] cursor-pointer"
                             >
                               删除卡片
                             </button>
@@ -5469,13 +5469,13 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 {node.type === 'proofing' && (
                   <div className="p-3.5 text-xs space-y-2">
                     {node.loading ? (
-                      <div className="py-10 flex flex-col items-center gap-2 text-[#135B56]">
+                      <div className="py-10 flex flex-col items-center gap-2 text-[#2563EB]">
                         <Loader2 className="w-5 h-5 animate-spin" />
                         <span>{node.loadingText}</span>
                       </div>
                     ) : node.proofing ? (
                       <>
-                        <div className="font-bold text-[#1A1D1C] text-[12.5px]">{node.proofing.title}</div>
+                        <div className="font-bold text-[#1D2129] text-[12.5px]">{node.proofing.title}</div>
                         <div className="space-y-1.5 text-[11px] text-[#4C514E]">
                           <div><strong>参考尺寸：</strong>{node.proofing.dimensions}</div>
                           <div><strong>材质标准：</strong>{node.proofing.materialSpec}</div>
@@ -5484,9 +5484,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           <div><strong>包装刀模：</strong>{node.proofing.packagingSpec}</div>
                         </div>
                         <div className="pt-1.5 border-t border-black/[0.06] space-y-1">
-                          <div className="text-[10.5px] font-semibold text-[#135B56]">首样验收核查清单：</div>
+                          <div className="text-[10.5px] font-semibold text-[#2563EB]">首样验收核查清单：</div>
                           {(node.proofing.qcChecklist || []).map((item, i) => (
-                            <div key={i} className="text-[10.5px] text-[#545956]">☐ {item}</div>
+                            <div key={i} className="text-[10.5px] text-[#4E5969]">☐ {item}</div>
                           ))}
                         </div>
                         <div className="text-[10px] text-[#B45309] bg-[#FEF3C7]/60 px-2 py-1 rounded">
@@ -5499,7 +5499,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                               e.stopPropagation();
                               setDimensionModalNode(masterNode || artifactNode || null);
                             }}
-                            className="w-full mt-1 py-1.5 px-2.5 rounded-lg bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                            className="w-full mt-1 py-1.5 px-2.5 rounded-lg bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#2563EB] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                           >
                             <Ruler className="w-3.5 h-3.5" />
                             输入长宽高生成工程尺寸标注图
@@ -5522,7 +5522,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                                 e.stopPropagation();
                                 void handleSpawnNarrativeOrProofing('proofing', node.id);
                               }}
-                              className="px-3 py-1 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-[11px] font-medium cursor-pointer"
+                              className="px-3 py-1 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium cursor-pointer"
                             >
                               重新生成
                             </button>
@@ -5535,7 +5535,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                                 setNodes((prev) => prev.filter((x) => x.id !== node.id));
                                 setEdges((prev) => prev.filter((ed) => ed.from !== node.id && ed.to !== node.id));
                               }}
-                              className="px-2.5 py-1 rounded-lg bg-white border border-black/15 hover:border-[#B91C1C] hover:text-[#B91C1C] text-[#545956] text-[11px] cursor-pointer"
+                              className="px-2.5 py-1 rounded-lg bg-white border border-black/15 hover:border-[#B91C1C] hover:text-[#B91C1C] text-[#4E5969] text-[11px] cursor-pointer"
                             >
                               删除卡片
                             </button>
@@ -5568,10 +5568,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           setPointEditModal({ node });
                         }
                       }}
-                      className="relative w-full aspect-square rounded-xl overflow-hidden bg-[#ECEAE4] flex items-center justify-center"
+                      className="relative w-full aspect-square rounded-md overflow-hidden bg-[#EBEDF0] flex items-center justify-center"
                     >
                       {node.loading ? (
-                        <div className="flex flex-col items-center gap-2 text-[#135B56] px-4 text-center">
+                        <div className="flex flex-col items-center gap-2 text-[#2563EB] px-4 text-center">
                           <Loader2 className="w-6 h-6 animate-spin" />
                           <span className="text-xs font-medium">{node.loadingText || 'AI 正在生成中...'}</span>
                         </div>
@@ -5652,7 +5652,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                                       fixedPos: { x: node.x, y: node.y },
                                     });
                                   }}
-                                  className="px-2.5 py-1 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-[11px] font-medium cursor-pointer"
+                                  className="px-2.5 py-1 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-medium cursor-pointer"
                                 >
                                   {(retryReasonsByNode[node.id] || []).length > 0 ? '按修正约束重试' : '重试'}
                                 </button>
@@ -5667,7 +5667,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                                   setEdges((prev) => prev.filter((ed) => ed.from !== node.id && ed.to !== node.id));
                                   setSelectedIds((prev) => prev.filter((id) => id !== node.id));
                                 }}
-                                className="px-2.5 py-1 rounded-lg bg-white border border-black/15 hover:border-[#B91C1C] hover:text-[#B91C1C] text-[#545956] text-[11px] font-medium cursor-pointer"
+                                className="px-2.5 py-1 rounded-lg bg-white border border-black/15 hover:border-[#B91C1C] hover:text-[#B91C1C] text-[#4E5969] text-[11px] font-medium cursor-pointer"
                               >
                                 删除卡片
                               </button>
@@ -5691,15 +5691,15 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                             href={node.videoUrl}
                             download={`${node.title}.mp4`}
                             onClick={(e) => e.stopPropagation()}
-                            className="absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-black/65 hover:bg-[#135B56] text-white text-[10px] font-medium backdrop-blur-xs"
+                            className="absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-black/65 hover:bg-[#2563EB] text-white text-[10px] font-medium backdrop-blur-xs"
                           >
                             <Download className="w-3 h-3" /> 下载短片
                           </a>
                         </div>
                       ) : node.svgUrl || node.imageUrl ? (
                         brokenImgNodes[node.id] ? (
-                          <div className="w-full h-full flex flex-col items-center justify-center gap-2 p-4 text-center bg-[#FAF8F4]">
-                            <span className="text-xs font-medium text-[#7A756D]">图片暂未加载成功</span>
+                          <div className="w-full h-full flex flex-col items-center justify-center gap-2 p-4 text-center bg-[#F7F8FA]">
+                            <span className="text-xs font-medium text-[#64748B]">图片暂未加载成功</span>
                             <button
                               type="button"
                               onClick={(e) => {
@@ -5710,7 +5710,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                                   return next;
                                 });
                               }}
-                              className="px-2.5 py-1 rounded-lg bg-white border border-black/12 text-[11px] text-[#135B56] font-medium hover:border-[#135B56] cursor-pointer"
+                              className="px-2.5 py-1 rounded-lg bg-white border border-black/12 text-[11px] text-[#2563EB] font-medium hover:border-[#2563EB] cursor-pointer"
                             >
                               重新加载
                             </button>
@@ -5758,14 +5758,14 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       {node.svgUrl && (
                         <span
                           title={`真实闭合 SVG 矢量图（${node.svgPathCount ?? 0} 条路径 / ${node.svgAnchorCount ?? 0} 锚点），可直接导入 Illustrator 编辑`}
-                          className="absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#135B56]/92 text-white text-[9.5px] font-semibold shadow-sm backdrop-blur-xs"
+                          className="absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2563EB]/92 text-white text-[9.5px] font-semibold shadow-sm backdrop-blur-xs"
                         >
                           SVG 矢量
                         </span>
                       )}
 
                       {node.isFinalApproved && (
-                        <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#135B56] text-white text-[10px] font-semibold shadow-sm">
+                        <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2563EB] text-white text-[10px] font-semibold shadow-sm">
                           <CheckCircle2 className="w-3 h-3" />
                           终审定稿
                         </span>
@@ -5774,8 +5774,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 
                     {/* Footer quick tags on image card */}
                     {node.imageUrl && !node.loading && (
-                      <div className="mt-2 px-1 flex items-center justify-between gap-1 text-[10.5px] text-[#7A7F7C]">
-                        <span className="truncate">{node.modelLabel || '已锚定原图基因'}</span>
+                      <div className="mt-2 px-1 flex items-center justify-between gap-1 text-[10.5px] text-[#64748B]">
+                        <span className="truncate">{node.modelLabel || '已关联参考原图'}</span>
                         <div className="flex items-center gap-1.5 shrink-0">
                           {node.beforeUrl && (
                             <button
@@ -5787,7 +5787,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                                   right: node,
                                 });
                               }}
-                              className="hover:text-[#135B56] font-medium cursor-pointer"
+                              className="hover:text-[#2563EB] font-medium cursor-pointer"
                             >
                               对照
                             </button>
@@ -5800,7 +5800,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                                 e.stopPropagation();
                                 setLineartModalNode(node);
                               }}
-                              className="text-[#135B56] hover:underline font-semibold cursor-pointer"
+                              className="text-[#2563EB] hover:underline font-semibold cursor-pointer"
                             >
                               导出线稿
                             </button>
@@ -5811,7 +5811,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                               download={`${(node.title || '白描线稿').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 24)}.svg`}
                               onClick={(e) => e.stopPropagation()}
                               title="直接下载闭合矢量 .SVG 文件（可直接导入 Illustrator 编辑路径）"
-                              className="text-[#135B56] hover:underline font-semibold cursor-pointer"
+                              className="text-[#2563EB] hover:underline font-semibold cursor-pointer"
                             >
                               SVG
                             </a>
@@ -5830,7 +5830,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                                 e.stopPropagation();
                                 setDimensionModalNode(node);
                               }}
-                              className="text-[#135B56] hover:underline font-semibold cursor-pointer"
+                              className="text-[#2563EB] hover:underline font-semibold cursor-pointer"
                             >
                               尺寸标注
                             </button>
@@ -5842,7 +5842,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                               e.stopPropagation();
                               void handleDownloadOriginalImage(node);
                             }}
-                            className="hover:text-[#135B56] font-medium cursor-pointer"
+                            className="hover:text-[#2563EB] font-medium cursor-pointer"
                           >
                             原图
                           </button>
@@ -5852,7 +5852,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                               e.stopPropagation();
                               void handleQuickExportPsd(node);
                             }}
-                            className="hover:text-[#135B56] font-medium cursor-pointer"
+                            className="hover:text-[#2563EB] font-medium cursor-pointer"
                           >
                             PSD
                           </button>
@@ -5932,7 +5932,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         {selectedNodes.length > 0 && (
           <div
             data-canvas-ui="true"
-            className="absolute bottom-[68px] left-1/2 -translate-x-1/2 z-30 w-max max-w-[calc(100%-24px)] flex items-center gap-1 px-2 py-1.5 rounded-2xl bg-[#1A1D1C]/95 text-white shadow-[0_14px_38px_rgba(0,0,0,0.28)] backdrop-blur-md border border-white/10"
+            className="absolute bottom-[68px] left-1/2 -translate-x-1/2 z-30 w-max max-w-[calc(100%-24px)] flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#1D2129]/95 text-white shadow-[0_14px_38px_rgba(0,0,0,0.28)] backdrop-blur-md border border-white/10"
           >
             {selectedNodes.length >= 2 ? (
               /* MULTI-SELECT ACTION BAR */
@@ -5941,7 +5941,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 <button
                   type="button"
                   onClick={() => void handleMultiCardFusion()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#135B56] hover:bg-[#19726C] text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#2563EB] hover:bg-[#19726C] text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Wand2 className="w-3.5 h-3.5" />
                   跨图混搭融图
@@ -5949,7 +5949,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 <button
                   type="button"
                   onClick={() => void handleSpawnNarrativeOrProofing('pitch')}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md hover:bg-white/10 text-xs cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-[#FBBF24]" />
                   AI 文化叙事
@@ -5957,10 +5957,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 <button
                   type="button"
                   onClick={handleExportProposalBoard}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md hover:bg-white/10 text-xs cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <FileText className="w-3.5 h-3.5" />
-                  生成馆长提案板
+                  生成项目提案板
                 </button>
                 {selectedNodes.filter((n) => n.imageUrl).length >= 2 && (
                     <button
@@ -5973,7 +5973,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           setCompareModalPair({ left: imgs[0], right: imgs[1] });
                         }
                       }}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer whitespace-nowrap shrink-0"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md hover:bg-white/10 text-xs cursor-pointer whitespace-nowrap shrink-0"
                     >
                       <Columns2 className="w-3.5 h-3.5" />
                       {selectedNodes.filter((n) => n.imageUrl).length >= 3
@@ -5984,7 +5984,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 <button
                   type="button"
                   onClick={() => handleTidySelectedOrAll(true)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md hover:bg-white/10 text-xs cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <LayoutGrid className="w-3.5 h-3.5" />
                   对齐
@@ -5997,7 +5997,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   type="button"
                   onClick={() => void handleExplodeSeriesMatrix(primarySelected)}
                   title="一器生万物：一键裂变出同一视觉基因的茶具/冰箱贴/丝巾/礼盒整套系列"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#135B56] hover:bg-[#19726C] text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#2563EB] hover:bg-[#19726C] text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-[#FBBF24]" />
                   裂变全系列
@@ -6008,20 +6008,20 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   <button
                     type="button"
                     onClick={() => setOpenMenu((m) => (m === 'pattern' ? 'none' : 'pattern'))}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md hover:bg-white/10 text-xs cursor-pointer whitespace-nowrap"
                   >
                     <Grid className="w-3.5 h-3.5 text-[#5EEAD4]" />
                     纹样 / 线稿
                   </button>
                   {openMenu === 'pattern' && (
-                    <div className="absolute bottom-full mb-2.5 left-0 z-50 w-[268px] rounded-2xl bg-white text-[#1A1D1C] shadow-2xl border border-black/10 p-1.5 space-y-1">
+                    <div className="absolute bottom-full mb-2.5 left-0 z-50 w-[268px] rounded-lg bg-white text-[#1D2129] shadow-2xl border border-black/10 p-1.5 space-y-1">
                       <button
                         type="button"
                         onClick={() => void handleExtractLineartOrPattern(primarySelected, 'lineart', 'vector')}
-                        className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#F4F3EF] cursor-pointer"
+                        className="w-full text-left px-3 py-2 rounded-md hover:bg-[#F2F3F5] cursor-pointer"
                       >
                         <div className="text-xs font-semibold">AI 提取白描线稿（自动转 SVG）</div>
-                        <div className="text-[10px] text-[#7A7F7C]">直连专用描线接口，出图自动矢量渲染于画布</div>
+                        <div className="text-[10px] text-[#64748B]">直连专用描线接口，出图自动矢量渲染于画布</div>
                       </button>
                       <div className="grid grid-cols-3 gap-1 px-2 pb-1">
                         {(
@@ -6035,7 +6035,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                             key={st.id}
                             type="button"
                             onClick={() => void handleExtractLineartOrPattern(primarySelected, 'lineart', st.id)}
-                            className="py-1 rounded-lg bg-[#FAF8F4] hover:bg-[#E9F3F1] hover:text-[#135B56] border border-black/[0.06] text-[10px] font-medium cursor-pointer"
+                            className="py-1 rounded-lg bg-[#F7F8FA] hover:bg-[#EFF6FF] hover:text-[#2563EB] border border-black/[0.06] text-[10px] font-medium cursor-pointer"
                           >
                             {st.label}
                           </button>
@@ -6047,7 +6047,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           setOpenMenu('none');
                           setLineartModalNode(primarySelected);
                         }}
-                        className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#E9F3F1] text-[#135B56] cursor-pointer"
+                        className="w-full text-left px-3 py-2 rounded-md hover:bg-[#EFF6FF] text-[#2563EB] cursor-pointer"
                       >
                         <div className="text-xs font-semibold flex items-center gap-1">
                           <PenTool className="w-3 h-3 shrink-0" />
@@ -6057,7 +6057,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                               : '打开线稿精修工坊（自动轮廓提线）'}
                           </span>
                         </div>
-                        <div className="text-[10px] text-[#545956]">
+                        <div className="text-[10px] text-[#4E5969]">
                           {primarySelected.role === 'lineart'
                             ? '去灰底噪点 · 适配 Procreate/PS 铺色与 AI 工艺制版'
                             : '彩图将自动边缘提线；如需精细工笔建议先点上方 AI 提线稿'}
@@ -6066,10 +6066,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       <button
                         type="button"
                         onClick={() => void handleExtractLineartOrPattern(primarySelected, 'pattern')}
-                        className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#F4F3EF] cursor-pointer"
+                        className="w-full text-left px-3 py-2 rounded-md hover:bg-[#F2F3F5] cursor-pointer"
                       >
                         <div className="text-xs font-semibold">AI 扒取平面纹样 + 四方样机</div>
-                        <div className="text-[10px] text-[#7A7F7C]">拉平花纹，实时贴丝巾/礼盒/杯身</div>
+                        <div className="text-[10px] text-[#64748B]">拉平花纹，实时贴丝巾/礼盒/杯身</div>
                       </button>
                       <button
                         type="button"
@@ -6077,10 +6077,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           setOpenMenu('none');
                           setPatternModalNode(primarySelected);
                         }}
-                        className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#F4F3EF] cursor-pointer"
+                        className="w-full text-left px-3 py-2 rounded-md hover:bg-[#F2F3F5] cursor-pointer"
                       >
                         <div className="text-xs font-semibold">直接用此图做四方连续样机</div>
-                        <div className="text-[10px] text-[#7A7F7C]">本地秒出丝巾/茶杯/帆布袋/手机壳</div>
+                        <div className="text-[10px] text-[#64748B]">本地秒出丝巾/茶杯/帆布袋/手机壳</div>
                       </button>
                     </div>
                   )}
@@ -6091,13 +6091,13 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   <button
                     type="button"
                     onClick={() => setOpenMenu((m) => (m === 'material' ? 'none' : 'material'))}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md hover:bg-white/10 text-xs cursor-pointer whitespace-nowrap"
                   >
                     <Palette className="w-3.5 h-3.5 text-[#FCD34D]" />
                     材质试衣间
                   </button>
                   {openMenu === 'material' && (
-                    <div className="absolute bottom-full mb-2.5 left-0 z-50 w-[290px] rounded-2xl bg-white text-[#1A1D1C] shadow-2xl border border-black/10 p-3 space-y-2.5">
+                    <div className="absolute bottom-full mb-2.5 left-0 z-50 w-[290px] rounded-lg bg-white text-[#1D2129] shadow-2xl border border-black/10 p-3 space-y-2.5">
                       <div className="text-xs font-bold">锁死当前器型，同屏试穿多种工艺材质</div>
                       <div className="grid grid-cols-2 gap-1.5">
                         {CRAFT_MATERIALS.map((mat) => {
@@ -6111,15 +6111,15 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                                   prev.includes(mat.id) ? prev.filter((x) => x !== mat.id) : [...prev, mat.id].slice(0, 4)
                                 )
                               }
-                              className={`p-2 rounded-xl border text-left cursor-pointer transition-all ${
-                                checked ? 'border-[#135B56] bg-[#135B56]/[0.06]' : 'border-black/10 hover:border-black/25'
+                              className={`p-2 rounded-md border text-left cursor-pointer transition-all ${
+                                checked ? 'border-[#2563EB] bg-[#2563EB]/[0.06]' : 'border-black/10 hover:border-black/25'
                               }`}
                             >
                               <div className="flex items-center gap-1.5">
                                 <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: mat.swatch }} />
                                 <span className="text-[11px] font-semibold truncate">{mat.name}</span>
                               </div>
-                              <div className="text-[9.5px] text-[#868B87] mt-0.5">{mat.tier}</div>
+                              <div className="text-[9.5px] text-[#86909C] mt-0.5">{mat.tier}</div>
                             </button>
                           );
                         })}
@@ -6128,12 +6128,12 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         type="button"
                         disabled={pickedMaterials.length === 0}
                         onClick={() => void handleRunMaterialFitting(primarySelected)}
-                        className="w-full py-2 rounded-xl bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold cursor-pointer disabled:opacity-45"
+                        className="w-full py-2 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer disabled:opacity-45"
                       >
                         一键试穿所选 {pickedMaterials.length} 种材质
                       </button>
                       <div className="pt-2 border-t border-black/[0.07] space-y-1.5">
-                        <div className="text-[10.5px] font-semibold text-[#545956]">一键颜色替换（锁死造型与材质）</div>
+                        <div className="text-[10.5px] font-semibold text-[#4E5969]">一键颜色替换（锁死造型与材质）</div>
                         <div className="flex flex-wrap gap-1.5">
                           {[
                             { name: '天青釉', hex: '#7FA9A0' },
@@ -6159,7 +6159,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                                   stageHint: 'deepen',
                                 });
                               }}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-black/10 hover:border-[#135B56] text-[10px] cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-black/10 hover:border-[#2563EB] text-[10px] cursor-pointer"
                             >
                               <span className="w-2.5 h-2.5 rounded-full border border-black/15" style={{ backgroundColor: c.hex }} />
                               {c.name}
@@ -6191,9 +6191,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                             value={customColorInput}
                             onChange={(e) => setCustomColorInput(e.target.value)}
                             placeholder="自定义颜色/色号（如 豆绿）"
-                            className="flex-1 px-2 py-1 rounded-lg border border-black/12 text-[10.5px] outline-none focus:border-[#135B56]"
+                            className="flex-1 px-2 py-1 rounded-lg border border-black/12 text-[10.5px] outline-none focus:border-[#2563EB]"
                           />
-                          <button type="submit" className="px-2 py-1 rounded-lg bg-[#E9F3F1] text-[#135B56] text-[10.5px] font-semibold cursor-pointer">
+                          <button type="submit" className="px-2 py-1 rounded-lg bg-[#EFF6FF] text-[#2563EB] text-[10.5px] font-semibold cursor-pointer">
                             换色
                           </button>
                         </form>
@@ -6212,7 +6212,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     }
                     setPointEditModal({ node: primarySelected });
                   }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md hover:bg-white/10 text-xs cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Target className="w-3.5 h-3.5 text-[#93C5FD]" />
                   指哪改哪
@@ -6223,25 +6223,25 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   <button
                     type="button"
                     onClick={() => setOpenMenu((m) => (m === 'scene_land' ? 'none' : 'scene_land'))}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-xs cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md hover:bg-white/10 text-xs cursor-pointer whitespace-nowrap"
                   >
                     <Package className="w-3.5 h-3.5 text-[#FDBA74]" />
                     展陈与落地
                   </button>
                   {openMenu === 'scene_land' && (
-                    <div className="absolute bottom-full mb-2.5 right-0 z-50 w-[245px] rounded-2xl bg-white text-[#1A1D1C] shadow-2xl border border-black/10 p-1.5 space-y-0.5">
+                    <div className="absolute bottom-full mb-2.5 right-0 z-50 w-[245px] rounded-lg bg-white text-[#1D2129] shadow-2xl border border-black/10 p-1.5 space-y-0.5">
                       <div className="px-2.5 py-1 text-[10px] font-semibold text-[#9CA3AF]">卖相展示与氛围实拍</div>
                       <button
                         type="button"
                         onClick={() => void handleSpawnDerivedView(primarySelected, 'exhibition')}
-                        className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
+                        className="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[#F2F3F5] text-xs cursor-pointer"
                       >
-                        🏛️ 放进博物馆展柜 / 茶席氛围
+                        放进博物馆展柜 / 茶席氛围
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleSpawnDerivedView(primarySelected, 'model_wear')}
-                        className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
+                        className="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[#F2F3F5] text-xs cursor-pointer"
                       >
                         ✨ 模特佩戴 / 手持实拍种草图
                       </button>
@@ -6250,9 +6250,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       <button
                         type="button"
                         onClick={() => void handleSpawnDerivedView(primarySelected, 'multiview')}
-                        className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
+                        className="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[#F2F3F5] text-xs cursor-pointer"
                       >
-                        📐 同源多视角三视图（2×2 合集）
+                        同源多视角三视图（2×2 合集）
                       </button>
                       <div className="grid grid-cols-4 gap-1 px-1.5 py-0.5">
                         {(
@@ -6267,7 +6267,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                             key={v.k}
                             type="button"
                             onClick={() => void handleSpawnDerivedView(primarySelected, v.k)}
-                            className="py-1 rounded-lg bg-[#FAF8F4] hover:bg-[#E9F3F1] hover:text-[#135B56] border border-black/[0.06] text-[10.5px] font-medium cursor-pointer"
+                            className="py-1 rounded-lg bg-[#F7F8FA] hover:bg-[#EFF6FF] hover:text-[#2563EB] border border-black/[0.06] text-[10.5px] font-medium cursor-pointer"
                           >
                             {v.label}
                           </button>
@@ -6276,30 +6276,30 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       <button
                         type="button"
                         onClick={() => void handleSpawnDerivedView(primarySelected, 'exploded')}
-                        className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
+                        className="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[#F2F3F5] text-xs cursor-pointer"
                       >
-                        🧩 结构拆分爆炸图
+                        结构拆分爆炸图
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleSpawnDerivedView(primarySelected, 'components')}
-                        className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
+                        className="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[#F2F3F5] text-xs cursor-pointer"
                       >
-                        🔩 独立组件单件图（平铺清点）
+                        独立组件单件图（平铺清点）
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleSpawnDerivedView(primarySelected, 'upscale')}
-                        className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
+                        className="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[#F2F3F5] text-xs cursor-pointer"
                       >
-                        🔍 细节放大 / 超清肌理修复
+                        细节放大 / 超清肌理修复
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleSpawnDerivedView(primarySelected, 'packaging')}
-                        className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
+                        className="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[#F2F3F5] text-xs cursor-pointer"
                       >
-                        🎁 配套特种纸烫金礼盒
+                        配套特种纸烫金礼盒
                       </button>
                       <button
                         type="button"
@@ -6307,7 +6307,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           setOpenMenu('none');
                           setDimensionModalNode(primarySelected);
                         }}
-                        className="w-full text-left px-2.5 py-1.5 rounded-xl bg-[#E9F3F1]/75 hover:bg-[#E9F3F1] text-[#135B56] font-semibold text-xs cursor-pointer flex items-center gap-1.5"
+                        className="w-full text-left px-2.5 py-1.5 rounded-md bg-[#EFF6FF]/75 hover:bg-[#EFF6FF] text-[#2563EB] font-semibold text-xs cursor-pointer flex items-center gap-1.5"
                       >
                         <Ruler className="w-3.5 h-3.5 shrink-0" />
                         尺寸标注打样图（输入长×宽×高）
@@ -6315,9 +6315,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       <button
                         type="button"
                         onClick={() => void handleSpawnNarrativeOrProofing('proofing')}
-                        className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
+                        className="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[#F2F3F5] text-xs cursor-pointer"
                       >
-                        📋 AI 起草工厂打样工艺单
+                        AI 起草工厂打样工艺单
                       </button>
                       <button
                         type="button"
@@ -6326,9 +6326,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           sampleTargetNodeRef.current = primarySelected;
                           sampleUploadInputRef.current?.click();
                         }}
-                        className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#F4F3EF] text-xs cursor-pointer"
+                        className="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[#F2F3F5] text-xs cursor-pointer"
                       >
-                        📷 上传工厂首样与定稿并排验收
+                        上传工厂首样与定稿并排验收
                       </button>
                       <div className="my-1 border-t border-black/[0.06]" />
                       <button
@@ -6337,7 +6337,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           setOpenMenu('none');
                           setLayoutModalNode(primarySelected);
                         }}
-                        className="w-full text-left px-2.5 py-1.5 rounded-xl hover:bg-[#E9F3F1] text-[#135B56] font-semibold text-xs cursor-pointer flex items-center gap-1.5"
+                        className="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[#EFF6FF] text-[#2563EB] font-semibold text-xs cursor-pointer flex items-center gap-1.5"
                       >
                         <LayoutTemplate className="w-3.5 h-3.5" />
                         精修排版画布（去白底/真分层PSD）
@@ -6351,7 +6351,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                             setOpenMenu('none');
                             setStudioModal('typography');
                           }}
-                          className="flex flex-col items-center gap-1 py-2 px-1 rounded-xl hover:bg-[#F4F3EF] text-[10.5px] font-medium text-[#1A1D1C] cursor-pointer"
+                          className="flex flex-col items-center gap-1 py-2 px-1 rounded-md hover:bg-[#F2F3F5] text-[10.5px] font-medium text-[#1D2129] cursor-pointer"
                         >
                           <Type className="w-3.5 h-3.5 text-[#6E49B8]" />
                           国风艺术字
@@ -6362,7 +6362,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                             setOpenMenu('none');
                             setStudioModal('3d');
                           }}
-                          className="flex flex-col items-center gap-1 py-2 px-1 rounded-xl hover:bg-[#F4F3EF] text-[10.5px] font-medium text-[#1A1D1C] cursor-pointer"
+                          className="flex flex-col items-center gap-1 py-2 px-1 rounded-md hover:bg-[#F2F3F5] text-[10.5px] font-medium text-[#1D2129] cursor-pointer"
                         >
                           <Box className="w-3.5 h-3.5 text-[#8E6D3B]" />
                           3D 预演
@@ -6373,7 +6373,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                             setOpenMenu('none');
                             setStudioModal('video');
                           }}
-                          className="flex flex-col items-center gap-1 py-2 px-1 rounded-xl hover:bg-[#F4F3EF] text-[10.5px] font-medium text-[#1A1D1C] cursor-pointer"
+                          className="flex flex-col items-center gap-1 py-2 px-1 rounded-md hover:bg-[#F2F3F5] text-[10.5px] font-medium text-[#1D2129] cursor-pointer"
                         >
                           <Film className="w-3.5 h-3.5 text-[#5D45A0]" />
                           图生短视频
@@ -6425,7 +6425,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     onNotify(`已锚定「${primarySelected.title}」为主基准并更新产品特征档案（点左上角「特征档案已锁」可微调 7 项约束）`);
                   }}
                   title="锁定为视觉主基准"
-                  className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-xs cursor-pointer whitespace-nowrap shrink-0 ${
                     primarySelected.isMaster ? 'bg-[#C8A35F]/25 text-[#FCD34D]' : 'hover:bg-white/10'
                   }`}
                 >
@@ -6437,7 +6437,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   type="button"
                   onClick={() => setPinMode((v) => !v)}
                   title="Figma 式在图片具体位置扎钉留批注"
-                  className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-xs cursor-pointer whitespace-nowrap shrink-0 ${
                     pinMode ? 'bg-[#F59E0B] text-white' : 'hover:bg-white/10'
                   }`}
                 >
@@ -6454,10 +6454,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           data-canvas-ui="true"
           className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[min(740px,calc(100%-32px))]"
         >
-          <div className="bg-white/95 backdrop-blur-md rounded-2xl shadow-[0_12px_36px_rgba(26,29,28,0.14)] border border-black/[0.09] px-3 py-2 flex items-center gap-2">
+          <div className="bg-white/95 backdrop-blur-md rounded-lg shadow-[0_12px_36px_rgba(26,29,28,0.14)] border border-black/[0.09] px-3 py-2 flex items-center gap-2">
             {/* Selected Anchor Chip */}
-            <div className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-xl bg-[#FAF8F4] border border-black/[0.07] text-[11px] text-[#545956] shrink-0 max-w-[190px]">
-              <ShieldCheck className="w-3.5 h-3.5 text-[#135B56] shrink-0" />
+            <div className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-md bg-[#F7F8FA] border border-black/[0.07] text-[11px] text-[#4E5969] shrink-0 max-w-[190px]">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
               <span className="truncate">
                 {selectedNodes.length >= 2
                   ? `混搭 ${selectedNodes.length} 张图`
@@ -6483,7 +6483,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     ? '输入混搭想法（如：取图1的龙纹配色，融合图2的极简杯型结构）...'
                     : '说大白话即可创作（如：把这件文物做成馆藏立体冰箱贴 / 写一份馆长汇报命名文案）...'
               }
-              className="flex-1 bg-transparent text-xs sm:text-[13px] text-[#1A1D1C] placeholder:text-[#9CA3AF] outline-none disabled:cursor-not-allowed disabled:opacity-70"
+              className="flex-1 bg-transparent text-xs sm:text-[13px] text-[#1D2129] placeholder:text-[#9CA3AF] outline-none disabled:cursor-not-allowed disabled:opacity-70"
             />
 
             <button
@@ -6491,7 +6491,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               disabled={!commandInput.trim() || isCommandRunning || reviewOnlyMode}
               onClick={() => void handleRunOrchestrate()}
               title="调用统一 AI 编排引擎（/api/ai/orchestrate），自动判断并执行线稿/概念/三视图/全套/工艺单"
-              className="hidden sm:inline-flex items-center gap-1 px-2.5 h-8 rounded-xl bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] text-[11px] font-semibold shrink-0 cursor-pointer disabled:opacity-40 transition-colors"
+              className="hidden sm:inline-flex items-center gap-1 px-2.5 h-8 rounded-md bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#2563EB] text-[11px] font-semibold shrink-0 cursor-pointer disabled:opacity-40 transition-colors"
             >
               <GitBranch className="w-3.5 h-3.5" />
               智能编排
@@ -6501,7 +6501,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               type="button"
               disabled={!commandInput.trim() || isCommandRunning}
               onClick={() => void handleRunFreeformCommand()}
-              className="w-8 h-8 rounded-xl bg-[#135B56] hover:bg-[#0F4945] text-white flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40 transition-colors"
+              className="w-8 h-8 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40 transition-colors"
             >
               {isCommandRunning ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowUp className="w-4 h-4" />}
             </button>
@@ -6517,16 +6517,16 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               width: marqueeBox.w,
               height: marqueeBox.h,
             }}
-            className="absolute z-30 pointer-events-none border-2 border-[#135B56] bg-[#135B56]/10 rounded-lg"
+            className="absolute z-30 pointer-events-none border-2 border-[#2563EB] bg-[#2563EB]/10 rounded-lg"
           />
         )}
 
         {/* Drag-over local image file overlay */}
         {isDragOverFile && (
-          <div className="absolute inset-0 z-40 bg-[#135B56]/12 border-2 border-dashed border-[#135B56] flex items-center justify-center pointer-events-none">
-            <div className="px-6 py-4 rounded-2xl bg-white shadow-xl flex items-center gap-3 text-sm font-semibold text-[#135B56]">
+          <div className="absolute inset-0 z-40 bg-[#2563EB]/12 border-2 border-dashed border-[#2563EB] flex items-center justify-center pointer-events-none">
+            <div className="px-6 py-4 rounded-lg bg-white shadow-xl flex items-center gap-3 text-sm font-semibold text-[#2563EB]">
               <Upload className="w-5 h-5" />
-              松手将文物图 / 爆款参考图 / 工厂实物图直接放入自由画布
+              松手将文物原图 / 参考图 / 工厂实物照直接放入自由画布
             </div>
           </div>
         )}
@@ -6535,9 +6535,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       {/* ==================== POPOVER: CREATE NEW REVIEW PIN ==================== */}
       {pendingPinDraft && (
         <div className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4">
-          <div className="w-full max-w-[380px] bg-white rounded-2xl shadow-2xl border border-black/10 p-4 space-y-3">
+          <div className="w-full max-w-[380px] bg-white rounded-lg shadow-2xl border border-black/10 p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#1A1D1C] flex items-center gap-1.5">
+              <span className="text-xs font-bold text-[#1D2129] flex items-center gap-1.5">
                 <MapPin className="w-4 h-4 text-[#F59E0B]" />
                 添加「{pinStage}」图钉批注
               </span>
@@ -6555,11 +6555,11 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               value={pendingPinDraft.content}
               onChange={(e) => setPendingPinDraft({ ...pendingPinDraft, content: e.target.value })}
               placeholder="写下此处修改建议（例如：此处龙纹鳞片再清晰些，釉色偏冷建议调暖）..."
-              className="w-full p-2.5 rounded-xl border border-black/15 text-xs outline-none focus:border-[#135B56]"
+              className="w-full p-2.5 rounded-md border border-black/15 text-xs outline-none focus:border-[#2563EB]"
             />
             <div className="space-y-1.5 pt-0.5">
               <div className="flex items-center justify-between text-[11px]">
-                <span className="font-medium text-[#545956] inline-flex items-center gap-1">
+                <span className="font-medium text-[#4E5969] inline-flex items-center gap-1">
                   <Clock className="w-3 h-3 text-[#D97706]" />
                   修改截止时间（将弹出提醒通知设计师）
                 </span>
@@ -6573,8 +6573,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         (pendingPinDraft.priority || '普通') === p
                           ? p === '高'
                             ? 'bg-[#B91C1C] text-white border-[#B91C1C]'
-                            : 'bg-[#135B56] text-white border-[#135B56]'
-                          : 'bg-[#FAF8F4] text-[#545956] border-black/10'
+                            : 'bg-[#2563EB] text-white border-[#2563EB]'
+                          : 'bg-[#F7F8FA] text-[#4E5969] border-black/10'
                       }`}
                     >
                       {p === '高' ? '加急' : '普通'}
@@ -6596,7 +6596,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     className={`px-2 py-1 rounded-lg text-[10.5px] border cursor-pointer ${
                       (pendingPinDraft.dueAt || '') === opt.val
                         ? 'bg-[#FEF3C7] text-[#B45309] border-[#F59E0B]/50 font-semibold'
-                        : 'bg-[#FAF8F4] text-[#545956] border-black/10 hover:border-[#135B56]/40'
+                        : 'bg-[#F7F8FA] text-[#4E5969] border-black/10 hover:border-[#2563EB]/40'
                     }`}
                   >
                     {opt.label}
@@ -6612,7 +6612,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     dueAt: e.target.value ? e.target.value.replace('T', ' ') : '',
                   })
                 }
-                className="w-full px-2.5 py-1.5 rounded-lg border border-black/12 text-[11px] text-[#1A1D1C]"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-black/12 text-[11px] text-[#1D2129]"
               />
             </div>
             <div className="flex justify-end gap-2">
@@ -6626,7 +6626,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               <button
                 type="button"
                 onClick={handleSaveNewPin}
-                className="px-4 py-1.5 rounded-lg bg-[#135B56] text-white text-xs font-semibold cursor-pointer"
+                className="px-4 py-1.5 rounded-lg bg-[#2563EB] text-white text-xs font-semibold cursor-pointer"
               >
                 确认扎钉
               </button>
@@ -6638,7 +6638,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       {/* ==================== POPOVER: VIEW & ACT ON EXISTING REVIEW PIN ==================== */}
       {activePinPopover && (
         <div className="fixed inset-0 z-50 bg-black/35 flex items-center justify-center p-4">
-          <div className="w-full max-w-[400px] bg-white rounded-2xl shadow-2xl border border-black/10 p-4 space-y-3">
+          <div className="w-full max-w-[400px] bg-white rounded-lg shadow-2xl border border-black/10 p-4 space-y-3">
             <div className="flex items-center justify-between">
               <span className="px-2 py-0.5 rounded-md bg-[#FEF3C7] text-[#B45309] text-[11px] font-semibold">
                 {activePinPopover.pin.stage} · {activePinPopover.pin.author}
@@ -6651,7 +6651,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-[#1A1D1C] leading-relaxed bg-[#FAF8F4] p-3 rounded-xl">
+            <p className="text-xs text-[#1D2129] leading-relaxed bg-[#F7F8FA] p-3 rounded-md">
               {activePinPopover.pin.content}
             </p>
             {activePinPopover.pin.dueAt && (
@@ -6668,7 +6668,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 {(activePinPopover.pin.replies || []).map((rep) => (
                   <div
                     key={rep.id}
-                    className="text-[11px] px-2.5 py-1.5 rounded-xl bg-[#E9F3F1]/75 text-[#135B56] border border-[#135B56]/15"
+                    className="text-[11px] px-2.5 py-1.5 rounded-md bg-[#EFF6FF]/75 text-[#2563EB] border border-[#2563EB]/15"
                   >
                     <span className="font-semibold">{rep.author}：</span>
                     {rep.content}
@@ -6731,7 +6731,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     }
                   }}
                   placeholder={currentUserRole === 'lead' ? '补充回复给设计师...' : '反向反馈给主管（如：已按要求改完，请复核）...'}
-                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-black/15 text-xs outline-none focus:border-[#135B56]"
+                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-black/15 text-xs outline-none focus:border-[#2563EB]"
                 />
                 <button
                   type="button"
@@ -6809,9 +6809,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     setActivePinPopover(null);
                     onNotify('已更新批注解决状态');
                   }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-black/12 text-xs text-[#1A1D1C] hover:bg-[#FAF8F4] cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-black/12 text-xs text-[#1D2129] hover:bg-[#F7F8FA] cursor-pointer"
                 >
-                  <ClipboardCheck className="w-3.5 h-3.5 text-[#135B56]" />
+                  <ClipboardCheck className="w-3.5 h-3.5 text-[#2563EB]" />
                   {activePinPopover.pin.resolved ? '重新打开' : '标记已修改'}
                 </button>
                 <button
@@ -6847,7 +6847,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     setActivePinPopover(null);
                     if (target) setPointEditModal({ node: target, initialPrompt: content });
                   }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   一键按批注 AI 改稿
@@ -6866,25 +6866,25 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[440px] bg-white rounded-2xl shadow-2xl border border-black/10 p-5 space-y-3.5"
+            className="w-full max-w-[440px] bg-white rounded-lg shadow-2xl border border-black/10 p-5 space-y-3.5"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <MessageSquareReply className="w-4 h-4 text-[#3730A3]" />
-                <span className="text-sm font-bold text-[#1A1D1C]">向主管发送反向反馈</span>
+                <span className="text-sm font-bold text-[#1D2129]">向主管发送反向反馈</span>
               </div>
               <button
                 type="button"
                 onClick={() => setShowFeedbackModal(false)}
-                className="p-1 rounded-lg hover:bg-black/5 text-[#545956] cursor-pointer"
+                className="p-1 rounded-lg hover:bg-black/5 text-[#4E5969] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="text-[11px] text-[#656A67]">
-              项目：<span className="font-medium text-[#1A1D1C]">{task.title}</span>
+            <div className="text-[11px] text-[#4E5969]">
+              项目：<span className="font-medium text-[#1D2129]">{task.title}</span>
               {primarySelected && (
-                <span className="ml-2 text-[#135B56]">· 关联卡片：{primarySelected.title}</span>
+                <span className="ml-2 text-[#2563EB]">· 关联卡片：{primarySelected.title}</span>
               )}
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -6901,7 +6901,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   className={`px-2.5 py-1 rounded-lg text-[11px] border cursor-pointer ${
                     feedbackCategory === cat
                       ? 'bg-[#EEF2FF] text-[#3730A3] border-[#6366F1] font-semibold'
-                      : 'bg-[#FAF8F4] text-[#545956] border-black/10 hover:border-[#3730A3]/40'
+                      : 'bg-[#F7F8FA] text-[#4E5969] border-black/10 hover:border-[#3730A3]/40'
                   }`}
                 >
                   {cat}
@@ -6914,10 +6914,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               value={feedbackContent}
               onChange={(e) => setFeedbackContent(e.target.value)}
               placeholder="请填写具体进展、遇到的工艺疑问或需要主管拍板的事项，提交后将在主管端即时弹窗提醒..."
-              className="w-full p-3 rounded-xl border border-black/15 text-xs outline-none focus:border-[#3730A3]"
+              className="w-full p-3 rounded-md border border-black/15 text-xs outline-none focus:border-[#3730A3]"
             />
             <div className="space-y-1">
-              <label className="text-[11px] font-medium text-[#545956] inline-flex items-center gap-1">
+              <label className="text-[11px] font-medium text-[#4E5969] inline-flex items-center gap-1">
                 <Clock className="w-3 h-3 text-[#3730A3]" />
                 期望主管确认截止时间（选填）
               </label>
@@ -7018,8 +7018,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       {/* ==================== MODAL: FABRIC.JS RETOUCH, LAYOUT & LAYERED PSD ==================== */}
       {layoutModalNode?.imageUrl && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3">
-          <div className="w-full h-full max-w-[1320px] max-h-[92vh] bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-black/15">
-            <div className="h-10 px-3.5 bg-[#1A1D1C] text-white flex items-center justify-between text-xs shrink-0">
+          <div className="w-full h-full max-w-[1320px] max-h-[92vh] bg-white rounded-lg shadow-2xl overflow-hidden flex flex-col border border-black/15">
+            <div className="h-10 px-3.5 bg-[#1D2129] text-white flex items-center justify-between text-xs shrink-0">
               <span className="flex items-center gap-1.5 font-semibold">
                 <Layers className="w-3.5 h-3.5 text-[#5EEAD4]" />
                 精修与排版画布 · 去白底 / 调色 / 印章 / 导出真分层 PSD
@@ -7035,7 +7035,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             <div className="flex-1 min-h-0">
               <Suspense
                 fallback={
-                  <div className="h-full flex items-center justify-center gap-2 text-xs text-[#135B56]">
+                  <div className="h-full flex items-center justify-center gap-2 text-xs text-[#2563EB]">
                     <Loader2 className="w-4 h-4 animate-spin" />
                     正在加载精修与排版引擎...
                   </div>
@@ -7090,9 +7090,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       {/* ==================== MODAL: SIDE-BY-SIDE & SLIDER COMPARISON ==================== */}
       {compareModalPair && (
         <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-[920px] bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col">
+          <div className="w-full max-w-[920px] bg-white rounded-lg shadow-2xl overflow-hidden flex flex-col">
             <div className="h-12 px-4 border-b border-black/[0.07] flex items-center justify-between">
-              <span className="text-xs font-bold text-[#1A1D1C]">
+              <span className="text-xs font-bold text-[#1D2129]">
                 并排与滑块对照：{compareModalPair.left.title} ↔ {compareModalPair.right.title}
               </span>
               <button
@@ -7103,18 +7103,18 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-5 bg-[#ECEAE4] grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="p-5 bg-[#EBEDF0] grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <div className="text-xs font-semibold text-[#545956]">{compareModalPair.left.title}</div>
+                <div className="text-xs font-semibold text-[#4E5969]">{compareModalPair.left.title}</div>
                 <img
                   src={compareModalPair.left.imageUrl}
                   alt={compareModalPair.left.title}
-                  className="w-full aspect-square object-cover rounded-xl shadow border border-black/10 bg-white"
+                  className="w-full aspect-square object-cover rounded-md shadow border border-black/10 bg-white"
                 />
               </div>
               <div className="space-y-1.5">
-                <div className="text-xs font-semibold text-[#135B56]">{compareModalPair.right.title}</div>
-                <div className="relative w-full aspect-square rounded-xl overflow-hidden shadow border border-black/10 bg-white">
+                <div className="text-xs font-semibold text-[#2563EB]">{compareModalPair.right.title}</div>
+                <div className="relative w-full aspect-square rounded-md overflow-hidden shadow border border-black/10 bg-white">
                   <img
                     src={compareModalPair.right.imageUrl}
                     alt={compareModalPair.right.title}
@@ -7135,7 +7135,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     className="absolute top-0 bottom-0 w-0.5 bg-white shadow"
                   />
                 </div>
-                <div className="flex items-center gap-2 pt-1 text-[11px] text-[#545956]">
+                <div className="flex items-center gap-2 pt-1 text-[11px] text-[#4E5969]">
                   <span>左图</span>
                   <input
                     type="range"
@@ -7143,7 +7143,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     max={100}
                     value={compareSlider}
                     onChange={(e) => setCompareSlider(Number(e.target.value))}
-                    className="flex-1 accent-[#135B56] cursor-pointer"
+                    className="flex-1 accent-[#2563EB] cursor-pointer"
                   />
                   <span>右图</span>
                 </div>
@@ -7234,7 +7234,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         <div className="fixed inset-0 z-50 bg-black/35 flex justify-end">
           <div className="w-full max-w-[380px] bg-white h-full shadow-2xl flex flex-col">
             <div className="h-12 px-4 border-b border-black/[0.08] flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-[#1A1D1C]">项目历史快照与一键回滚</span>
+              <span className="text-xs font-bold text-[#1D2129]">项目历史快照与一键回滚</span>
               <div className="flex items-center gap-1.5">
                 {!reviewOnlyMode && (
                   <button
@@ -7267,7 +7267,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         setSavingSnapshot(false);
                       }
                     }}
-                    className="px-2 py-1 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-[10.5px] font-semibold cursor-pointer disabled:opacity-50"
+                    className="px-2 py-1 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[10.5px] font-semibold cursor-pointer disabled:opacity-50"
                   >
                     {savingSnapshot ? '保存中...' : '+ 保存快照'}
                   </button>
@@ -7283,17 +7283,17 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-2">
               {loadingSnapshots ? (
-                <div className="py-12 text-center text-xs text-[#868B87]">加载历史版本中...</div>
+                <div className="py-12 text-center text-xs text-[#86909C]">加载历史版本中...</div>
               ) : snapshots.length === 0 ? (
-                <div className="py-12 text-center text-xs text-[#868B87]">暂无历史快照，每次保存更新将自动留档</div>
+                <div className="py-12 text-center text-xs text-[#86909C]">暂无历史快照，每次保存更新将自动留档</div>
               ) : (
                 snapshots.map((s) => (
-                  <div key={s.id} className="p-3 rounded-xl border border-black/[0.08] bg-[#FAF9F6] flex items-center justify-between gap-2">
+                  <div key={s.id} className="p-3 rounded-md border border-black/[0.08] bg-[#F7F8FA] flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-[#1A1D1C] truncate">v{s.rev} · {s.actionLabel}</div>
-                      <div className="text-[10.5px] text-[#868B87]">
+                      <div className="text-xs font-semibold text-[#1D2129] truncate">v{s.rev} · {s.actionLabel}</div>
+                      <div className="text-[10.5px] text-[#86909C]">
                         {s.operatorName} · {s.createdAt}
-                        {s.hasCanvasGraph && <span className="ml-1 text-[#135B56] font-medium">· 含完整画布</span>}
+                        {s.hasCanvasGraph && <span className="ml-1 text-[#2563EB] font-medium">· 含完整画布</span>}
                       </div>
                     </div>
                     <button
@@ -7336,7 +7336,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                           onNotify(err instanceof Error ? err.message : '回滚失败');
                         }
                       }}
-                      className="px-2.5 py-1 rounded-lg bg-white border border-black/12 hover:border-[#135B56] text-[11px] font-medium cursor-pointer shrink-0"
+                      className="px-2.5 py-1 rounded-lg bg-white border border-black/12 hover:border-[#2563EB] text-[11px] font-medium cursor-pointer shrink-0"
                     >
                       回滚
                     </button>
@@ -7351,9 +7351,9 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       {/* ==================== MODAL: QUICK ARCHIVE TO OFFICIAL PROJECT ==================== */}
       {showQuickArchiveModal && (
         <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4">
-          <div className="w-full max-w-[400px] bg-white rounded-2xl shadow-2xl border border-black/10 p-5 space-y-4">
+          <div className="w-full max-w-[400px] bg-white rounded-lg shadow-2xl border border-black/10 p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <span className="text-sm font-bold text-[#1A1D1C]">将自由创作成果归档至正式项目</span>
+              <span className="text-sm font-bold text-[#1D2129]">将自由创作成果归档至正式项目</span>
               <button
                 type="button"
                 onClick={() => setShowQuickArchiveModal(false)}
@@ -7365,7 +7365,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             <select
               value={quickArchiveTargetId}
               onChange={(e) => setQuickArchiveTargetId(e.target.value)}
-              className="w-full h-10 px-3 rounded-xl border border-black/15 text-xs bg-[#FAF9F6] outline-none focus:border-[#135B56]"
+              className="w-full h-10 px-3 rounded-md border border-black/15 text-xs bg-[#F7F8FA] outline-none focus:border-[#2563EB]"
             >
               {tasks.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -7388,7 +7388,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   setShowQuickArchiveModal(false);
                   onArchiveQuickToProject(quickArchiveTargetId);
                 }}
-                className="px-4 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold cursor-pointer disabled:opacity-45"
+                className="px-4 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer disabled:opacity-45"
               >
                 确认归档
               </button>
@@ -7402,7 +7402,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         <Suspense
           fallback={
             <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center">
-              <div className="px-4 py-3 rounded-xl bg-white shadow-lg flex items-center gap-2 text-xs text-[#135B56]">
+              <div className="px-4 py-3 rounded-md bg-white shadow-lg flex items-center gap-2 text-xs text-[#2563EB]">
                 <Loader2 className="w-4 h-4 animate-spin" />
                 正在加载打样尺寸标注工作台...
               </div>
@@ -7500,7 +7500,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
         <Suspense
           fallback={
             <div className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center">
-              <div className="px-4 py-3 rounded-xl bg-white shadow-lg flex items-center gap-2 text-xs text-[#135B56]">
+              <div className="px-4 py-3 rounded-md bg-white shadow-lg flex items-center gap-2 text-xs text-[#2563EB]">
                 <Loader2 className="w-4 h-4 animate-spin" />
                 正在加载线稿矢量工坊...
               </div>
@@ -7561,10 +7561,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           onClick={() => setStudioModal('none')}
         >
           <div
-            className="w-full h-full max-w-[1260px] max-h-[90vh] bg-[#FAF9F6] rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-black/15"
+            className="w-full h-full max-w-[1260px] max-h-[90vh] bg-[#F7F8FA] rounded-lg shadow-2xl overflow-hidden flex flex-col border border-black/15"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="h-11 px-4 bg-[#1A1D1C] text-white flex items-center justify-between text-xs shrink-0">
+            <div className="h-11 px-4 bg-[#1D2129] text-white flex items-center justify-between text-xs shrink-0">
               <span className="flex items-center gap-2 font-semibold">
                 {studioModal === 'typography' && <Type className="w-3.5 h-3.5 text-[#C4B5FD]" />}
                 {studioModal === '3d' && <Box className="w-3.5 h-3.5 text-[#FCD34D]" />}
@@ -7586,7 +7586,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             <div className="flex-1 min-h-0 overflow-y-auto p-4">
               <Suspense
                 fallback={
-                  <div className="h-64 flex items-center justify-center gap-2 text-xs text-[#135B56]">
+                  <div className="h-64 flex items-center justify-center gap-2 text-xs text-[#2563EB]">
                     <Loader2 className="w-4 h-4 animate-spin" />
                     正在加载专项创作引擎...
                   </div>
@@ -7792,24 +7792,24 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           onClick={() => setArchiveDraft(null)}
         >
           <div
-            className="w-full max-w-[480px] bg-white rounded-2xl shadow-2xl border border-black/10 overflow-hidden"
+            className="w-full max-w-[480px] bg-white rounded-lg shadow-2xl border border-black/10 overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="h-12 px-5 border-b border-black/[0.07] flex items-center justify-between bg-[#FAF9F6]">
-              <span className="text-sm font-bold text-[#1A1D1C] flex items-center gap-1.5">
-                <BookmarkPlus className="w-4 h-4 text-[#B58E49]" />
+            <div className="h-12 px-5 border-b border-black/[0.07] flex items-center justify-between bg-[#F7F8FA]">
+              <span className="text-sm font-bold text-[#1D2129] flex items-center gap-1.5">
+                <BookmarkPlus className="w-4 h-4 text-[#2563EB]" />
                 确认沉淀至企业设计知识库
               </span>
               <button
                 type="button"
                 onClick={() => setArchiveDraft(null)}
-                className="p-1 rounded-lg hover:bg-black/5 text-[#545956] cursor-pointer"
+                className="p-1 rounded-lg hover:bg-black/5 text-[#4E5969] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="p-5 space-y-4">
-              <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[#FAF8F4] border border-black/[0.06]">
+              <div className="flex items-center gap-3 p-2.5 rounded-md bg-[#F7F8FA] border border-black/[0.06]">
                 {archiveDraft.node.imageUrl && (
                   <img
                     src={archiveDraft.node.imageUrl}
@@ -7817,8 +7817,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     className="w-16 h-16 rounded-lg object-cover border border-black/10 shrink-0"
                   />
                 )}
-                <div className="min-w-0 flex-1 space-y-1 text-[11px] text-[#545956]">
-                  <div className="font-semibold text-[#1A1D1C] truncate">{task.museum} · {task.dynasty}</div>
+                <div className="min-w-0 flex-1 space-y-1 text-[11px] text-[#4E5969]">
+                  <div className="font-semibold text-[#1D2129] truncate">{task.museum} · {task.dynasty}</div>
                   <div className="truncate">自动关联：参考原图 · 模型 {archiveDraft.node.modelLabel || selectedModelId} · 提示词</div>
                   {task.authScope === 'project_only' && (
                     <div className="text-[#B91C1C] font-medium">馆方项目授权素材：已默认设为「馆方受限」</div>
@@ -7827,17 +7827,17 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-[#1A1D1C]">案例标题</label>
+                <label className="text-xs font-medium text-[#1D2129]">案例标题</label>
                 <input
                   type="text"
                   value={archiveDraft.title}
                   onChange={(e) => setArchiveDraft({ ...archiveDraft, title: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-black/15 text-xs outline-none focus:border-[#135B56]"
+                  className="w-full px-3 py-2 rounded-md border border-black/15 text-xs outline-none focus:border-[#2563EB]"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-[#1A1D1C]">共享权限范围（确认后入库，避免未定稿误发全员）</label>
+                <label className="text-xs font-medium text-[#1D2129]">共享权限范围（确认后入库，避免未定稿误发全员）</label>
                 <div className="grid grid-cols-2 gap-2">
                   {(
                     [
@@ -7851,14 +7851,14 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       key={opt.id}
                       type="button"
                       onClick={() => setArchiveDraft({ ...archiveDraft, scope: opt.id })}
-                      className={`p-2 rounded-xl border text-left cursor-pointer transition-all ${
+                      className={`p-2 rounded-md border text-left cursor-pointer transition-all ${
                         archiveDraft.scope === opt.id
-                          ? 'border-[#135B56] bg-[#E9F3F1]/70'
+                          ? 'border-[#2563EB] bg-[#EFF6FF]/70'
                           : 'border-black/10 hover:border-black/25'
                       }`}
                     >
-                      <div className="text-xs font-semibold text-[#1A1D1C]">{opt.label}</div>
-                      <div className="text-[10px] text-[#6E7370]">
+                      <div className="text-xs font-semibold text-[#1D2129]">{opt.label}</div>
+                      <div className="text-[10px] text-[#4E5969]">
                         {opt.id === 'enterprise' && currentUserRole !== 'lead' ? '提交后待主管确认发布' : opt.sub}
                       </div>
                     </button>
@@ -7877,41 +7877,41 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     : undefined;
                 if (!dup) return null;
                 return (
-                  <div className="px-3 py-2 rounded-xl bg-[#FEF3C7]/80 border border-[#F59E0B]/35 text-[11px] text-[#92400E]">
+                  <div className="px-3 py-2 rounded-md bg-[#FEF3C7]/80 border border-[#F59E0B]/35 text-[11px] text-[#92400E]">
                     去重提醒：知识库中已有相同或同名条目「{dup.title}」，请核对避免重复收录。
                   </div>
                 );
               })()}
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-[#1A1D1C]">适用场景</label>
+                <label className="text-xs font-medium text-[#1D2129]">适用场景</label>
                 <input
                   type="text"
                   value={archiveDraft.applicableScene}
                   onChange={(e) => setArchiveDraft({ ...archiveDraft, applicableScene: e.target.value })}
                   placeholder="如：书房雅器、博物馆伴手礼、节庆联名礼盒..."
-                  className="w-full px-3 py-1.5 rounded-xl border border-black/15 text-xs outline-none focus:border-[#135B56]"
+                  className="w-full px-3 py-1.5 rounded-md border border-black/15 text-xs outline-none focus:border-[#2563EB]"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-[#1A1D1C]">设计理念</label>
+                <label className="text-xs font-medium text-[#1D2129]">设计理念</label>
                 <textarea
                   rows={3}
                   value={archiveDraft.designPhilosophy}
                   onChange={(e) => setArchiveDraft({ ...archiveDraft, designPhilosophy: e.target.value })}
                   placeholder="简要记录纹样提取思路、材质工艺经验或适用文创品类..."
-                  className="w-full px-3 py-2 rounded-xl border border-black/15 text-xs outline-none focus:border-[#135B56]"
+                  className="w-full px-3 py-2 rounded-md border border-black/15 text-xs outline-none focus:border-[#2563EB]"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-[#1A1D1C]">检索标签（顿号或逗号分隔）</label>
+                <label className="text-xs font-medium text-[#1D2129]">检索标签（顿号或逗号分隔）</label>
                 <input
                   type="text"
                   value={archiveDraft.tags}
                   onChange={(e) => setArchiveDraft({ ...archiveDraft, tags: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-black/15 text-xs outline-none focus:border-[#135B56]"
+                  className="w-full px-3 py-2 rounded-md border border-black/15 text-xs outline-none focus:border-[#2563EB]"
                 />
               </div>
 
@@ -7964,7 +7964,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     });
                     setArchiveDraft(null);
                   }}
-                  className="px-4 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold cursor-pointer"
+                  className="px-4 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer"
                 >
                   确认沉淀入库
                 </button>
@@ -7981,19 +7981,19 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           onClick={() => setRestrictedGuardModal(null)}
         >
           <div
-            className="w-full max-w-[430px] bg-white rounded-2xl shadow-2xl border border-[#F59E0B]/40 p-5 space-y-4"
+            className="w-full max-w-[430px] bg-white rounded-lg shadow-2xl border border-[#F59E0B]/40 p-5 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-[#FEF3C7] text-[#B45309] flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-md bg-[#FEF3C7] text-[#B45309] flex items-center justify-center shrink-0">
                 <ShieldAlert className="w-5 h-5" />
               </div>
               <div className="space-y-1">
-                <div className="text-sm font-bold text-[#1A1D1C]">馆方受限素材外发提醒</div>
-                <p className="text-xs text-[#545956] leading-relaxed">
+                <div className="text-sm font-bold text-[#1D2129]">馆方受限素材外发提醒</div>
+                <p className="text-xs text-[#4E5969] leading-relaxed">
                   本项目已标记为<strong>「馆方项目授权（仅限本项目使用）」</strong>。即将执行「{restrictedGuardModal.actionLabel}」，会将参考图发送至当前选中的外部 AI 模型（{selectedSubModelName || selectedModelId}）。
                 </p>
-                <p className="text-[11px] text-[#7A7F7C] leading-relaxed">
+                <p className="text-[11px] text-[#64748B] leading-relaxed">
                   请确认馆方授权允许使用已配置的企业中转/关闭训练模式的外部接口；确认后本次会话内不再重复提示。
                 </p>
               </div>
@@ -8009,7 +8009,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               <button
                 type="button"
                 onClick={restrictedGuardModal.onConfirm}
-                className="px-4 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold cursor-pointer"
+                className="px-4 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer"
               >
                 已核实授权，继续执行
               </button>
@@ -8025,39 +8025,39 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           onClick={() => setInspectNodeDraft(null)}
         >
           <div
-            className="w-full max-w-[500px] bg-white rounded-2xl shadow-2xl border border-black/10 overflow-hidden"
+            className="w-full max-w-[500px] bg-white rounded-lg shadow-2xl border border-black/10 overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="h-12 px-5 border-b border-black/[0.07] flex items-center justify-between bg-[#FAF9F6]">
-              <span className="text-sm font-bold text-[#1A1D1C] flex items-center gap-1.5">
-                <Pencil className="w-4 h-4 text-[#135B56]" />
+            <div className="h-12 px-5 border-b border-black/[0.07] flex items-center justify-between bg-[#F7F8FA]">
+              <span className="text-sm font-bold text-[#1D2129] flex items-center gap-1.5">
+                <Pencil className="w-4 h-4 text-[#2563EB]" />
                 卡片命名与提示词微调
               </span>
               <button
                 type="button"
                 onClick={() => setInspectNodeDraft(null)}
-                className="p-1 rounded-lg hover:bg-black/5 text-[#545956] cursor-pointer"
+                className="p-1 rounded-lg hover:bg-black/5 text-[#4E5969] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="p-5 space-y-4">
               {inspectNodeDraft.node.imageUrl && (
-                <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[#FAF8F4] border border-black/[0.06]">
+                <div className="flex items-center gap-3 p-2.5 rounded-md bg-[#F7F8FA] border border-black/[0.06]">
                   <img
                     src={inspectNodeDraft.node.imageUrl}
                     alt={inspectNodeDraft.title}
                     className="w-16 h-16 rounded-lg object-cover border border-black/10 shrink-0"
                   />
-                  <div className="min-w-0 flex-1 space-y-1 text-[11px] text-[#545956]">
-                    <div className="font-semibold text-[#1A1D1C]">{inspectNodeDraft.node.badge}</div>
+                  <div className="min-w-0 flex-1 space-y-1 text-[11px] text-[#4E5969]">
+                    <div className="font-semibold text-[#1D2129]">{inspectNodeDraft.node.badge}</div>
                     <div className="truncate">
                       出图引擎：{inspectNodeDraft.node.modelLabel || '本地/已锚定原图'}
                     </div>
                     <button
                       type="button"
                       onClick={() => void handleDownloadOriginalImage(inspectNodeDraft.node)}
-                      className="inline-flex items-center gap-1 text-[#135B56] font-medium hover:underline cursor-pointer"
+                      className="inline-flex items-center gap-1 text-[#2563EB] font-medium hover:underline cursor-pointer"
                     >
                       <Download className="w-3 h-3" />
                       下载高清原图
@@ -8067,19 +8067,19 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               )}
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-[#1A1D1C]">卡片名称</label>
+                <label className="text-xs font-medium text-[#1D2129]">卡片名称</label>
                 <input
                   type="text"
                   disabled={reviewOnlyMode}
                   value={inspectNodeDraft.title}
                   onChange={(e) => setInspectNodeDraft({ ...inspectNodeDraft, title: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-black/15 text-xs outline-none focus:border-[#135B56] disabled:bg-[#F4F3EF]"
+                  className="w-full px-3 py-2 rounded-md border border-black/15 text-xs outline-none focus:border-[#2563EB] disabled:bg-[#F2F3F5]"
                 />
               </div>
 
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-medium text-[#1A1D1C]">生成提示词（可复制或微调后再出一张）</label>
+                  <label className="text-xs font-medium text-[#1D2129]">生成提示词（可复制或微调后再出一张）</label>
                   {inspectNodeDraft.prompt.trim() && (
                     <button
                       type="button"
@@ -8087,7 +8087,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         void navigator.clipboard?.writeText(inspectNodeDraft.prompt);
                         onNotify('已复制完整提示词');
                       }}
-                      className="inline-flex items-center gap-1 text-[11px] text-[#135B56] hover:underline cursor-pointer"
+                      className="inline-flex items-center gap-1 text-[11px] text-[#2563EB] hover:underline cursor-pointer"
                     >
                       <Copy className="w-3 h-3" />
                       复制
@@ -8099,25 +8099,25 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   value={inspectNodeDraft.prompt}
                   onChange={(e) => setInspectNodeDraft({ ...inspectNodeDraft, prompt: e.target.value })}
                   placeholder="此卡暂无提示词，可直接写下修改方向点击下方「按微调提示词再出一张」..."
-                  className="w-full px-3 py-2 rounded-xl border border-black/15 text-xs leading-relaxed outline-none focus:border-[#135B56]"
+                  className="w-full px-3 py-2 rounded-md border border-black/15 text-xs leading-relaxed outline-none focus:border-[#2563EB]"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-[#1A1D1C]">反向提示词（严禁出现）</label>
+                  <label className="text-xs font-medium text-[#1D2129]">反向提示词（严禁出现）</label>
                   <input
                     type="text"
                     disabled={reviewOnlyMode}
                     value={inspectNodeDraft.negativePrompt}
                     onChange={(e) => setInspectNodeDraft({ ...inspectNodeDraft, negativePrompt: e.target.value })}
                     placeholder="如：现代塑料感、畸变、水印文字..."
-                    className="w-full px-3 py-1.5 rounded-xl border border-black/15 text-xs outline-none focus:border-[#135B56] disabled:bg-[#F4F3EF]"
+                    className="w-full px-3 py-1.5 rounded-md border border-black/15 text-xs outline-none focus:border-[#2563EB] disabled:bg-[#F2F3F5]"
                   />
                 </div>
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-medium text-[#1A1D1C]">随机种子（Seed 复现）</label>
+                    <label className="text-xs font-medium text-[#1D2129]">随机种子（Seed 复现）</label>
                     {!reviewOnlyMode && (
                       <button
                         type="button"
@@ -8127,7 +8127,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                             seed: String(Math.floor(Math.random() * 2147483647)),
                           })
                         }
-                        className="inline-flex items-center gap-0.5 text-[10.5px] text-[#135B56] hover:underline cursor-pointer"
+                        className="inline-flex items-center gap-0.5 text-[10.5px] text-[#2563EB] hover:underline cursor-pointer"
                       >
                         <Dices className="w-3 h-3" />
                         随机
@@ -8146,7 +8146,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       })
                     }
                     placeholder="留空随机（如 428193）"
-                    className="w-full px-3 py-1.5 rounded-xl border border-black/15 text-xs outline-none focus:border-[#135B56] disabled:bg-[#F4F3EF]"
+                    className="w-full px-3 py-1.5 rounded-md border border-black/15 text-xs outline-none focus:border-[#2563EB] disabled:bg-[#F2F3F5]"
                   />
                   {inspectNodeDraft.node.seedSupported === false && (
                     <p className="text-[10px] text-[#B45309] leading-snug">
@@ -8179,7 +8179,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         referenceImageUrl: src.beforeUrl || src.imageUrl!,
                       });
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] text-xs font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#2563EB] text-xs font-semibold cursor-pointer"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
                     按微调提示词再出一张
@@ -8221,7 +8221,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         setInspectNodeDraft(null);
                         onNotify('已更新卡片名称与生成参数记录');
                       }}
-                      className="px-4 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold cursor-pointer"
+                      className="px-4 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer"
                     >
                       保存修改
                     </button>
@@ -8240,25 +8240,25 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           onClick={() => setShowFeatureProfileModal(false)}
         >
           <div
-            className="w-full max-w-[540px] max-h-[88vh] bg-white rounded-2xl shadow-2xl border border-black/10 overflow-hidden flex flex-col"
+            className="w-full max-w-[540px] max-h-[88vh] bg-white rounded-lg shadow-2xl border border-black/10 overflow-hidden flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="h-12 px-5 border-b border-black/[0.07] flex items-center justify-between bg-[#FAF9F6]">
-              <span className="text-sm font-bold text-[#1A1D1C] flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-[#135B56]" />
+            <div className="h-12 px-5 border-b border-black/[0.07] flex items-center justify-between bg-[#F7F8FA]">
+              <span className="text-sm font-bold text-[#1D2129] flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-[#2563EB]" />
                 产品特征档案（7 项一致性约束）
               </span>
               <button
                 type="button"
                 onClick={() => setShowFeatureProfileModal(false)}
-                className="p-1 rounded-lg hover:bg-black/5 text-[#545956] cursor-pointer"
+                className="p-1 rounded-lg hover:bg-black/5 text-[#4E5969] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="p-5 overflow-y-auto space-y-3 text-xs">
-              <label className="flex items-center justify-between p-2.5 rounded-xl bg-[#E9F3F1]/70 border border-[#135B56]/15 cursor-pointer">
-                <span className="font-semibold text-[#135B56]">生图时自动注入以下特征档案约束</span>
+              <label className="flex items-center justify-between p-2.5 rounded-md bg-[#EFF6FF]/70 border border-[#2563EB]/15 cursor-pointer">
+                <span className="font-semibold text-[#2563EB]">生图时自动注入以下特征档案约束</span>
                 <input
                   type="checkbox"
                   disabled={reviewOnlyMode}
@@ -8281,7 +8281,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       },
                     })
                   }
-                  className="accent-[#135B56] w-4 h-4"
+                  className="accent-[#2563EB] w-4 h-4"
                 />
               </label>
               {(
@@ -8294,7 +8294,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                 ] as const
               ).map((f) => (
                 <div key={f.key} className="space-y-1">
-                  <label className="font-medium text-[#1A1D1C]">{f.label}</label>
+                  <label className="font-medium text-[#1D2129]">{f.label}</label>
                   <input
                     type="text"
                     disabled={reviewOnlyMode}
@@ -8319,29 +8319,29 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       })
                     }
                     placeholder={f.placeholder}
-                    className="w-full px-3 py-1.5 rounded-xl border border-black/15 outline-none focus:border-[#135B56] disabled:bg-[#F4F3EF]"
+                    className="w-full px-3 py-1.5 rounded-md border border-black/15 outline-none focus:border-[#2563EB] disabled:bg-[#F2F3F5]"
                   />
                 </div>
               ))}
               <div className="space-y-1">
-                <label className="font-medium text-[#1A1D1C]">6. 色彩约束（色卡）</label>
+                <label className="font-medium text-[#1D2129]">6. 色彩约束（色卡）</label>
                 <div className="flex flex-wrap gap-1.5">
                   {(task.consistency?.colorPalette?.length ? task.consistency.colorPalette : dnaNode?.dna?.colorPalette || []).map((c) => (
                     <span
                       key={`${c.name}-${c.hex}`}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#FAF8F4] border border-black/[0.08] text-[11px]"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#F7F8FA] border border-black/[0.08] text-[11px]"
                     >
                       <span className="w-3 h-3 rounded-full border border-black/15" style={{ backgroundColor: c.hex }} />
                       {c.name} ({c.hex})
                     </span>
                   ))}
                   {!(task.consistency?.colorPalette?.length || dnaNode?.dna?.colorPalette?.length) && (
-                    <span className="text-[#868B87]">请先点「AI 深度识图」提取传统色卡</span>
+                    <span className="text-[#86909C]">请先点「图像识别」提取传统色卡</span>
                   )}
                 </div>
               </div>
               <div className="space-y-1">
-                <label className="font-medium text-[#1A1D1C]">7. 不可变元素（顿号分隔）</label>
+                <label className="font-medium text-[#1D2129]">7. 不可变元素（顿号分隔）</label>
                 <input
                   type="text"
                   disabled={reviewOnlyMode}
@@ -8368,13 +8368,13 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                     })
                   }
                   placeholder="如：盘龙支柱、镂空博山尖顶、圆形承盘"
-                  className="w-full px-3 py-1.5 rounded-xl border border-black/15 outline-none focus:border-[#135B56] disabled:bg-[#F4F3EF]"
+                  className="w-full px-3 py-1.5 rounded-md border border-black/15 outline-none focus:border-[#2563EB] disabled:bg-[#F2F3F5]"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3 pt-2 border-t border-black/[0.06]">
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
-                    <label className="font-medium text-[#1A1D1C]">锁定种子（seedLock）</label>
+                    <label className="font-medium text-[#1D2129]">锁定种子（seedLock）</label>
                     {!reviewOnlyMode && (
                       <button
                         type="button"
@@ -8396,7 +8396,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                             },
                           })
                         }
-                        className="text-[10.5px] text-[#135B56] hover:underline cursor-pointer"
+                        className="text-[10.5px] text-[#2563EB] hover:underline cursor-pointer"
                       >
                         随机
                       </button>
@@ -8427,13 +8427,13 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                       });
                     }}
                     placeholder="锁定后连出图自动沿用"
-                    className="w-full px-3 py-1.5 rounded-xl border border-black/15 outline-none focus:border-[#135B56] disabled:bg-[#F4F3EF]"
+                    className="w-full px-3 py-1.5 rounded-md border border-black/15 outline-none focus:border-[#2563EB] disabled:bg-[#F2F3F5]"
                   />
                 </div>
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
-                    <label className="font-medium text-[#1A1D1C]">参考权重（refWeight）</label>
-                    <span className="font-mono text-[#135B56] font-semibold">
+                    <label className="font-medium text-[#1D2129]">参考权重（refWeight）</label>
+                    <span className="font-mono text-[#2563EB] font-semibold">
                       {(task.consistency?.refWeight ?? 0.85).toFixed(2)}
                     </span>
                   </div>
@@ -8462,7 +8462,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                         },
                       })
                     }
-                    className="w-full accent-[#135B56] mt-2"
+                    className="w-full accent-[#2563EB] mt-2"
                   />
                 </div>
               </div>
@@ -8474,7 +8474,7 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   setShowFeatureProfileModal(false);
                   onNotify('产品特征档案已同步保存');
                 }}
-                className="px-4 py-1.5 rounded-lg bg-[#135B56] text-white text-xs font-semibold cursor-pointer"
+                className="px-4 py-1.5 rounded-lg bg-[#2563EB] text-white text-xs font-semibold cursor-pointer"
               >
                 完成
               </button>
@@ -8490,12 +8490,12 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           onClick={() => setMultiCompareNodes(null)}
         >
           <div
-            className="w-full max-w-[1200px] max-h-[90vh] bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col"
+            className="w-full max-w-[1200px] max-h-[90vh] bg-white rounded-lg shadow-2xl overflow-hidden flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="h-12 px-5 border-b border-black/[0.08] flex items-center justify-between bg-[#FAF9F6]">
-              <span className="text-sm font-bold text-[#1A1D1C] flex items-center gap-1.5">
-                <Columns2 className="w-4 h-4 text-[#135B56]" />
+            <div className="h-12 px-5 border-b border-black/[0.08] flex items-center justify-between bg-[#F7F8FA]">
+              <span className="text-sm font-bold text-[#1D2129] flex items-center gap-1.5">
+                <Columns2 className="w-4 h-4 text-[#2563EB]" />
                 同组多图同屏对照检查（{multiCompareNodes.length} 张）
               </span>
               <button
@@ -8516,16 +8516,16 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
               }`}
             >
               {multiCompareNodes.map((n, i) => (
-                <div key={n.id} className="rounded-xl border border-black/[0.08] overflow-hidden bg-[#FAF9F6] flex flex-col">
+                <div key={n.id} className="rounded-md border border-black/[0.08] overflow-hidden bg-[#F7F8FA] flex flex-col">
                   <img src={n.imageUrl} alt={n.title} className="w-full aspect-square object-contain bg-white" />
                   <div className="p-3 space-y-1 text-xs">
                     <div className="flex items-center gap-1.5">
-                      <span className="px-1.5 py-0.5 rounded bg-[#135B56] text-white text-[10px] font-bold">
+                      <span className="px-1.5 py-0.5 rounded bg-[#2563EB] text-white text-[10px] font-bold">
                         {String.fromCharCode(65 + i)}
                       </span>
-                      <span className="font-semibold text-[#1A1D1C] truncate">{n.title}</span>
+                      <span className="font-semibold text-[#1D2129] truncate">{n.title}</span>
                     </div>
-                    <div className="text-[10.5px] text-[#7A7F7C] truncate">
+                    <div className="text-[10.5px] text-[#64748B] truncate">
                       {n.badge} {n.modelLabel ? `· ${n.modelLabel}` : ''}
                     </div>
                   </div>

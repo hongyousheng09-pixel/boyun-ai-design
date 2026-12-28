@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, EyeOff, ArrowRight, Loader2 } from 'lucide-react';
+import { Eye, EyeOff, Loader2, ShieldCheck, Layers, Database } from 'lucide-react';
 import type { PilotDesigner } from '../types';
 import { api, setAuthToken } from '../api';
 
@@ -26,7 +26,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
       setCaptchaId(cap.captchaId);
       setCaptchaSvg(cap.svgDataUrl);
     } catch {
-      setError('无法连接后端服务，请确认 Node 服务已启动（端口 3001）');
+      setError('无法连接后端服务，请确认服务进程已正常启动');
     }
   };
 
@@ -38,7 +38,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
     e.preventDefault();
     const rawKey = accountInput.trim();
     if (!rawKey) {
-      setError('请输入邮箱或账号');
+      setError('请输入登录账号');
       return;
     }
     if (!password.trim()) {
@@ -71,215 +71,219 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
   };
 
   return (
-    <div className="relative min-h-screen w-full overflow-hidden bg-[#ECEAE4] flex items-center">
-      {/* Full-Bleed Sunlit Museum Studio Photography Backdrop */}
-      <img
-        src="/assets/login_hero.jpg"
-        alt="博韵文化文创设计空间"
-        className="absolute inset-0 w-full h-full object-cover object-left"
-      />
+    <div className="min-h-screen w-full bg-[#F4F5F7] flex">
+      {/* Left Enterprise Brand & Architecture Column (Desktop) */}
+      <div className="hidden lg:flex lg:w-[46%] xl:w-[44%] bg-[#111827] text-white flex-col justify-between p-12 relative overflow-hidden">
+        <div
+          className="absolute inset-0 opacity-[0.07] pointer-events-none"
+          style={{
+            backgroundImage:
+              'linear-gradient(to right, #94A3B8 1px, transparent 1px), linear-gradient(to bottom, #94A3B8 1px, transparent 1px)',
+            backgroundSize: '36px 36px',
+          }}
+        />
 
-      {/* Subtle Atmospheric Scrims */}
-      <div
-        className="absolute inset-0 pointer-events-none"
-        style={{
-          background:
-            'linear-gradient(108deg, rgba(16, 20, 19, 0.28) 0%, rgba(16, 20, 19, 0.08) 52%, rgba(244, 242, 237, 0.24) 100%)',
-        }}
-      />
-      <div
-        className="absolute inset-x-0 bottom-0 h-72 pointer-events-none"
-        style={{
-          background:
-            'linear-gradient(to top, rgba(12, 16, 15, 0.72) 0%, rgba(12, 16, 15, 0.34) 48%, transparent 100%)',
-        }}
-      />
-
-      {/* Main Content Container */}
-      <div className="relative z-10 w-full max-w-[1440px] mx-auto min-h-screen px-8 lg:px-14 py-9 flex flex-col justify-between">
-        {/* Top Minimalist Brand Mark */}
-        <header className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-[#0F5F5B] text-white font-serif-cn font-bold text-base flex items-center justify-center shadow-lg shadow-black/15">
-              博
-            </div>
-            <div>
-              <div className="text-[16px] font-semibold tracking-wider text-white font-serif-cn drop-shadow-xs">
-                博韵云创
-              </div>
-              <div className="text-[10px] tracking-[0.2em] uppercase text-white/80">
-                BOYUN CULTURAL DESIGN
-              </div>
-            </div>
+        <div className="relative z-10 flex items-center gap-3">
+          <div className="w-8 h-8 rounded-md bg-[#2563EB] text-white font-bold text-sm flex items-center justify-center">
+            BY
           </div>
-
-          <div className="hidden sm:block text-xs text-[#111318]/70 bg-white/65 backdrop-blur-md px-3.5 py-1.5 rounded-full border border-white/70">
-            博韵文化 · 文创 AI 设计平台
-          </div>
-        </header>
-
-        {/* Center Stage: Right Floating Frosted-Glass Login Card */}
-        <div className="my-auto py-6 flex items-center justify-center lg:justify-end lg:pr-4">
-          <div className="w-full max-w-[400px] rounded-[24px] bg-white/92 backdrop-blur-2xl border border-white/85 shadow-[0_24px_70px_rgba(16,24,40,0.16)] p-8 sm:p-9">
-            <div className="mb-7">
-              <h1 className="text-[22px] font-semibold tracking-tight text-[#111318]">
-                登录工作空间
-              </h1>
-              <p className="text-xs text-[#666D7A] mt-1">
-                请使用账号密码登录
-              </p>
-            </div>
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label htmlFor="login-account" className="block text-xs font-medium text-[#525866] mb-1.5">
-                  邮箱 / 账号
-                </label>
-                <input
-                  id="login-account"
-                  name="account"
-                  type="text"
-                  autoComplete="username"
-                  value={accountInput}
-                  onChange={(e) => {
-                    setAccountInput(e.target.value);
-                    if (error) setError('');
-                  }}
-                  placeholder="请输入邮箱或账号"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-black/[0.11] text-sm text-[#111318] placeholder:text-[#A0A6B1] focus:outline-none focus:border-[#0F5F5B] focus:ring-2 focus:ring-[#0F5F5B]/12 transition-all"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="login-password" className="block text-xs font-medium text-[#525866] mb-1.5">
-                  密码
-                </label>
-                <div className="relative">
-                  <input
-                    id="login-password"
-                    name="password"
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(e) => {
-                      setPassword(e.target.value);
-                      if (error) setError('');
-                    }}
-                    placeholder="请输入登录密码"
-                    className="w-full pl-3.5 pr-10 py-2.5 rounded-xl bg-white border border-black/[0.11] text-sm text-[#111318] placeholder:text-[#A0A6B1] focus:outline-none focus:border-[#0F5F5B] focus:ring-2 focus:ring-[#0F5F5B]/12 transition-all"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((v) => !v)}
-                    aria-label={showPassword ? '隐藏密码' : '显示密码'}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#868C98] hover:text-[#111318] cursor-pointer"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="login-captcha" className="block text-xs font-medium text-[#525866] mb-1.5">
-                  验证码
-                </label>
-                <div className="flex items-center gap-2.5">
-                  <input
-                    id="login-captcha"
-                    name="captcha"
-                    type="text"
-                    maxLength={4}
-                    autoComplete="off"
-                    value={captchaInput}
-                    onChange={(e) => {
-                      setCaptchaInput(e.target.value);
-                      if (error) setError('');
-                    }}
-                    placeholder="请输入 4 位验证码"
-                    className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-white border border-black/[0.11] text-sm tracking-widest uppercase text-[#111318] placeholder:tracking-normal placeholder:normal-case placeholder:text-[#A0A6B1] focus:outline-none focus:border-[#0F5F5B] focus:ring-2 focus:ring-[#0F5F5B]/12 transition-all"
-                  />
-                  <button
-                    type="button"
-                    onClick={refreshCaptcha}
-                    title="点击刷新验证码"
-                    aria-label="刷新图形验证码"
-                    className="shrink-0 w-[118px] h-[42px] rounded-xl overflow-hidden border border-black/[0.1] hover:border-[#135B56]/45 transition-colors cursor-pointer bg-[#FAF8F4] flex items-center justify-center"
-                  >
-                    {captchaSvg ? (
-                      <img
-                        src={captchaSvg}
-                        alt="图形验证码"
-                        className="w-[118px] h-[42px] block select-none object-cover"
-                      />
-                    ) : (
-                      <span className="text-[11px] text-[#8C877E]">加载中…</span>
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between text-xs pt-0.5">
-                <label className="flex items-center gap-2 text-[#525866] cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={remember}
-                    onChange={(e) => setRemember(e.target.checked)}
-                    className="accent-[#0F5F5B] w-3.5 h-3.5"
-                  />
-                  <span>7 天内保持登录</span>
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setShowForgotHint((v) => !v)}
-                  className="text-[#666D7A] hover:text-[#0F5F5B] transition-colors cursor-pointer"
-                >
-                  忘记密码？
-                </button>
-              </div>
-
-              {showForgotHint && (
-                <div className="rounded-xl bg-[#F5F6F8] border border-black/[0.06] px-3 py-2 text-[11px] text-[#525866] leading-relaxed">
-                  请联系设计部管理员在「员工管理」中重置账号密码。
-                </div>
-              )}
-
-              {error && <div className="text-xs text-[#B91C1C]">{error}</div>}
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="studio-btn-primary w-full py-3 mt-1 rounded-xl text-sm font-medium flex items-center justify-center gap-2 cursor-pointer disabled:opacity-65"
-              >
-                {loading ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <>
-                    登录
-                    <ArrowRight className="w-4 h-4" />
-                  </>
-                )}
-              </button>
-            </form>
+          <div>
+            <div className="text-[15px] font-semibold tracking-tight text-white">博韵云创</div>
+            <div className="text-[11px] text-[#9CA3AF]">博韵文化设计协同工作台</div>
           </div>
         </div>
 
-        {/* Bottom Editorial Statement + Quiet Footer */}
-        <footer className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-          <div className="hidden lg:block max-w-[460px]">
-            <div className="inline-block w-8 h-[2px] bg-[#D8B878] mb-3" />
-            <h2 className="text-[32px] leading-[1.25] font-serif-cn font-normal tracking-wide text-white drop-shadow-xs">
-              器物有灵，创意成章。
+        <div className="relative z-10 max-w-md space-y-6">
+          <div>
+            <h2 className="text-[26px] font-semibold tracking-tight leading-snug text-white">
+              文创研发协同与资产管理平台
             </h2>
-            <p className="text-xs text-white/80 mt-2 leading-relaxed">
-              馆藏文物原型解析 · 多模态 AI 辅助创意 · Adobe 专业深化工作流
+            <p className="text-[13px] text-[#9CA3AF] mt-2.5 leading-relaxed">
+              面向博物馆文创团队的内部设计生产系统，统一管理项目立项、参考素材、画布协同出图、审稿打样及企业知识资产。
             </p>
           </div>
 
-          <div className="flex items-center justify-between lg:justify-end gap-6 text-[11px] text-white/75">
-            <span>馆藏灵感 · 南宋龙泉窑青瓷莲瓣纹</span>
-            <span className="hidden sm:inline">© 2026 博韵文化</span>
+          <div className="space-y-3 pt-4 border-t border-white/10">
+            <div className="flex items-start gap-3">
+              <ShieldCheck className="w-4 h-4 text-[#60A5FA] shrink-0 mt-0.5" />
+              <div>
+                <div className="text-xs font-medium text-white">内网部署与权限隔离</div>
+                <div className="text-[11.5px] text-[#9CA3AF] mt-0.5">
+                  支持按专业小组与岗位隔离数据，密钥加密托管，馆方受限原图外发前强提醒拦截。
+                </div>
+              </div>
+            </div>
+            <div className="flex items-start gap-3">
+              <Layers className="w-4 h-4 text-[#60A5FA] shrink-0 mt-0.5" />
+              <div>
+                <div className="text-xs font-medium text-white">生产级设计链路闭环</div>
+                <div className="text-[11.5px] text-[#9CA3AF] mt-0.5">
+                  覆盖线稿矢量导出、多图融合、三视图与礼盒延展、正式版本比对及工厂多轮打样留痕。
+                </div>
+              </div>
+            </div>
+            <div className="flex items-start gap-3">
+              <Database className="w-4 h-4 text-[#60A5FA] shrink-0 mt-0.5" />
+              <div>
+                <div className="text-xs font-medium text-white">数据持久化与定向恢复</div>
+                <div className="text-[11.5px] text-[#9CA3AF] mt-0.5">
+                  画布历史快照实时落盘，支持全量备份及指定项目定向恢复，保障研发资产可追溯。
+                </div>
+              </div>
+            </div>
           </div>
-        </footer>
+        </div>
+
+        <div className="relative z-10 text-[11px] text-[#6B7280] flex items-center justify-between">
+          <span>© {new Date().getFullYear()} 博韵文化 · 内部系统</span>
+          <span>v2.6 Enterprise</span>
+        </div>
+      </div>
+
+      {/* Right Clean Authentication Form */}
+      <div className="flex-1 flex flex-col justify-center items-center px-6 py-12 bg-white lg:bg-[#F7F8FA]">
+        <div className="w-full max-w-[380px] bg-white lg:border lg:border-[#E5E6EB] lg:rounded-lg lg:p-8 lg:shadow-[0_2px_8px_rgba(15,23,42,0.04)]">
+          <div className="flex items-center gap-2.5 mb-6 lg:hidden">
+            <div className="w-7 h-7 rounded-md bg-[#2563EB] text-white font-bold text-xs flex items-center justify-center">
+              BY
+            </div>
+            <span className="text-sm font-semibold text-[#1D2129]">博韵云创</span>
+          </div>
+
+          <div className="mb-6">
+            <h1 className="text-[20px] font-semibold text-[#1D2129]">账号登录</h1>
+            <p className="text-xs text-[#86909C] mt-1">请使用内部员工账号登录工作台</p>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div>
+              <label htmlFor="login-account" className="block text-xs font-medium text-[#4E5969] mb-1.5">
+                登录账号
+              </label>
+              <input
+                id="login-account"
+                name="account"
+                type="text"
+                autoComplete="username"
+                value={accountInput}
+                onChange={(e) => {
+                  setAccountInput(e.target.value);
+                  if (error) setError('');
+                }}
+                placeholder="请输入账号或邮箱"
+                className="w-full px-3 py-2 rounded-md bg-white border border-[#D0D5DD] text-sm text-[#1D2129] placeholder:text-[#98A2B3] focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 transition-colors"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="login-password" className="block text-xs font-medium text-[#4E5969] mb-1.5">
+                登录密码
+              </label>
+              <div className="relative">
+                <input
+                  id="login-password"
+                  name="password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (error) setError('');
+                  }}
+                  placeholder="请输入密码"
+                  className="w-full pl-3 pr-9 py-2 rounded-md bg-white border border-[#D0D5DD] text-sm text-[#1D2129] placeholder:text-[#98A2B3] focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 transition-colors"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#86909C] hover:text-[#1D2129] cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="login-captcha" className="block text-xs font-medium text-[#4E5969] mb-1.5">
+                图形验证码
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="login-captcha"
+                  name="captcha"
+                  type="text"
+                  maxLength={4}
+                  autoComplete="off"
+                  value={captchaInput}
+                  onChange={(e) => {
+                    setCaptchaInput(e.target.value);
+                    if (error) setError('');
+                  }}
+                  placeholder="4 位验证码"
+                  className="flex-1 min-w-0 px-3 py-2 rounded-md bg-white border border-[#D0D5DD] text-sm tracking-widest uppercase text-[#1D2129] placeholder:tracking-normal placeholder:normal-case placeholder:text-[#98A2B3] focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 transition-colors"
+                />
+                <button
+                  type="button"
+                  onClick={refreshCaptcha}
+                  title="点击刷新验证码"
+                  aria-label="刷新图形验证码"
+                  className="shrink-0 w-[112px] h-[38px] rounded-md overflow-hidden border border-[#D0D5DD] hover:border-[#2563EB] transition-colors cursor-pointer bg-[#F7F8FA] flex items-center justify-center"
+                >
+                  {captchaSvg ? (
+                    <img
+                      src={captchaSvg}
+                      alt="图形验证码"
+                      className="w-[112px] h-[38px] block select-none object-cover"
+                    />
+                  ) : (
+                    <span className="text-[11px] text-[#86909C]">加载中</span>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between text-xs pt-0.5">
+              <label className="inline-flex items-center gap-1.5 text-[#4E5969] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={remember}
+                  onChange={(e) => setRemember(e.target.checked)}
+                  className="rounded border-[#D0D5DD] accent-[#2563EB]"
+                />
+                <span>保持登录状态</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowForgotHint((v) => !v)}
+                className="text-[#4E5969] hover:text-[#2563EB] cursor-pointer"
+              >
+                忘记密码？
+              </button>
+            </div>
+
+            {showForgotHint && (
+              <div className="px-3 py-2 rounded-md bg-[#F7F8FA] border border-[#E5E6EB] text-[11.5px] text-[#4E5969]">
+                请联系部门主管或管理员在「团队管理」中重置账号密码。
+              </div>
+            )}
+
+            {error && (
+              <div className="px-3 py-2 rounded-md bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#DC2626]">
+                {error}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-medium flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-60"
+            >
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+              {loading ? '正在验证...' : '登录'}
+            </button>
+          </form>
+        </div>
       </div>
     </div>
   );

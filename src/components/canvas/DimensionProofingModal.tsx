@@ -957,20 +957,20 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="bg-[#F6F5F1] rounded-2xl border border-black/15 w-full max-w-[1380px] max-h-[95vh] flex flex-col overflow-hidden shadow-2xl"
+        className="bg-[#F6F5F1] rounded-lg border border-black/15 w-full max-w-[1380px] max-h-[95vh] flex flex-col overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Header */}
         <div className="px-5 py-3 bg-white border-b border-black/[0.07] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5">
-            <span className="w-8 h-8 rounded-xl bg-[#E9F3F1] text-[#135B56] flex items-center justify-center">
+            <span className="w-8 h-8 rounded-md bg-[#EFF6FF] text-[#2563EB] flex items-center justify-center">
               <Ruler className="w-4 h-4" />
             </span>
             <div>
-              <h3 className="text-sm font-bold text-[#1A1D1C]">
+              <h3 className="text-sm font-bold text-[#1D2129]">
                 文创产品工厂打样图工作台（基于真实文物/方案图 · A3 工程标准）
               </h3>
-              <p className="text-[11px] text-[#7A7F7C]">
+              <p className="text-[11px] text-[#64748B]">
                 自动识别器物真实轮廓并标注精准长宽高虚线标尺，组合主视图、工程线稿/多视角、色卡材质参照与工厂技术要求
               </p>
             </div>
@@ -978,7 +978,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-black/5 text-[#6E7370] cursor-pointer"
+            className="p-1.5 rounded-lg hover:bg-black/5 text-[#4E5969] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -990,8 +990,8 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
           <div className="w-full lg:w-[345px] shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-black/[0.07] p-4 overflow-y-auto space-y-3.5">
             {/* 1. Sheet Layout Selector */}
             <div>
-              <div className="text-[11px] font-semibold text-[#545956] mb-1.5">1. 打样图纸版式（A3 横版）</div>
-              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#F3F1EB]">
+              <div className="text-[11px] font-semibold text-[#4E5969] mb-1.5">1. 打样图纸版式（A3 横版）</div>
+              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-md bg-[#F3F1EB]">
                 {(
                   [
                     { id: 'engineering_sheet', label: '标准工程单', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
@@ -1005,8 +1005,8 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                     onClick={() => setLayout(item.id)}
                     className={`flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-all ${
                       layout === item.id
-                        ? 'bg-white text-[#135B56] shadow-xs'
-                        : 'text-[#6E7370] hover:text-[#1A1D1C]'
+                        ? 'bg-white text-[#2563EB] shadow-xs'
+                        : 'text-[#4E5969] hover:text-[#1D2129]'
                     }`}
                   >
                     {item.icon}
@@ -1017,11 +1017,11 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
             </div>
 
             {/* 2. View Image & Real AI Lineart Picker */}
-            <div className="rounded-xl bg-[#FAF8F4] border border-black/[0.06] p-3 space-y-2.5">
-              <div className="text-[11px] font-bold text-[#1A1D1C]">2. 图纸主图与辅助视图</div>
+            <div className="rounded-md bg-[#F7F8FA] border border-black/[0.06] p-3 space-y-2.5">
+              <div className="text-[11px] font-bold text-[#1D2129]">2. 图纸主图与辅助视图</div>
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <span className="text-[10.5px] font-medium text-[#6E7370]">A 区主视图（画布图稿）</span>
+                  <span className="text-[10.5px] font-medium text-[#4E5969]">A 区主视图（画布图稿）</span>
                   <div className="inline-flex rounded-md bg-white border border-black/10 p-0.5 text-[10px]">
                     <button
                       type="button"
@@ -1030,7 +1030,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                         setMainStyle('original');
                       }}
                       className={`px-1.5 py-0.5 rounded cursor-pointer ${
-                        mainNode.id !== canvasLineartNode?.id ? 'bg-[#135B56] text-white font-semibold' : 'text-[#6E7370]'
+                        mainNode.id !== canvasLineartNode?.id ? 'bg-[#2563EB] text-white font-semibold' : 'text-[#4E5969]'
                       }`}
                     >
                       原图
@@ -1046,7 +1046,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                           }
                         }}
                         className={`px-1.5 py-0.5 rounded cursor-pointer ${
-                          mainNode.id === canvasLineartNode.id ? 'bg-[#135B56] text-white font-semibold' : 'text-[#6E7370]'
+                          mainNode.id === canvasLineartNode.id ? 'bg-[#2563EB] text-white font-semibold' : 'text-[#4E5969]'
                         }`}
                       >
                         AI 白描线稿
@@ -1059,7 +1059,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                             onGenerateAiByDimensions(buildSpec(), 'lineart');
                             onClose();
                           }}
-                          className="px-1.5 py-0.5 rounded text-[#135B56] hover:bg-[#E9F3F1] font-medium cursor-pointer"
+                          className="px-1.5 py-0.5 rounded text-[#2563EB] hover:bg-[#EFF6FF] font-medium cursor-pointer"
                         >
                           + AI提线稿
                         </button>
@@ -1073,7 +1073,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                     setMainNodeId(e.target.value);
                     setMainStyle('original');
                   }}
-                  className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-black/15 text-xs focus:outline-none focus:border-[#135B56]"
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-black/15 text-xs focus:outline-none focus:border-[#2563EB]"
                 >
                   {selectableNodes.map((n) => (
                     <option key={n.id} value={n.id}>
@@ -1081,7 +1081,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                     </option>
                   ))}
                 </select>
-                <div className="text-[10px] text-[#868B87] mt-1">
+                <div className="text-[10px] text-[#86909C] mt-1">
                   线稿仅使用 AI 提取的高精度白描线稿（绝不用失真滤镜糊图）
                 </div>
               </div>
@@ -1089,12 +1089,12 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
               {layout === 'engineering_sheet' && (
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <span className="text-[10.5px] font-medium text-[#6E7370]">B 区右上辅图（线稿 / 三视图）</span>
+                    <span className="text-[10.5px] font-medium text-[#4E5969]">B 区右上辅图（线稿 / 三视图）</span>
                     {auxAssets?.isLightBg && (
                       <button
                         type="button"
                         onClick={() => setAuxStyle((s) => (s === 'clean_white' ? 'original' : 'clean_white'))}
-                        className="text-[10px] text-[#135B56] hover:underline cursor-pointer"
+                        className="text-[10px] text-[#2563EB] hover:underline cursor-pointer"
                       >
                         {auxStyle === 'clean_white' ? '已去灰底' : '一键去灰底'}
                       </button>
@@ -1106,7 +1106,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                       setAuxNodeId(e.target.value);
                       setAuxStyle('original');
                     }}
-                    className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-black/15 text-xs focus:outline-none focus:border-[#135B56]"
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-black/15 text-xs focus:outline-none focus:border-[#2563EB]"
                   >
                     {selectableNodes.map((n) => (
                       <option key={n.id} value={n.id}>
@@ -1119,9 +1119,9 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
             </div>
 
             {/* 3. L / W / H Dimensions */}
-            <div className="rounded-xl bg-[#FAF8F4] border border-black/[0.06] p-3 space-y-2.5">
+            <div className="rounded-md bg-[#F7F8FA] border border-black/[0.06] p-3 space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-[#1A1D1C]">3. 输入产品精确长宽高</span>
+                <span className="text-[11px] font-bold text-[#1D2129]">3. 输入产品精确长宽高</span>
                 <div className="inline-flex rounded-lg bg-white border border-black/10 p-0.5 text-[10.5px]">
                   {(['mm', 'cm'] as const).map((u) => (
                     <button
@@ -1129,7 +1129,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                       type="button"
                       onClick={() => setUnit(u)}
                       className={`px-2 py-0.5 rounded-md font-mono font-semibold cursor-pointer ${
-                        unit === u ? 'bg-[#135B56] text-white' : 'text-[#6E7370]'
+                        unit === u ? 'bg-[#2563EB] text-white' : 'text-[#4E5969]'
                       }`}
                     >
                       {u}
@@ -1144,7 +1144,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                     type="text"
                     value={prefixL}
                     onChange={(e) => setPrefixL(e.target.value)}
-                    className="w-full text-[10px] text-[#6E7370] bg-transparent mb-0.5 outline-none focus:text-[#135B56]"
+                    className="w-full text-[10px] text-[#4E5969] bg-transparent mb-0.5 outline-none focus:text-[#2563EB]"
                   />
                   <input
                     type="number"
@@ -1153,7 +1153,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                     step="any"
                     value={length}
                     onChange={(e) => setLength(Number(e.target.value) || 0)}
-                    className="w-full px-2 py-1.5 rounded-lg bg-white border border-black/15 text-xs font-mono font-bold text-[#1A1D1C] focus:outline-none focus:border-[#135B56]"
+                    className="w-full px-2 py-1.5 rounded-lg bg-white border border-black/15 text-xs font-mono font-bold text-[#1D2129] focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>
                 <div>
@@ -1161,7 +1161,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                     type="text"
                     value={prefixW}
                     onChange={(e) => setPrefixW(e.target.value)}
-                    className="w-full text-[10px] text-[#6E7370] bg-transparent mb-0.5 outline-none focus:text-[#135B56]"
+                    className="w-full text-[10px] text-[#4E5969] bg-transparent mb-0.5 outline-none focus:text-[#2563EB]"
                   />
                   <input
                     type="number"
@@ -1170,7 +1170,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                     step="any"
                     value={width}
                     onChange={(e) => setWidth(Number(e.target.value) || 0)}
-                    className="w-full px-2 py-1.5 rounded-lg bg-white border border-black/15 text-xs font-mono font-bold text-[#1A1D1C] focus:outline-none focus:border-[#135B56]"
+                    className="w-full px-2 py-1.5 rounded-lg bg-white border border-black/15 text-xs font-mono font-bold text-[#1D2129] focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>
                 <div>
@@ -1178,7 +1178,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                     type="text"
                     value={prefixH}
                     onChange={(e) => setPrefixH(e.target.value)}
-                    className="w-full text-[10px] text-[#6E7370] bg-transparent mb-0.5 outline-none focus:text-[#135B56]"
+                    className="w-full text-[10px] text-[#4E5969] bg-transparent mb-0.5 outline-none focus:text-[#2563EB]"
                   />
                   <input
                     type="number"
@@ -1187,7 +1187,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                     step="any"
                     value={height}
                     onChange={(e) => setHeight(Number(e.target.value) || 0)}
-                    className="w-full px-2 py-1.5 rounded-lg bg-white border border-black/15 text-xs font-mono font-bold text-[#1A1D1C] focus:outline-none focus:border-[#135B56]"
+                    className="w-full px-2 py-1.5 rounded-lg bg-white border border-black/15 text-xs font-mono font-bold text-[#1D2129] focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>
               </div>
@@ -1221,7 +1221,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                         );
                       }
                     }}
-                    className="px-2 py-0.5 rounded-md bg-white border border-black/10 hover:border-[#135B56] hover:text-[#135B56] text-[10px] text-[#545956] cursor-pointer"
+                    className="px-2 py-0.5 rounded-md bg-white border border-black/10 hover:border-[#2563EB] hover:text-[#2563EB] text-[10px] text-[#4E5969] cursor-pointer"
                   >
                     {pr.label}
                   </button>
@@ -1231,7 +1231,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
 
             {/* 4. Local Detail Callout Pins */}
             <div className="space-y-1.5">
-              <div className="text-[11px] font-semibold text-[#545956]">4. 局部细部引线标注（可拖动）</div>
+              <div className="text-[11px] font-semibold text-[#4E5969]">4. 局部细部引线标注（可拖动）</div>
               <div className="flex gap-1.5">
                 <input
                   type="text"
@@ -1244,12 +1244,12 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                     }
                   }}
                   placeholder="如：口径 Ø72mm / 壁厚 3.5mm"
-                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-black/15 text-xs focus:outline-none focus:border-[#135B56]"
+                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-black/15 text-xs focus:outline-none focus:border-[#2563EB]"
                 />
                 <button
                   type="button"
                   onClick={handleAddPin}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   加注
@@ -1260,7 +1260,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                   {extraPins.map((pin) => (
                     <div
                       key={pin.id}
-                      className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#FAF8F4] border border-black/[0.06] text-[11px]"
+                      className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#F7F8FA] border border-black/[0.06] text-[11px]"
                     >
                       <input
                         type="text"
@@ -1270,7 +1270,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                             prev.map((x) => (x.id === pin.id ? { ...x, label: e.target.value } : x))
                           )
                         }
-                        className="flex-1 bg-transparent font-medium text-[#1A1D1C] outline-none"
+                        className="flex-1 bg-transparent font-medium text-[#1D2129] outline-none"
                       />
                       <button
                         type="button"
@@ -1288,7 +1288,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
             {/* 5. Technical Requirements */}
             <div className="space-y-2 pt-2 border-t border-black/[0.06]">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold text-[#545956]">5. 工厂技术要求（印入图签栏）</span>
+                <span className="text-[11px] font-semibold text-[#4E5969]">5. 工厂技术要求（印入图签栏）</span>
                 <select
                   value={tolerance}
                   onChange={(e) => setTolerance(e.target.value)}
@@ -1306,28 +1306,28 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                 value={materialNote}
                 onChange={(e) => setMaterialNote(e.target.value)}
                 placeholder="1. 主材质标准"
-                className="w-full px-2.5 py-1.5 rounded-lg border border-black/12 text-[11px] focus:outline-none focus:border-[#135B56]"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-black/12 text-[11px] focus:outline-none focus:border-[#2563EB]"
               />
               <input
                 type="text"
                 value={craftNote}
                 onChange={(e) => setCraftNote(e.target.value)}
                 placeholder="2. 表面工艺要求"
-                className="w-full px-2.5 py-1.5 rounded-lg border border-black/12 text-[11px] focus:outline-none focus:border-[#135B56]"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-black/12 text-[11px] focus:outline-none focus:border-[#2563EB]"
               />
               <input
                 type="text"
                 value={colorNote}
                 onChange={(e) => setColorNote(e.target.value)}
                 placeholder="3. Pantone / 核色标准"
-                className="w-full px-2.5 py-1.5 rounded-lg border border-black/12 text-[11px] focus:outline-none focus:border-[#135B56]"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-black/12 text-[11px] focus:outline-none focus:border-[#2563EB]"
               />
               <input
                 type="text"
                 value={shrinkageNote}
                 onChange={(e) => setShrinkageNote(e.target.value)}
                 placeholder="4. 公差/收缩率与验收备注"
-                className="w-full px-2.5 py-1.5 rounded-lg border border-black/12 text-[11px] focus:outline-none focus:border-[#135B56]"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-black/12 text-[11px] focus:outline-none focus:border-[#2563EB]"
               />
             </div>
           </div>
@@ -1335,15 +1335,15 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
           {/* Right Interactive A3 Engineering Drawing Sheet Preview */}
           <div className="flex-1 min-w-0 bg-[#E5E3DC] p-3.5 flex flex-col items-center justify-center overflow-auto">
             <div className="mb-2 w-full max-w-[960px] flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/95 border border-black/10 text-[11px] text-[#545956] shadow-2xs">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/95 border border-black/10 text-[11px] text-[#4E5969] shadow-2xs">
                 {processingImg ? (
                   <>
-                    <Loader2 className="w-3 h-3 animate-spin text-[#135B56]" />
+                    <Loader2 className="w-3 h-3 animate-spin text-[#2563EB]" />
                     正在自动识别器物轮廓并生成白底/线稿...
                   </>
                 ) : (
                   <>
-                    <Move className="w-3 h-3 text-[#135B56]" />
+                    <Move className="w-3 h-3 text-[#2563EB]" />
                     已自动紧贴器物真实边缘 · 可拖动 4 个绿色角点或左侧橙色引线微调标注位置
                   </>
                 )}
@@ -1353,14 +1353,14 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                   type="button"
                   disabled={previewZoom <= 0.6}
                   onClick={() => setPreviewZoom((z) => Math.max(0.6, Number((z - 0.2).toFixed(2))))}
-                  className="w-6 h-6 rounded hover:bg-[#F4F3EF] flex items-center justify-center text-[#545956] disabled:opacity-35 cursor-pointer"
+                  className="w-6 h-6 rounded hover:bg-[#F2F3F5] flex items-center justify-center text-[#4E5969] disabled:opacity-35 cursor-pointer"
                 >
                   <ZoomOut className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
                   onClick={() => setPreviewZoom(1)}
-                  className="px-1.5 h-6 rounded hover:bg-[#F4F3EF] text-[11px] font-mono font-semibold text-[#1A1D1C] min-w-[44px] cursor-pointer"
+                  className="px-1.5 h-6 rounded hover:bg-[#F2F3F5] text-[11px] font-mono font-semibold text-[#1D2129] min-w-[44px] cursor-pointer"
                 >
                   {Math.round(previewZoom * 100)}%
                 </button>
@@ -1368,7 +1368,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                   type="button"
                   disabled={previewZoom >= 2.2}
                   onClick={() => setPreviewZoom((z) => Math.min(2.2, Number((z + 0.2).toFixed(2))))}
-                  className="w-6 h-6 rounded hover:bg-[#F4F3EF] flex items-center justify-center text-[#545956] disabled:opacity-35 cursor-pointer"
+                  className="w-6 h-6 rounded hover:bg-[#F2F3F5] flex items-center justify-center text-[#4E5969] disabled:opacity-35 cursor-pointer"
                 >
                   <ZoomIn className="w-3.5 h-3.5" />
                 </button>
@@ -1376,7 +1376,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setPreviewZoom(1)}
-                    className="w-6 h-6 rounded hover:bg-[#F4F3EF] flex items-center justify-center text-[#135B56] cursor-pointer"
+                    className="w-6 h-6 rounded hover:bg-[#F2F3F5] flex items-center justify-center text-[#2563EB] cursor-pointer"
                   >
                     <RotateCcw className="w-3 h-3" />
                   </button>
@@ -1418,7 +1418,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                 </text>
 
                 {/* ==================== MAIN ARTIFACT / PRODUCT VIEW ==================== */}
-                <text x={PAD + 16} y={BODY_TOP + 26} fontSize={13} fontWeight={700} fill="#135B56">
+                <text x={PAD + 16} y={BODY_TOP + 26} fontSize={13} fontWeight={700} fill="#2563EB">
                   {layout === 'flat_craft'
                     ? 'A. 正面平面图案与异形轮廓（外尺寸标注）'
                     : layout === 'single_detail'
@@ -1457,7 +1457,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                   width={bw}
                   height={bh}
                   fill="transparent"
-                  stroke={layout === 'flat_craft' ? '#DC2626' : '#135B56'}
+                  stroke={layout === 'flat_craft' ? '#DC2626' : '#2563EB'}
                   strokeWidth={layout === 'flat_craft' ? 1.4 : 1}
                   strokeDasharray="5 4"
                   strokeOpacity={layout === 'flat_craft' ? 0.7 : 0.4}
@@ -1489,7 +1489,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                     cx={h.x}
                     cy={h.y}
                     r={6.5}
-                    fill="#135B56"
+                    fill="#2563EB"
                     stroke="#FFFFFF"
                     strokeWidth={2.2}
                     style={{ cursor: h.cursor }}
@@ -1551,7 +1551,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                     <line x1={825} y1={BODY_TOP + 390} x2={SVG_W - PAD} y2={BODY_TOP + 390} stroke="#1E293B" strokeWidth={1.4} />
 
                     {/* Top-Right: B. Auxiliary Lineart / Side / Multiview (truthful title & label!) */}
-                    <text x={842} y={BODY_TOP + 26} fontSize={13} fontWeight={700} fill="#135B56">
+                    <text x={842} y={BODY_TOP + 26} fontSize={13} fontWeight={700} fill="#2563EB">
                       {auxNode.role === 'multiview'
                         ? 'B. 同源多视角三视图（正 / 侧 / 俯）'
                         : auxNode.role === 'lineart'
@@ -1625,7 +1625,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                     )}
 
                     {/* Bottom-Right: C. Color / Material Reference + Swatches + Summary */}
-                    <text x={842} y={BODY_TOP + 416} fontSize={13} fontWeight={700} fill="#135B56">
+                    <text x={842} y={BODY_TOP + 416} fontSize={13} fontWeight={700} fill="#2563EB">
                       C. 彩色材质效果参照与色卡
                     </text>
                     <rect x={844} y={BODY_TOP + 432} width={220} height={220} rx={6} fill="#F8FAFC" stroke="#CBD5E1" strokeWidth={1.2} />
@@ -1678,7 +1678,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                 {layout === 'flat_craft' && (
                   <g>
                     <line x1={825} y1={BODY_TOP} x2={825} y2={BODY_TOP + BODY_H} stroke="#1E293B" strokeWidth={1.5} />
-                    <text x={844} y={BODY_TOP + 28} fontSize={13.5} fontWeight={700} fill="#135B56">
+                    <text x={844} y={BODY_TOP + 28} fontSize={13.5} fontWeight={700} fill="#2563EB">
                       B. 剖面厚度层级结构示意（总厚 {fmtDim(derived.H, unit)}）
                     </text>
 
@@ -1728,7 +1728,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
 
                     {/* Color Reference below cross section */}
                     <line x1={825} y1={BODY_TOP + 390} x2={SVG_W - PAD} y2={BODY_TOP + 390} stroke="#1E293B" strokeWidth={1.2} />
-                    <text x={844} y={BODY_TOP + 420} fontSize={13} fontWeight={700} fill="#135B56">
+                    <text x={844} y={BODY_TOP + 420} fontSize={13} fontWeight={700} fill="#2563EB">
                       C. 刀模线与图层规范
                     </text>
                     <text x={844} y={BODY_TOP + 450} fontSize={12.5} fill="#334155">
@@ -1858,7 +1858,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                   <line x1={1156} y1={SVG_H - PAD - BOT_BAR_H} x2={1156} y2={SVG_H - PAD} stroke="#1E293B" strokeWidth={1} />
 
                   <text x={840} y={SVG_H - PAD - BOT_BAR_H + 18} fontSize={11} fill="#64748B">总体尺寸（{prefixL} × {prefixW} × {prefixH}）</text>
-                  <text x={840} y={SVG_H - PAD - BOT_BAR_H + 38} fontSize={13.5} fontWeight={700} fill="#135B56">
+                  <text x={840} y={SVG_H - PAD - BOT_BAR_H + 38} fontSize={13.5} fontWeight={700} fill="#2563EB">
                     {`${derived.L}×${derived.W}×${derived.H} ${unit}  (${derived.alt.replace(/\s+/g, '')})`}
                   </text>
 
@@ -1898,7 +1898,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                 onGenerateProofingSpec(buildSpec());
                 onClose();
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#135B56]/30 bg-[#E9F3F1]/70 hover:bg-[#E9F3F1] text-[#135B56] text-xs font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-[#2563EB]/30 bg-[#EFF6FF]/70 hover:bg-[#EFF6FF] text-[#2563EB] text-xs font-semibold cursor-pointer"
             >
               <ClipboardList className="w-3.5 h-3.5" />
               按此尺寸同步生成 AI 打样工艺单
@@ -1911,9 +1911,9 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                   onGenerateAiByDimensions(buildSpec(), 'multiview');
                   onClose();
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-black/12 bg-[#FAF8F4] hover:border-[#135B56] hover:text-[#135B56] text-[#1A1D1C] text-xs font-medium cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-black/12 bg-[#F7F8FA] hover:border-[#2563EB] hover:text-[#2563EB] text-[#1D2129] text-xs font-medium cursor-pointer"
               >
-                <Sparkles className="w-3.5 h-3.5 text-[#B58E49]" />
+                <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
                 AI 生成同比例白底三视图
               </button>
             )}
@@ -1924,9 +1924,9 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
                   onGenerateAiByDimensions(buildSpec(), 'lineart');
                   onClose();
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-black/12 bg-[#FAF8F4] hover:border-[#135B56] hover:text-[#135B56] text-[#1A1D1C] text-xs font-medium cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-black/12 bg-[#F7F8FA] hover:border-[#2563EB] hover:text-[#2563EB] text-[#1D2129] text-xs font-medium cursor-pointer"
               >
-                <Wand2 className="w-3.5 h-3.5 text-[#135B56]" />
+                <Wand2 className="w-3.5 h-3.5 text-[#2563EB]" />
                 AI 提取高精度工程线稿
               </button>
             )}
@@ -1934,7 +1934,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
 
           <div className="flex flex-wrap items-center gap-2">
             {savedNotice && (
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#135B56]">
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563EB]">
                 <Check className="w-3.5 h-3.5" />
                 {savedNotice}
               </span>
@@ -1942,7 +1942,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
             <button
               type="button"
               onClick={handleDownloadSvg}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-black/15 hover:border-[#135B56] hover:text-[#135B56] text-xs font-medium text-[#1A1D1C] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-black/15 hover:border-[#2563EB] hover:text-[#2563EB] text-xs font-medium text-[#1D2129] cursor-pointer"
             >
               <FileCode2 className="w-3.5 h-3.5" />
               导出 SVG 矢量图
@@ -1951,7 +1951,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
               type="button"
               disabled={exporting}
               onClick={() => void handleDownloadPng()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-black/15 hover:border-[#135B56] hover:text-[#135B56] text-xs font-medium text-[#1A1D1C] cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-black/15 hover:border-[#2563EB] hover:text-[#2563EB] text-xs font-medium text-[#1D2129] cursor-pointer disabled:opacity-50"
             >
               <Download className="w-3.5 h-3.5" />
               下载高清 PNG
@@ -1960,7 +1960,7 @@ export const DimensionProofingModal: React.FC<DimensionProofingModalProps> = ({
               type="button"
               disabled={exporting}
               onClick={() => void handleApplyCanvas()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold cursor-pointer disabled:opacity-50 shadow-sm"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer disabled:opacity-50 shadow-sm"
             >
               {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
               贴回画布（A3 打样图）

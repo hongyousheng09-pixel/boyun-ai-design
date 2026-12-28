@@ -53,7 +53,7 @@ const TYPE_META: Record<KnowledgeType, string> = {
 const SCOPE_META: Record<PermissionScope, { label: string; colorClass: string; icon: React.ReactNode }> = {
   enterprise: {
     label: '全员共享',
-    colorClass: 'bg-[#EBF5F4] text-[#0F5F5B]',
+    colorClass: 'bg-[#EBF5F4] text-[#2563EB]',
     icon: <Globe className="w-3 h-3" />,
   },
   department: {
@@ -390,16 +390,12 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
   return (
     <div className="w-full px-6 md:px-8 xl:px-10 2xl:px-12 py-8 space-y-6">
       {/* Editorial Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#1C1917]/[0.065]">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#1D2129]/[0.065]">
         <div>
-          <div className="inline-flex items-center gap-2 text-[11px] font-semibold tracking-[0.2em] uppercase text-[#B08948] mb-1.5">
-            <span className="w-5 h-[1.5px] bg-[#B08948]/70 rounded-full" />
-            CURATED KNOWLEDGE BASE
-          </div>
-          <h1 className="text-[30px] font-serif-cn font-semibold tracking-tight text-[#1A1816] leading-tight">
+          <h1 className="text-[20px] font-semibold tracking-tight text-[#1D2129] leading-snug">
             设计知识库
           </h1>
-          <p className="text-[13px] text-[#7A756D] mt-1.5">
+          <p className="text-[13px] text-[#64748B] mt-1.5">
             {currentRole === 'lead'
               ? `全部可见 ${assets.length} 份文创知识资产 · 支持以图搜图、标签筛选与一键复用`
               : `按「${currentDesignerName} · ${currentDesignerGroup}」权限显示 ${assets.length} / ${totalAssetCount} 份资产`}
@@ -407,12 +403,12 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex p-1 rounded-xl bg-[#EFECE5] border border-[#1C1917]/[0.06] text-xs">
+          <div className="inline-flex p-1 rounded-md bg-[#EBEDF0] border border-[#1D2129]/[0.06] text-xs">
             <button
               type="button"
               onClick={() => setKbTab('internal')}
               className={`px-3.5 py-1.5 rounded-lg font-medium cursor-pointer transition-all ${
-                kbTab === 'internal' ? 'bg-white text-[#135B56] shadow-2xs' : 'text-[#656A67] hover:text-[#1A1816]'
+                kbTab === 'internal' ? 'bg-white text-[#2563EB] shadow-2xs' : 'text-[#4E5969] hover:text-[#1D2129]'
               }`}
             >
               企业内部知识库 ({assets.length})
@@ -421,7 +417,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
               type="button"
               onClick={() => setKbTab('external')}
               className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg font-medium cursor-pointer transition-all ${
-                kbTab === 'external' ? 'bg-white text-[#135B56] shadow-2xs' : 'text-[#656A67] hover:text-[#1A1816]'
+                kbTab === 'external' ? 'bg-white text-[#2563EB] shadow-2xs' : 'text-[#4E5969] hover:text-[#1D2129]'
               }`}
             >
               <Globe className="w-3.5 h-3.5" />
@@ -431,7 +427,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
           {!isReviewer && (
             <button
               onClick={() => setShowUploadModal(true)}
-              className="studio-btn-primary inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-medium cursor-pointer"
+              className="studio-btn-primary inline-flex items-center gap-1.5 px-5 py-2.5 rounded-md text-xs font-medium cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               上传外部成品
@@ -443,10 +439,10 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
       {kbTab === 'external' ? (
         <div className="space-y-5">
           {/* External Public Museum Search Bar */}
-          <div className="studio-toolbar rounded-2xl p-4 space-y-3">
+          <div className="studio-toolbar rounded-lg p-4 space-y-3">
             <div className="flex flex-col sm:flex-row gap-2.5">
               <div className="relative flex-1">
-                <Search className="w-4 h-4 text-[#8C877E] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-[#86909C] absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={extSearchQuery}
@@ -455,21 +451,21 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                     if (e.key === 'Enter') void runExternalSearch();
                   }}
                   placeholder="输入中文或英文文物关键词（如：青铜器、博山炉、青瓷、青花瓷、龙纹、玉器、茶具、景泰蓝）..."
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-[#1C1917]/[0.08] text-xs focus:outline-none focus:border-[#135B56]"
+                  className="w-full pl-10 pr-4 py-2.5 rounded-md bg-white border border-[#1D2129]/[0.08] text-xs focus:outline-none focus:border-[#2563EB]"
                 />
               </div>
               <button
                 type="button"
                 disabled={extSearching || !extSearchQuery.trim()}
                 onClick={() => void runExternalSearch()}
-                className="studio-btn-primary inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-medium cursor-pointer disabled:opacity-50"
+                className="studio-btn-primary inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-md text-xs font-medium cursor-pointer disabled:opacity-50"
               >
                 {extSearching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
                 {extSearching ? '检索公开馆藏中...' : '检索 CC0 公开馆藏'}
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span className="text-[#7A756D]">快捷检索：</span>
+              <span className="text-[#64748B]">快捷检索：</span>
               {['青铜器', '青瓷', '青花瓷', '博山炉', '龙纹', '玉器', '唐三彩', '景泰蓝', '茶具'].map((kw) => (
                 <button
                   key={kw}
@@ -478,26 +474,26 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                     setExtSearchQuery(kw);
                     void runExternalSearch(kw);
                   }}
-                  className="px-2.5 py-0.5 rounded-full bg-white border border-black/[0.08] hover:border-[#135B56] hover:text-[#135B56] text-[#545956] cursor-pointer"
+                  className="px-2.5 py-0.5 rounded-full bg-white border border-black/[0.08] hover:border-[#2563EB] hover:text-[#2563EB] text-[#4E5969] cursor-pointer"
                 >
                   {kw}
                 </button>
               ))}
               {extTranslatedQuery && (
-                <span className="ml-auto text-[10.5px] text-[#8C877E] font-mono">
+                <span className="ml-auto text-[10.5px] text-[#86909C] font-mono">
                   映射馆藏词：{extTranslatedQuery}
                 </span>
               )}
             </div>
-            <div className="text-[11px] text-[#9A6E26] bg-[#FEF6E7] border border-[#B08948]/20 rounded-xl px-3 py-2 flex items-center gap-2">
+            <div className="text-[11px] text-[#9A6E26] bg-[#FEF6E7] border border-[#2563EB]/20 rounded-md px-3 py-2 flex items-center gap-2">
               <Shield className="w-3.5 h-3.5 shrink-0" />
               <span>所有外部检索结果均强制保留官方来源网址与版权说明；一键入库默认先存为「个人草稿」，经人工核验后方可共享给团队。</span>
             </div>
           </div>
 
           {extSearchWarning && (
-            <div className="rounded-2xl bg-white border border-[#1C1917]/[0.08] p-5 text-xs text-[#6E6A63] flex items-start gap-2.5">
-              <AlertCircle className="w-4 h-4 text-[#B08948] shrink-0 mt-0.5" />
+            <div className="rounded-lg bg-white border border-[#1D2129]/[0.08] p-5 text-xs text-[#4E5969] flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
               <span>{extSearchWarning}</span>
             </div>
           )}
@@ -505,8 +501,8 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
           {extResults.length > 0 && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
               {extResults.map((item) => (
-                <div key={item.id} className="studio-card rounded-2xl overflow-hidden flex flex-col">
-                  <div className="relative aspect-[4/3] bg-[#EFECE5] overflow-hidden">
+                <div key={item.id} className="studio-card rounded-lg overflow-hidden flex flex-col">
+                  <div className="relative aspect-[4/3] bg-[#EBEDF0] overflow-hidden">
                     <img
                       src={item.image}
                       alt={item.title}
@@ -520,16 +516,16 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                   </div>
                   <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
                     <div>
-                      <h3 className="text-xs font-semibold text-[#1A1816] line-clamp-2 leading-snug">{item.title}</h3>
-                      <div className="text-[10.5px] text-[#7A756D] mt-1 truncate">{item.dynasty} · {item.category}</div>
-                      {item.medium && <div className="text-[10px] text-[#8C877E] truncate mt-0.5">{item.medium}</div>}
+                      <h3 className="text-xs font-semibold text-[#1D2129] line-clamp-2 leading-snug">{item.title}</h3>
+                      <div className="text-[10.5px] text-[#64748B] mt-1 truncate">{item.dynasty} · {item.category}</div>
+                      {item.medium && <div className="text-[10px] text-[#86909C] truncate mt-0.5">{item.medium}</div>}
                     </div>
                     <div className="flex items-center justify-between gap-2 pt-2 border-t border-black/[0.05]">
                       <a
                         href={item.sourceUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-0.5 text-[11px] text-[#545956] hover:text-[#135B56] hover:underline"
+                        className="inline-flex items-center gap-0.5 text-[11px] text-[#4E5969] hover:text-[#2563EB] hover:underline"
                       >
                         官方来源 <ArrowUpRight className="w-3 h-3" />
                       </a>
@@ -538,7 +534,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                           type="button"
                           disabled={importingExtId === item.id}
                           onClick={() => void handleImportExternalResult(item)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E9F3F1] hover:bg-[#135B56] text-[#135B56] hover:text-white text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EFF6FF] hover:bg-[#2563EB] text-[#2563EB] hover:text-white text-[11px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
                         >
                           {importingExtId === item.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Plus className="w-3 h-3" />}
                           入库留痕
@@ -552,10 +548,10 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
           )}
 
           {/* Official Museum Portals (including Chinese domestic official portals!) */}
-          <div className="studio-card rounded-2xl p-5 space-y-3">
+          <div className="studio-card rounded-lg p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[#1A1816]">权威官方数字文物库直达入口</h2>
-              <span className="text-[11px] text-[#8C877E]">查找参考图后，点右上角「上传外部成品」并粘贴来源网址即可留痕入库</span>
+              <h2 className="text-sm font-semibold text-[#1D2129]">权威官方数字文物库直达入口</h2>
+              <span className="text-[11px] text-[#86909C]">查找参考图后，点右上角「上传外部成品」并粘贴来源网址即可留痕入库</span>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {extPortals.map((pt) => (
@@ -564,18 +560,18 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                   href={pt.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="p-3.5 rounded-xl bg-[#FAF8F4] hover:bg-[#E9F3F1]/60 border border-[#1C1917]/[0.07] hover:border-[#135B56]/35 flex items-start justify-between gap-2 transition-colors"
+                  className="p-3.5 rounded-md bg-[#F7F8FA] hover:bg-[#EFF6FF]/60 border border-[#1D2129]/[0.07] hover:border-[#2563EB]/35 flex items-start justify-between gap-2 transition-colors"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-semibold text-[#1A1816] truncate">{pt.name}</span>
-                      <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-white border border-black/[0.08] text-[#135B56] shrink-0">
+                      <span className="text-xs font-semibold text-[#1D2129] truncate">{pt.name}</span>
+                      <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-white border border-black/[0.08] text-[#2563EB] shrink-0">
                         {pt.region}
                       </span>
                     </div>
-                    <p className="text-[10.5px] text-[#7A756D] mt-1">{pt.note}</p>
+                    <p className="text-[10.5px] text-[#64748B] mt-1">{pt.note}</p>
                   </div>
-                  <ArrowUpRight className="w-3.5 h-3.5 text-[#8C877E] shrink-0 mt-0.5" />
+                  <ArrowUpRight className="w-3.5 h-3.5 text-[#86909C] shrink-0 mt-0.5" />
                 </a>
               ))}
             </div>
@@ -584,32 +580,32 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
       ) : (
       <>
       {/* Cohesive Frosted Curatorial Command Deck */}
-      <div className="studio-toolbar rounded-2xl p-3.5 space-y-3">
+      <div className="studio-toolbar rounded-lg p-3.5 space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-[#8C877E] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[#86909C] absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="搜索博物馆、文物原型、材质、纹样或模型..."
-              className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-[#1C1917]/[0.08] text-xs placeholder:text-[#9C978E] focus:outline-none focus:border-[#135B56]"
+              className="w-full pl-10 pr-4 py-2.5 rounded-md bg-white border border-[#1D2129]/[0.08] text-xs placeholder:text-[#9C978E] focus:outline-none focus:border-[#2563EB]"
             />
           </div>
 
           <label
-            className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-medium border transition-all cursor-pointer shrink-0 ${
+            className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md text-xs font-medium border transition-all cursor-pointer shrink-0 ${
               visualSearchActive
-                ? 'bg-[#135B56] text-white border-[#135B56]'
-                : 'bg-white text-[#1A1816] border-[#1C1917]/[0.08] hover:border-[#135B56]/40 hover:text-[#135B56]'
+                ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                : 'bg-white text-[#1D2129] border-[#1D2129]/[0.08] hover:border-[#2563EB]/40 hover:text-[#2563EB]'
             }`}
           >
             {visualSearching ? (
-              <Loader2 className="w-4 h-4 text-[#135B56] animate-spin" />
+              <Loader2 className="w-4 h-4 text-[#2563EB] animate-spin" />
             ) : visualQueryImg ? (
               <img src={visualQueryImg} alt="检索图" className="w-4 h-4 rounded object-cover" />
             ) : (
-              <ImagePlus className="w-4 h-4 text-[#135B56]" />
+              <ImagePlus className="w-4 h-4 text-[#2563EB]" />
             )}
             <span>
               {visualSearching
@@ -649,7 +645,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                       subtitle: '正在按该图的器型与纹样特征匹配知识库',
                     })
                   }
-                  className="inline-flex items-center gap-1 px-3 py-2.5 rounded-xl bg-white border border-[#135B56]/35 text-xs font-medium text-[#135B56] hover:bg-[#E9F3F1] cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3 py-2.5 rounded-md bg-white border border-[#2563EB]/35 text-xs font-medium text-[#2563EB] hover:bg-[#EFF6FF] cursor-pointer"
                 >
                   <Eye className="w-3.5 h-3.5" />
                   查看原图
@@ -661,7 +657,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                   setVisualSearchActive(false);
                   setVisualQueryImg(null);
                 }}
-                className="px-3 py-2.5 rounded-xl bg-white border border-[#1C1917]/[0.08] text-xs text-[#5C5954] hover:text-[#1A1816] cursor-pointer"
+                className="px-3 py-2.5 rounded-md bg-white border border-[#1D2129]/[0.08] text-xs text-[#4E5969] hover:text-[#1D2129] cursor-pointer"
               >
                 清除
               </button>
@@ -671,16 +667,16 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           {currentRole === 'lead' && (
-            <div role="group" aria-label="审核状态" className="inline-flex gap-1 rounded-xl bg-[#EFECE5] p-1">
+            <div role="group" aria-label="审核状态" className="inline-flex gap-1 rounded-md bg-[#EBEDF0] p-1">
               {(['all', 'pending'] as const).map((value) => (
                 <button key={value} type="button" aria-pressed={review === value} onClick={() => setReview(value)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer ${review === value ? 'bg-white text-[#135B56] shadow-sm' : 'text-[#6E6A63]'}`}>
+                  className={`rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer ${review === value ? 'bg-white text-[#2563EB] shadow-sm' : 'text-[#4E5969]'}`}>
                   {value === 'all' ? '全部' : `待审核 (${pendingCount})`}
                 </button>
               ))}
             </div>
           )}
-          <div className="inline-flex items-center gap-1 bg-[#EFECE5]/90 p-1 rounded-xl">
+          <div className="inline-flex items-center gap-1 bg-[#EBEDF0]/90 p-1 rounded-md">
             {(
               [
                 { id: 'all', label: `全部 (${assets.length})` },
@@ -695,8 +691,8 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                 onClick={() => setTypeFilter(tab.id)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-all ${
                   typeFilter === tab.id
-                    ? 'bg-white text-[#1A1816] shadow-[0_1px_3px_rgba(28,25,23,0.08)]'
-                    : 'text-[#6E6A63] hover:text-[#1A1816]'
+                    ? 'bg-white text-[#1D2129] shadow-[0_1px_3px_rgba(28,25,23,0.08)]'
+                    : 'text-[#4E5969] hover:text-[#1D2129]'
                 }`}
               >
                 {tab.label}
@@ -752,15 +748,15 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
 
         {/* Cultural Element / Material / Style Tag Filter Strip (PRD 3.2) */}
         {allTags.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#1C1917]/[0.055]">
-            <span className="text-[11px] text-[#8C877E] mr-1">纹样与材质标签：</span>
+          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#1D2129]/[0.055]">
+            <span className="text-[11px] text-[#86909C] mr-1">纹样与材质标签：</span>
             <button
               type="button"
               onClick={() => setTagFilter('all')}
               className={`px-2.5 py-1 rounded-full text-[11px] cursor-pointer transition-all ${
                 tagFilter === 'all'
-                  ? 'bg-[#135B56] text-white font-medium shadow-[0_1px_4px_rgba(19,91,86,0.22)]'
-                  : 'bg-[#FAF8F4] border border-[#1C1917]/[0.07] text-[#5C5954] hover:border-[#135B56]/35'
+                  ? 'bg-[#2563EB] text-white font-medium shadow-[0_1px_4px_rgba(19,91,86,0.22)]'
+                  : 'bg-[#F7F8FA] border border-[#1D2129]/[0.07] text-[#4E5969] hover:border-[#2563EB]/35'
               }`}
             >
               全部标签
@@ -772,8 +768,8 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                 onClick={() => setTagFilter(tagFilter === tag ? 'all' : tag)}
                 className={`px-2.5 py-1 rounded-full text-[11px] cursor-pointer transition-all ${
                   tagFilter === tag
-                    ? 'bg-[#135B56] text-white font-medium shadow-[0_1px_4px_rgba(19,91,86,0.22)]'
-                    : 'bg-[#FAF8F4] border border-[#1C1917]/[0.07] text-[#5C5954] hover:border-[#135B56]/40 hover:text-[#135B56]'
+                    ? 'bg-[#2563EB] text-white font-medium shadow-[0_1px_4px_rgba(19,91,86,0.22)]'
+                    : 'bg-[#F7F8FA] border border-[#1D2129]/[0.07] text-[#4E5969] hover:border-[#2563EB]/40 hover:text-[#2563EB]'
                 }`}
               >
                 #{tag}
@@ -795,9 +791,9 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
             <div
               key={asset.id}
               onClick={() => openDetail(asset)}
-              className="group studio-card studio-card-hover rounded-[22px] overflow-hidden flex flex-col cursor-pointer"
+              className="group studio-card studio-card-hover rounded-lg overflow-hidden flex flex-col cursor-pointer"
             >
-              <div className="relative aspect-[4/3] bg-[#EFECE5] overflow-hidden">
+              <div className="relative aspect-[4/3] bg-[#EBEDF0] overflow-hidden">
                 <img
                   src={asset.image}
                   alt={asset.title}
@@ -805,11 +801,11 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                 />
 
                 <div className="absolute top-3 left-3 flex items-center gap-1.5">
-                  <span className="text-[10px] font-medium px-2.5 py-0.5 rounded-lg bg-[#1A1816]/68 backdrop-blur-md text-[#FAF8F4] tracking-wide">
+                  <span className="text-[10px] font-medium px-2.5 py-0.5 rounded-lg bg-[#1D2129]/68 backdrop-blur-md text-[#F7F8FA] tracking-wide">
                     {TYPE_META[asset.type]}
                   </span>
                   {modelInfo && (
-                    <span className="text-[10px] font-medium px-2 py-0.5 rounded-lg bg-white/92 backdrop-blur-md text-[#1A1816] shadow-2xs">
+                    <span className="text-[10px] font-medium px-2 py-0.5 rounded-lg bg-white/92 backdrop-blur-md text-[#1D2129] shadow-2xs">
                       {modelInfo.shortName}
                     </span>
                   )}
@@ -822,7 +818,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                         ? `色系匹配 ${matchDetail.colorScore}% · 轮廓纹样 ${matchDetail.structureScore}%`
                         : undefined
                     }
-                    className="absolute top-3 right-3 text-[10px] font-semibold px-2.5 py-0.5 rounded-lg bg-[#135B56] text-white shadow-sm"
+                    className="absolute top-3 right-3 text-[10px] font-semibold px-2.5 py-0.5 rounded-lg bg-[#2563EB] text-white shadow-sm"
                   >
                     视觉相似 {similarityScore}%
                   </span>
@@ -832,19 +828,19 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                   </span>
                 ) : asset.recommended ? (
                   <span className="absolute top-3 right-3 inline-flex items-center gap-1 text-[10px] font-medium px-2.5 py-0.5 rounded-lg bg-white/92 backdrop-blur-md text-[#A67B35] shadow-2xs">
-                    <Star className="w-2.5 h-2.5 fill-[#B08948] text-[#B08948]" /> 精选
+                    <Star className="w-2.5 h-2.5 fill-[#2563EB] text-[#2563EB]" /> 精选
                   </span>
                 ) : null}
 
                 {!isReviewer && (
-                  <div className="absolute inset-x-0 bottom-0 p-3.5 bg-gradient-to-t from-[#1A1816]/65 via-[#1A1816]/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex justify-end">
+                  <div className="absolute inset-x-0 bottom-0 p-3.5 bg-gradient-to-t from-[#1D2129]/65 via-[#1D2129]/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex justify-end">
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         onReuseAsset(asset);
                       }}
-                      className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-white/95 text-[#1A1816] text-xs font-semibold shadow-lg hover:bg-[#135B56] hover:text-white transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-md bg-white/95 text-[#1D2129] text-xs font-semibold shadow-lg hover:bg-[#2563EB] hover:text-white transition-colors cursor-pointer"
                     >
                       引入当前任务 <ArrowUpRight className="w-3.5 h-3.5" />
                     </button>
@@ -854,23 +850,23 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
 
               <div className="p-4.5 flex-1 flex flex-col justify-between space-y-3.5">
                 <div>
-                  <h3 className="font-serif-cn text-[15.5px] font-semibold text-[#1A1816] group-hover:text-[#135B56] transition-colors line-clamp-1">
+                  <h3 className="text-[15.5px] font-semibold text-[#1D2129] group-hover:text-[#2563EB] transition-colors line-clamp-1">
                     {asset.title}
                   </h3>
-                  <p className="text-xs text-[#6E6A63] line-clamp-2 mt-1.5 leading-relaxed">
+                  <p className="text-xs text-[#4E5969] line-clamp-2 mt-1.5 leading-relaxed">
                     {asset.designPhilosophy}
                   </p>
                 </div>
 
-                <div className="flex items-center justify-between pt-3 border-t border-[#1C1917]/[0.055] text-[11px]">
-                  <span className="text-[#8C877E] truncate">
+                <div className="flex items-center justify-between pt-3 border-t border-[#1D2129]/[0.055] text-[11px]">
+                  <span className="text-[#86909C] truncate">
                     {asset.author} · {asset.museum}
                   </span>
                   <div className="flex items-center gap-2 shrink-0">
                     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium ${scopeInfo.colorClass}`}>
                       {scopeInfo.icon} {scopeInfo.label}
                     </span>
-                    <span className="text-[#8C877E] font-mono">{asset.reuseCount} 次</span>
+                    <span className="text-[#86909C] font-mono">{asset.reuseCount} 次</span>
                   </div>
                 </div>
               </div>
@@ -888,7 +884,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
           onClick={() => setSelectedAssetId(null)}
         >
           <div
-            className="bg-white rounded-2xl border border-black/[0.08] w-full max-w-3xl max-h-[88vh] overflow-y-auto shadow-2xl"
+            className="bg-white rounded-lg border border-black/[0.08] w-full max-w-3xl max-h-[88vh] overflow-y-auto shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between sticky top-0 bg-white z-10">
@@ -910,7 +906,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                     onClick={async () => {
                       if (await onApproveAsset(selectedAsset.id)) setSelectedAssetId(null);
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer"
                   >
                     <Check className="w-3.5 h-3.5" />
                     批准发布全员
@@ -921,11 +917,11 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                     onClick={handleToggleRecommended}
                     className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
                       selectedAsset.recommended
-                        ? 'bg-[#FEF6E7] text-[#A97C36]'
+                        ? 'bg-[#FEF6E7] text-[#2563EB]'
                         : 'bg-[#F5F6F8] text-[#525866] hover:text-[#111318]'
                     }`}
                   >
-                    <Star className={`w-3.5 h-3.5 ${selectedAsset.recommended ? 'fill-[#A97C36]' : ''}`} />
+                    <Star className={`w-3.5 h-3.5 ${selectedAsset.recommended ? 'fill-[#2563EB]' : ''}`} />
                     {selectedAsset.recommended ? '已精选' : '设为精选'}
                   </button>
                 )}
@@ -982,7 +978,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                         subtitle: `${selectedAsset.museum} · 原图查看`,
                       })
                     }
-                    className="w-full aspect-square object-cover rounded-xl bg-[#F2F3F6] cursor-zoom-in"
+                    className="w-full aspect-square object-cover rounded-md bg-[#F2F3F6] cursor-zoom-in"
                   />
                   <button
                     type="button"
@@ -1007,7 +1003,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                         title: `${selectedAsset.title} · 关联参考原图`,
                       })
                     }
-                    className="w-full flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#F7F8FA] hover:bg-[#EFF2F5] text-left cursor-pointer transition-colors"
+                    className="w-full flex items-center justify-between gap-3 p-2.5 rounded-md bg-[#F7F8FA] hover:bg-[#EFF2F5] text-left cursor-pointer transition-colors"
                   >
                     <span className="flex items-center gap-3 min-w-0">
                       <img
@@ -1020,7 +1016,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                         <div className="text-[#868C98]">点击查看大图 · 复用时自动载入</div>
                       </div>
                     </span>
-                    <Eye className="w-3.5 h-3.5 text-[#0F5F5B] shrink-0" />
+                    <Eye className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
                   </button>
                 )}
               </div>
@@ -1034,7 +1030,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                         type="text"
                         value={editTitle}
                         onChange={(e) => setEditTitle(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-black/[0.12] text-xs"
+                        className="w-full px-3 py-2 rounded-md border border-black/[0.12] text-xs"
                       />
                     </div>
                     <div>
@@ -1043,7 +1039,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                         rows={4}
                         value={editPhilosophy}
                         onChange={(e) => setEditPhilosophy(e.target.value)}
-                        className="w-full p-3 rounded-xl border border-black/[0.12] text-xs leading-relaxed"
+                        className="w-full p-3 rounded-md border border-black/[0.12] text-xs leading-relaxed"
                       />
                     </div>
                     <div>
@@ -1062,7 +1058,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                     </div>
                     <button
                       onClick={handleSaveEdit}
-                      className="w-full py-2.5 rounded-xl bg-[#0F5F5B] text-white text-xs font-medium cursor-pointer"
+                      className="w-full py-2.5 rounded-md bg-[#2563EB] text-white text-xs font-medium cursor-pointer"
                     >
                       保存更新
                     </button>
@@ -1093,7 +1089,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                             </span>
                           )}
                           {selectedAsset.applicableScene && (
-                            <span className="px-2 py-0.5 rounded-md bg-[#E9F3F1] text-[10.5px] text-[#135B56]">
+                            <span className="px-2 py-0.5 rounded-md bg-[#EFF6FF] text-[10.5px] text-[#2563EB]">
                               适用场景：{selectedAsset.applicableScene}
                             </span>
                           )}
@@ -1102,17 +1098,17 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                     </div>
 
                     {selectedAsset.authNote && (
-                      <div className="p-3 rounded-xl bg-[#FEF2F2] text-xs text-[#B91C1C] flex items-start gap-2">
+                      <div className="p-3 rounded-md bg-[#FEF2F2] text-xs text-[#B91C1C] flex items-start gap-2">
                         <Shield className="w-4 h-4 shrink-0 mt-0.5" />
                         <span>{selectedAsset.authNote}</span>
                       </div>
                     )}
 
                     {(selectedAsset.sourceUrl || selectedAsset.sourceLabel) && (
-                      <div className="p-3 rounded-xl bg-[#E9F3F1]/70 border border-[#135B56]/15 text-xs flex items-center justify-between gap-2">
+                      <div className="p-3 rounded-md bg-[#EFF6FF]/70 border border-[#2563EB]/15 text-xs flex items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="text-[10.5px] font-semibold text-[#135B56]">外部素材来源留痕（供人工核验）</div>
-                          <div className="text-[#1A1816] truncate mt-0.5">
+                          <div className="text-[10.5px] font-semibold text-[#2563EB]">外部素材来源留痕（供人工核验）</div>
+                          <div className="text-[#1D2129] truncate mt-0.5">
                             {selectedAsset.sourceLabel || selectedAsset.sourceUrl}
                           </div>
                         </div>
@@ -1121,7 +1117,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                             href={selectedAsset.sourceUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[#135B56]/25 text-[#135B56] text-[11px] font-medium hover:bg-[#135B56] hover:text-white shrink-0 transition-colors"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[#2563EB]/25 text-[#2563EB] text-[11px] font-medium hover:bg-[#2563EB] hover:text-white shrink-0 transition-colors"
                           >
                             核验原链接 <ArrowUpRight className="w-3 h-3" />
                           </a>
@@ -1131,7 +1127,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
 
                     <div>
                       <div className="text-xs font-medium text-[#868C98] mb-1.5">设计理念</div>
-                      <p className="text-xs text-[#111318] leading-relaxed bg-[#F7F8FA] p-3.5 rounded-xl">
+                      <p className="text-xs text-[#111318] leading-relaxed bg-[#F7F8FA] p-3.5 rounded-md">
                         {selectedAsset.designPhilosophy}
                       </p>
                     </div>
@@ -1142,23 +1138,23 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                           <span className="text-xs font-medium text-[#868C98]">提示词与参数</span>
                           <button
                             onClick={() => handleCopyPrompt(selectedAsset.prompt!)}
-                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F5F5B] hover:underline cursor-pointer"
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#2563EB] hover:underline cursor-pointer"
                           >
                             {copiedPrompt ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                             {copiedPrompt ? '已复制' : '复制'}
                           </button>
                         </div>
-                        <div className="p-3.5 rounded-xl bg-[#111318] text-[#F5F6F8] text-xs leading-relaxed font-mono">
+                        <div className="p-3.5 rounded-md bg-[#111318] text-[#F5F6F8] text-xs leading-relaxed font-mono">
                           {selectedAsset.prompt}
                         </div>
                         {selectedAsset.negativePrompt && (
-                          <div className="mt-2 p-2.5 rounded-xl bg-[#FEF2F2]/70 border border-[#EF4444]/15 text-[11px] text-[#991B1B]">
+                          <div className="mt-2 p-2.5 rounded-md bg-[#FEF2F2]/70 border border-[#EF4444]/15 text-[11px] text-[#991B1B]">
                             <span className="font-semibold">反向提示词：</span>
                             {selectedAsset.negativePrompt}
                           </div>
                         )}
                         {selectedAsset.paramsSummary && (
-                          <div className="text-[11px] text-[#0F5F5B] mt-2 font-medium">
+                          <div className="text-[11px] text-[#2563EB] mt-2 font-medium">
                             {selectedAsset.paramsSummary}
                           </div>
                         )}
@@ -1171,7 +1167,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                           onReuseAsset(selectedAsset);
                           setSelectedAssetId(null);
                         }}
-                        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#0F5F5B] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer transition-colors"
+                        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-[#2563EB] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer transition-colors"
                       >
                         <Sparkles className="w-4 h-4" />
                         引入当前设计任务（成品图 + 参考图 + 提示词）
@@ -1192,7 +1188,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
           onClick={() => setShowUploadModal(false)}
         >
           <div
-            className="bg-white rounded-2xl border border-black/[0.08] w-full max-w-md max-h-[90vh] overflow-y-auto shadow-2xl"
+            className="bg-white rounded-lg border border-black/[0.08] w-full max-w-md max-h-[90vh] overflow-y-auto shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between">
@@ -1219,7 +1215,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                             title: extTitle || '已上传外部成品原图',
                           })
                         }
-                        className="text-[#0F5F5B] font-medium hover:underline cursor-pointer"
+                        className="text-[#2563EB] font-medium hover:underline cursor-pointer"
                       >
                         查看原图
                       </button>
@@ -1233,7 +1229,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                     </div>
                   )}
                 </div>
-                <label className="block rounded-xl border border-dashed border-black/[0.15] hover:border-[#0F5F5B] bg-[#FAFBFD] p-4 text-center cursor-pointer transition-colors">
+                <label className="block rounded-md border border-dashed border-black/[0.15] hover:border-[#2563EB] bg-[#FAFBFD] p-4 text-center cursor-pointer transition-colors">
                   {extImagePreview ? (
                     <img
                       src={extImagePreview}
@@ -1242,7 +1238,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                     />
                   ) : (
                     <div className="py-3 space-y-1">
-                      <Upload className="w-5 h-5 text-[#0F5F5B] mx-auto" />
+                      <Upload className="w-5 h-5 text-[#2563EB] mx-auto" />
                       <div className="text-xs font-medium text-[#111318]">点击选择本地 PNG / JPG 成品图</div>
                       <div className="text-[11px] text-[#868C98]">支持历史 PS / Ai 导出成品补录入库</div>
                     </div>
@@ -1275,12 +1271,12 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                   value={extTitle}
                   onChange={(e) => setExtTitle(e.target.value)}
                   placeholder="例：宋代缠枝牡丹纹 · 鎏金书签"
-                  className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs"
+                  className="w-full px-3 py-2 rounded-md border border-black/[0.1] text-xs"
                 />
               </div>
 
               {duplicateMatch && (
-                <div className="p-3 rounded-xl bg-[#FEF6E7] text-xs text-[#9A6E26] flex items-start gap-2">
+                <div className="p-3 rounded-md bg-[#FEF6E7] text-xs text-[#9A6E26] flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>
                     去重提醒：库内已有相似资产「{duplicateMatch.title}」，建议核对避免重复收录。
@@ -1295,7 +1291,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                     type="text"
                     value={extMuseum}
                     onChange={(e) => setExtMuseum(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs"
+                    className="w-full px-3 py-2 rounded-md border border-black/[0.1] text-xs"
                   />
                 </div>
                 <div>
@@ -1304,7 +1300,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                     type="text"
                     value={extCategory}
                     onChange={(e) => setExtCategory(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs"
+                    className="w-full px-3 py-2 rounded-md border border-black/[0.1] text-xs"
                   />
                 </div>
               </div>
@@ -1314,7 +1310,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                   rows={2}
                   value={extPrompt}
                   onChange={(e) => setExtPrompt(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs"
+                  className="w-full px-3 py-2 rounded-md border border-black/[0.1] text-xs"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -1325,7 +1321,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                     value={extSourceLabel}
                     onChange={(e) => setExtSourceLabel(e.target.value)}
                     placeholder="如：故宫数字文物库 / 馆方原件"
-                    className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs"
+                    className="w-full px-3 py-2 rounded-md border border-black/[0.1] text-xs"
                   />
                 </div>
                 <div>
@@ -1335,7 +1331,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                     value={extSourceUrl}
                     onChange={(e) => setExtSourceUrl(e.target.value)}
                     placeholder="https://digicol.dpm.org.cn/..."
-                    className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs font-mono"
+                    className="w-full px-3 py-2 rounded-md border border-black/[0.1] text-xs font-mono"
                   />
                 </div>
               </div>
@@ -1345,7 +1341,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                   rows={2}
                   value={extPhilosophy}
                   onChange={(e) => setExtPhilosophy(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs"
+                  className="w-full px-3 py-2 rounded-md border border-black/[0.1] text-xs"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -1356,7 +1352,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                     value={extDynasty}
                     onChange={(e) => setExtDynasty(e.target.value)}
                     placeholder="如：西汉 / 宋式极简"
-                    className="w-full px-3 py-2 rounded-xl border border-black/[0.12] text-xs"
+                    className="w-full px-3 py-2 rounded-md border border-black/[0.12] text-xs"
                   />
                 </div>
                 <div>
@@ -1366,7 +1362,7 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                     value={extApplicableScene}
                     onChange={(e) => setExtApplicableScene(e.target.value)}
                     placeholder="如：书房雅器、伴手礼赠"
-                    className="w-full px-3 py-2 rounded-xl border border-black/[0.12] text-xs"
+                    className="w-full px-3 py-2 rounded-md border border-black/[0.12] text-xs"
                   />
                 </div>
               </div>
@@ -1404,13 +1400,13 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowUploadModal(false)}
-                  className="px-3.5 py-2 rounded-xl border border-black/[0.1] text-xs text-[#525866] cursor-pointer"
+                  className="px-3.5 py-2 rounded-md border border-black/[0.1] text-xs text-[#525866] cursor-pointer"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-[#0F5F5B] text-white text-xs font-medium cursor-pointer"
+                  className="px-4 py-2 rounded-md bg-[#2563EB] text-white text-xs font-medium cursor-pointer"
                 >
                   确认入库
                 </button>

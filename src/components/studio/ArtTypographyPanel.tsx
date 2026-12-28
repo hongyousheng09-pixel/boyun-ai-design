@@ -95,7 +95,7 @@ interface FinishPreset {
 
 const FINISH_STYLES: FinishPreset[] = [
   { id: 'gold', label: '哑光烫金', stops: ['#F6E4B4', '#C99E4E', '#8F6824'], darkPreview: true },
-  { id: 'celadon', label: '青瓷玉釉', stops: ['#A6DCD3', '#499389', '#0F5F5B'] },
+  { id: 'celadon', label: '青瓷玉釉', stops: ['#A6DCD3', '#499389', '#2563EB'] },
   { id: 'cinnabar', label: '宫墙朱砂', stops: ['#E37160', '#B5382B', '#7C1F17'] },
   { id: 'ink', label: '浓淡水墨', stops: ['#525B68', '#1F242D', '#0A0C0F'] },
   { id: 'silver', label: '古法鎏银', stops: ['#F3F6FA', '#B4BECB', '#646E7D'], darkPreview: true },
@@ -144,7 +144,7 @@ export const ArtTypographyPanel: React.FC<ArtTypographyPanelProps> = ({
   const [fontId, setFontId] = useState(FONT_STYLES[0].id);
   const [finishId, setFinishId] = useState(FINISH_STYLES[0].id);
   const [useCustomColor, setUseCustomColor] = useState(false);
-  const [customColor, setCustomColor] = useState('#0F5F5B');
+  const [customColor, setCustomColor] = useState('#2563EB');
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('horizontal');
   const [decorMode, setDecorMode] = useState<DecorMode>('brush');
   const [letterSpacing, setLetterSpacing] = useState(18);
@@ -538,7 +538,7 @@ export const ArtTypographyPanel: React.FC<ArtTypographyPanelProps> = ({
                 value={mainText}
                 onChange={(e) => setMainText(e.target.value)}
                 placeholder="例：龙泉清韵"
-                className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-sm font-serif-cn focus:outline-none focus:border-[#0F5F5B]"
+                className="w-full px-3 py-2 rounded-md border border-black/[0.1] text-sm focus:outline-none focus:border-[#2563EB]"
               />
             </div>
             <div>
@@ -548,7 +548,7 @@ export const ArtTypographyPanel: React.FC<ArtTypographyPanelProps> = ({
                 value={subText}
                 onChange={(e) => setSubText(e.target.value)}
                 placeholder="馆藏落款"
-                className="w-full px-2.5 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                className="w-full px-2.5 py-2 rounded-md border border-black/[0.1] text-xs focus:outline-none focus:border-[#2563EB]"
               />
             </div>
           </div>
@@ -564,9 +564,9 @@ export const ArtTypographyPanel: React.FC<ArtTypographyPanelProps> = ({
                   key={f.id}
                   type="button"
                   onClick={() => setFontId(f.id)}
-                  className={`py-1.5 px-1 rounded-xl border text-[11px] font-medium cursor-pointer transition-all truncate ${
+                  className={`py-1.5 px-1 rounded-md border text-[11px] font-medium cursor-pointer transition-all truncate ${
                     fontId === f.id
-                      ? 'border-[#0F5F5B] bg-[#EBF5F4] text-[#0F5F5B]'
+                      ? 'border-[#2563EB] bg-[#EBF5F4] text-[#2563EB]'
                       : 'border-black/[0.08] text-[#525866] hover:border-black/20'
                   }`}
                 >
@@ -580,7 +580,7 @@ export const ArtTypographyPanel: React.FC<ArtTypographyPanelProps> = ({
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <label className="text-xs font-medium text-[#525866]">工艺质感（9 种 + 专色）</label>
-              <label className="inline-flex items-center gap-1 text-[11px] text-[#0F5F5B] cursor-pointer">
+              <label className="inline-flex items-center gap-1 text-[11px] text-[#2563EB] cursor-pointer">
                 <input
                   type="color"
                   value={customColor}
@@ -602,7 +602,7 @@ export const ArtTypographyPanel: React.FC<ArtTypographyPanelProps> = ({
                     setFinishId(st.id);
                     setUseCustomColor(false);
                   }}
-                  className={`py-1.5 px-2 rounded-xl border text-[11px] font-medium cursor-pointer transition-all flex items-center gap-1.5 ${
+                  className={`py-1.5 px-2 rounded-md border text-[11px] font-medium cursor-pointer transition-all flex items-center gap-1.5 ${
                     !useCustomColor && finishId === st.id
                       ? 'border-[#111318] bg-[#111318] text-white'
                       : 'border-black/[0.08] text-[#525866] hover:border-black/20'
@@ -623,7 +623,7 @@ export const ArtTypographyPanel: React.FC<ArtTypographyPanelProps> = ({
           {/* 4 Layout Modes */}
           <div>
             <label className="block text-xs font-medium text-[#525866] mb-1.5">构图版式</label>
-            <div className="grid grid-cols-4 gap-1 bg-[#F2F3F6] p-0.5 rounded-xl">
+            <div className="grid grid-cols-4 gap-1 bg-[#F2F3F6] p-0.5 rounded-md">
               {(
                 [
                   { id: 'horizontal', label: '居中横排' },
@@ -665,7 +665,7 @@ export const ArtTypographyPanel: React.FC<ArtTypographyPanelProps> = ({
                   onClick={() => setDecorMode(d.id)}
                   className={`py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer ${
                     decorMode === d.id
-                      ? 'border-[#0F5F5B] bg-[#EBF5F4] text-[#0F5F5B]'
+                      ? 'border-[#2563EB] bg-[#EBF5F4] text-[#2563EB]'
                       : 'border-black/[0.08] text-[#525866]'
                   }`}
                 >
@@ -680,7 +680,7 @@ export const ArtTypographyPanel: React.FC<ArtTypographyPanelProps> = ({
             <div>
               <div className="flex justify-between text-[11px] text-[#525866] mb-1">
                 <span>字距</span>
-                <span className="font-mono text-[#0F5F5B]">{letterSpacing}%</span>
+                <span className="font-mono text-[#2563EB]">{letterSpacing}%</span>
               </div>
               <input
                 type="range"
@@ -688,7 +688,7 @@ export const ArtTypographyPanel: React.FC<ArtTypographyPanelProps> = ({
                 max={45}
                 value={letterSpacing}
                 onChange={(e) => setLetterSpacing(Number(e.target.value))}
-                className="w-full accent-[#0F5F5B]"
+                className="w-full accent-[#2563EB]"
               />
             </div>
 
@@ -698,7 +698,7 @@ export const ArtTypographyPanel: React.FC<ArtTypographyPanelProps> = ({
                   type="checkbox"
                   checked={emboss3D}
                   onChange={(e) => setEmboss3D(e.target.checked)}
-                  className="accent-[#0F5F5B]"
+                  className="accent-[#2563EB]"
                 />
                 <span>立体浮雕投影</span>
               </label>
@@ -756,7 +756,7 @@ export const ArtTypographyPanel: React.FC<ArtTypographyPanelProps> = ({
               value={customStylePrompt}
               onChange={(e) => setCustomStylePrompt(e.target.value)}
               placeholder="例：冰裂纹开片金粉、敦煌飞天飘带笔锋..."
-              className="w-full px-3 py-1.5 rounded-xl border border-black/[0.08] bg-[#FAFBFD] text-xs focus:outline-none focus:border-[#0F5F5B] focus:bg-white"
+              className="w-full px-3 py-1.5 rounded-md border border-black/[0.08] bg-[#FAFBFD] text-xs focus:outline-none focus:border-[#2563EB] focus:bg-white"
             />
           </div>
         </div>
@@ -770,7 +770,7 @@ export const ArtTypographyPanel: React.FC<ArtTypographyPanelProps> = ({
                   setSeedOffset((v) => Math.max(0, v - 1));
                   onNotify(`已回退至上一版字形布局（第 ${seedOffset} 版）`);
                 }}
-                className="px-3 py-2.5 rounded-xl border border-[#1C1917]/[0.12] bg-white hover:bg-[#FAF8F4] text-xs font-medium text-[#5C5954] hover:text-[#135B56] cursor-pointer shrink-0 transition-colors"
+                className="px-3 py-2.5 rounded-md border border-[#1D2129]/[0.12] bg-white hover:bg-[#F7F8FA] text-xs font-medium text-[#4E5969] hover:text-[#2563EB] cursor-pointer shrink-0 transition-colors"
               >
                 上一版
               </button>
@@ -779,7 +779,7 @@ export const ArtTypographyPanel: React.FC<ArtTypographyPanelProps> = ({
               type="button"
               disabled={generating}
               onClick={handleGenerateVariant}
-              className="flex-1 py-2.5 rounded-xl bg-[#6E49B8] hover:bg-[#5B3B9B] text-white text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              className="flex-1 py-2.5 rounded-md bg-[#6E49B8] hover:bg-[#5B3B9B] text-white text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
             >
               {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
               即梦换一版字形布局{seedOffset > 0 ? ` (#${seedOffset + 1})` : ''}
@@ -789,7 +789,7 @@ export const ArtTypographyPanel: React.FC<ArtTypographyPanelProps> = ({
             type="button"
             disabled={aiGenerating}
             onClick={() => void handleAiGenerateTypography()}
-            className="w-full py-2 rounded-xl bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] border border-[#135B56]/20 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55"
+            className="w-full py-2 rounded-md bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#2563EB] border border-[#2563EB]/20 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55"
           >
             {aiGenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
             {aiGenerating ? '正在调用 AI 生成书法艺术字...' : 'AI 真实生成书法艺术字（云端引擎）'}
@@ -797,7 +797,7 @@ export const ArtTypographyPanel: React.FC<ArtTypographyPanelProps> = ({
           <button
             type="button"
             onClick={handleSaveToConcepts}
-            className="w-full py-2 rounded-xl bg-[#0F5F5B] hover:bg-[#0B4A47] text-white text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+            className="w-full py-2 rounded-md bg-[#2563EB] hover:bg-[#0B4A47] text-white text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <Sparkles className="w-3.5 h-3.5" />
             存入当前项目概念库
@@ -806,15 +806,15 @@ export const ArtTypographyPanel: React.FC<ArtTypographyPanelProps> = ({
             <button
               type="button"
               onClick={handleExportTransparentPng}
-              className="py-2 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F5F6F8] text-[11px] font-medium text-[#111318] flex items-center justify-center gap-1 cursor-pointer"
+              className="py-2 rounded-md border border-black/[0.1] bg-white hover:bg-[#F5F6F8] text-[11px] font-medium text-[#111318] flex items-center justify-center gap-1 cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5 text-[#0F5F5B]" />
+              <Download className="w-3.5 h-3.5 text-[#2563EB]" />
               3K 透明 PNG
             </button>
             <button
               type="button"
               onClick={handleExportSvg}
-              className="py-2 rounded-xl border border-black/[0.1] bg-white hover:bg-[#F5F6F8] text-[11px] font-medium text-[#111318] flex items-center justify-center gap-1 cursor-pointer"
+              className="py-2 rounded-md border border-black/[0.1] bg-white hover:bg-[#F5F6F8] text-[11px] font-medium text-[#111318] flex items-center justify-center gap-1 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 text-[#D97706]" />
               矢量 SVG (Ai)
@@ -832,7 +832,7 @@ export const ArtTypographyPanel: React.FC<ArtTypographyPanelProps> = ({
             </span>
             <span className="text-[11px] text-[#868C98] font-mono">3000 × 3000 PNG / SVG</span>
           </div>
-          <div className="aspect-square w-full rounded-2xl overflow-hidden border border-black/[0.08] shadow-[0_18px_50px_rgba(16,24,40,0.1)] bg-checkerboard flex items-center justify-center">
+          <div className="aspect-square w-full rounded-lg overflow-hidden border border-black/[0.08] shadow-[0_18px_50px_rgba(16,24,40,0.1)] bg-checkerboard flex items-center justify-center">
             <canvas ref={previewCanvasRef} className="w-full h-full object-contain" />
           </div>
         </div>

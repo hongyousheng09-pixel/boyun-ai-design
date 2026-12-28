@@ -195,7 +195,7 @@ export const PatternMockupModal: React.FC<PatternMockupModalProps> = ({
     } else if (carrier === 'cup') {
       // Ceramic mug silhouette + curved cylindrical shading
       ctx.save();
-      ctx.strokeStyle = '#EFECE5';
+      ctx.strokeStyle = '#EBEDF0';
       ctx.lineWidth = 26;
       ctx.beginPath();
       ctx.arc(545, 385, 86, -Math.PI * 0.42, Math.PI * 0.42);
@@ -346,10 +346,10 @@ export const PatternMockupModal: React.FC<PatternMockupModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4">
-      <div className="w-full max-w-[980px] max-h-[90vh] bg-white rounded-2xl shadow-2xl border border-black/10 overflow-hidden flex flex-col">
+      <div className="w-full max-w-[980px] max-h-[90vh] bg-white rounded-lg shadow-2xl border border-black/10 overflow-hidden flex flex-col">
         <div className="h-12 px-4 border-b border-black/[0.07] flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#135B56]/10 text-[#135B56] text-xs font-semibold">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#2563EB]/10 text-[#2563EB] text-xs font-semibold">
               <Grid className="w-3.5 h-3.5" />
               四方连续纹样 & 实物样机工坊
             </span>
@@ -366,30 +366,30 @@ export const PatternMockupModal: React.FC<PatternMockupModalProps> = ({
 
         <div className="flex-1 min-h-0 flex flex-col md:flex-row">
           {/* Left Controls */}
-          <div className="w-full md:w-[290px] shrink-0 border-r border-black/[0.07] p-4 overflow-y-auto space-y-4 bg-[#FAF9F6]">
+          <div className="w-full md:w-[290px] shrink-0 border-r border-black/[0.07] p-4 overflow-y-auto space-y-4 bg-[#F7F8FA]">
             <div>
-              <div className="text-xs font-semibold text-[#1A1D1C] mb-2">实时切换文创载体</div>
+              <div className="text-xs font-semibold text-[#1D2129] mb-2">实时切换文创载体</div>
               <div className="grid grid-cols-2 gap-1.5">
                 {CARRIERS.map((c) => (
                   <button
                     key={c.id}
                     type="button"
                     onClick={() => setCarrier(c.id)}
-                    className={`p-2 rounded-xl border text-left cursor-pointer transition-all ${
+                    className={`p-2 rounded-md border text-left cursor-pointer transition-all ${
                       carrier === c.id
-                        ? 'border-[#135B56] bg-[#135B56]/[0.06] text-[#135B56]'
-                        : 'border-black/[0.08] bg-white hover:border-[#135B56]/40 text-[#1A1D1C]'
+                        ? 'border-[#2563EB] bg-[#2563EB]/[0.06] text-[#2563EB]'
+                        : 'border-black/[0.08] bg-white hover:border-[#2563EB]/40 text-[#1D2129]'
                     }`}
                   >
                     <div className="text-xs font-semibold">{c.label}</div>
-                    <div className="text-[10px] text-[#868B87]">{c.sub}</div>
+                    <div className="text-[10px] text-[#86909C]">{c.sub}</div>
                   </button>
                 ))}
               </div>
             </div>
 
             <div>
-              <div className="text-xs font-semibold text-[#1A1D1C] mb-2">国风底色与文物色卡</div>
+              <div className="text-xs font-semibold text-[#1D2129] mb-2">国风底色与文物色卡</div>
               <div className="grid grid-cols-3 gap-1.5 mb-2">
                 {BG_THEMES.map((b) => (
                   <button
@@ -397,7 +397,7 @@ export const PatternMockupModal: React.FC<PatternMockupModalProps> = ({
                     type="button"
                     onClick={() => setBgColor(b.hex)}
                     className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-[11px] cursor-pointer ${
-                      bgColor === b.hex ? 'border-[#135B56] bg-white font-semibold' : 'border-black/[0.08] bg-white/70'
+                      bgColor === b.hex ? 'border-[#2563EB] bg-white font-semibold' : 'border-black/[0.08] bg-white/70'
                     }`}
                   >
                     <span className="w-3.5 h-3.5 rounded-full border border-black/15 shrink-0" style={{ backgroundColor: b.hex }} />
@@ -407,7 +407,7 @@ export const PatternMockupModal: React.FC<PatternMockupModalProps> = ({
               </div>
               {paletteHexes.length > 0 && (
                 <div className="flex items-center gap-1.5">
-                  <span className="text-[10px] text-[#868B87]">项目色卡:</span>
+                  <span className="text-[10px] text-[#86909C]">项目色卡:</span>
                   {paletteHexes.slice(0, 5).map((hex) => (
                     <button
                       key={hex}
@@ -423,7 +423,7 @@ export const PatternMockupModal: React.FC<PatternMockupModalProps> = ({
 
             <div className="space-y-3 pt-2 border-t border-black/[0.06]">
               <div>
-                <div className="flex justify-between text-[11px] text-[#545956] mb-1">
+                <div className="flex justify-between text-[11px] text-[#4E5969] mb-1">
                   <span>纹样平铺密度</span>
                   <span className="font-mono">{tileCount} × {tileCount}</span>
                 </div>
@@ -434,12 +434,12 @@ export const PatternMockupModal: React.FC<PatternMockupModalProps> = ({
                   step={1}
                   value={tileCount}
                   onChange={(e) => setTileCount(Number(e.target.value))}
-                  className="w-full accent-[#135B56] cursor-pointer"
+                  className="w-full accent-[#2563EB] cursor-pointer"
                 />
               </div>
 
               <div>
-                <div className="flex justify-between text-[11px] text-[#545956] mb-1">
+                <div className="flex justify-between text-[11px] text-[#4E5969] mb-1">
                   <span className="inline-flex items-center gap-1"><RotateCw className="w-3 h-3" /> 旋转角度</span>
                   <span className="font-mono">{rotation}°</span>
                 </div>
@@ -450,12 +450,12 @@ export const PatternMockupModal: React.FC<PatternMockupModalProps> = ({
                   step={15}
                   value={rotation}
                   onChange={(e) => setRotation(Number(e.target.value))}
-                  className="w-full accent-[#135B56] cursor-pointer"
+                  className="w-full accent-[#2563EB] cursor-pointer"
                 />
               </div>
 
               <div>
-                <div className="flex justify-between text-[11px] text-[#545956] mb-1">
+                <div className="flex justify-between text-[11px] text-[#4E5969] mb-1">
                   <span>纹样融合度</span>
                   <span className="font-mono">{patternOpacity}%</span>
                 </div>
@@ -465,16 +465,16 @@ export const PatternMockupModal: React.FC<PatternMockupModalProps> = ({
                   max={100}
                   value={patternOpacity}
                   onChange={(e) => setPatternOpacity(Number(e.target.value))}
-                  className="w-full accent-[#135B56] cursor-pointer"
+                  className="w-full accent-[#2563EB] cursor-pointer"
                 />
               </div>
 
-              <label className="flex items-center gap-2 text-xs text-[#1A1D1C] cursor-pointer">
+              <label className="flex items-center gap-2 text-xs text-[#1D2129] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={mirrorGrid}
                   onChange={(e) => setMirrorGrid(e.target.checked)}
-                  className="accent-[#135B56] cursor-pointer"
+                  className="accent-[#2563EB] cursor-pointer"
                 />
                 镜像对称四方连续（传统织锦排法）
               </label>
@@ -482,29 +482,29 @@ export const PatternMockupModal: React.FC<PatternMockupModalProps> = ({
           </div>
 
           {/* Right Live Preview */}
-          <div className="flex-1 bg-[#ECEAE4] flex flex-col items-center justify-center p-5 min-h-[380px]">
+          <div className="flex-1 bg-[#EBEDF0] flex flex-col items-center justify-center p-5 min-h-[380px]">
             {imgError ? (
-              <div className="text-xs text-[#B91C1C] bg-white px-4 py-3 rounded-xl border border-[#B91C1C]/20">
+              <div className="text-xs text-[#B91C1C] bg-white px-4 py-3 rounded-md border border-[#B91C1C]/20">
                 源图片加载失败，请确认图片链接有效后重试
               </div>
             ) : (
               <canvas
                 ref={canvasRef}
-                className="max-w-full max-h-[540px] w-auto h-auto rounded-xl shadow-lg border border-black/10 bg-white"
+                className="max-w-full max-h-[540px] w-auto h-auto rounded-md shadow-lg border border-black/10 bg-white"
               />
             )}
           </div>
         </div>
 
         <div className="h-14 px-4 border-t border-black/[0.07] bg-white flex items-center justify-between">
-          <span className="text-[11px] text-[#868B87]">
+          <span className="text-[11px] text-[#86909C]">
             纯本地实时渲染，支持直接导印刷母版或将实物样机图放入当前自由画布
           </span>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={handleDownload}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-black/12 text-xs font-medium text-[#1A1D1C] hover:bg-[#FAF8F4] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-black/12 text-xs font-medium text-[#1D2129] hover:bg-[#F7F8FA] cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               下载高清 PNG
@@ -513,7 +513,7 @@ export const PatternMockupModal: React.FC<PatternMockupModalProps> = ({
               type="button"
               disabled={saving || reviewOnlyMode}
               onClick={() => void handleAddToCanvas()}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-medium cursor-pointer disabled:opacity-45"
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium cursor-pointer disabled:opacity-45"
             >
               {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : savedOk ? <Check className="w-3.5 h-3.5" /> : <PlusCircle className="w-3.5 h-3.5" />}
               {savedOk ? '已加入画布' : '贴到自由画布'}

@@ -211,7 +211,7 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({
             transition: dragging ? 'none' : 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
             transformOrigin: 'center center',
           }}
-          className="max-w-[90vw] max-h-[82vh] object-contain rounded-xl shadow-2xl pointer-events-none"
+          className="max-w-[90vw] max-h-[82vh] object-contain rounded-md shadow-2xl pointer-events-none"
         />
         <div className="absolute bottom-5 left-1/2 -translate-x-1/2 pointer-events-none inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/60 backdrop-blur-md text-[11px] text-white/80">
           {scale > 1 ? (

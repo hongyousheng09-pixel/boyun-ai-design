@@ -281,7 +281,7 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[920px] max-h-[90vh] bg-white rounded-2xl shadow-2xl border border-black/10 overflow-hidden flex flex-col"
+        className="w-full max-w-[920px] max-h-[90vh] bg-white rounded-lg shadow-2xl border border-black/10 overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="h-12 px-4 border-b border-black/[0.07] flex items-center justify-between gap-2">
@@ -295,7 +295,7 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
             </span>
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            <div role="group" aria-label="选区模式" className="flex gap-0.5 rounded-lg bg-[#F4F3EF] p-0.5">
+            <div role="group" aria-label="选区模式" className="flex gap-0.5 rounded-lg bg-[#F2F3F5] p-0.5">
               {(['point', 'box'] as const).map((value) => (
                 <button key={value} type="button" aria-pressed={mode === value}
                   title={value === 'box' ? '拖动框选任意局部区域' : '单击识别器物，拖拽平移'}
@@ -306,18 +306,18 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
                     setDraftBox(null);
                     setMode(value);
                   }}
-                  className={`rounded px-2 py-1 text-xs ${mode === value ? 'bg-white font-semibold text-[#1D4ED8] shadow-sm' : 'text-[#545956]'}`}>
+                  className={`rounded px-2 py-1 text-xs ${mode === value ? 'bg-white font-semibold text-[#1D4ED8] shadow-sm' : 'text-[#4E5969]'}`}>
                   {value === 'point' ? '点选' : '框选'}
                 </button>
               ))}
             </div>
-            <div className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-lg bg-[#F4F3EF] border border-black/[0.08]">
+            <div className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-lg bg-[#F2F3F5] border border-black/[0.08]">
               <button
                 type="button"
                 title="缩小 (-)"
                 disabled={zoom <= 0.5}
                 onClick={() => zoomAtPoint(zoom - 0.35)}
-                className="w-6 h-6 rounded hover:bg-white flex items-center justify-center text-[#545956] disabled:opacity-35 cursor-pointer"
+                className="w-6 h-6 rounded hover:bg-white flex items-center justify-center text-[#4E5969] disabled:opacity-35 cursor-pointer"
               >
                 <ZoomOut className="w-3.5 h-3.5" />
               </button>
@@ -325,7 +325,7 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
                 type="button"
                 title="重置 100% (0)"
                 onClick={() => zoomAtPoint(1)}
-                className="px-1.5 h-6 rounded hover:bg-white text-[11px] font-mono font-semibold text-[#1A1D1C] min-w-[44px] cursor-pointer"
+                className="px-1.5 h-6 rounded hover:bg-white text-[11px] font-mono font-semibold text-[#1D2129] min-w-[44px] cursor-pointer"
               >
                 {Math.round(zoom * 100)}%
               </button>
@@ -334,7 +334,7 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
                 title="放大 (+)"
                 disabled={zoom >= 4.5}
                 onClick={() => zoomAtPoint(zoom + 0.35)}
-                className="w-6 h-6 rounded hover:bg-white flex items-center justify-center text-[#545956] disabled:opacity-35 cursor-pointer"
+                className="w-6 h-6 rounded hover:bg-white flex items-center justify-center text-[#4E5969] disabled:opacity-35 cursor-pointer"
               >
                 <ZoomIn className="w-3.5 h-3.5" />
               </button>
@@ -346,7 +346,7 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
                     setZoom(1);
                     setPan({ x: 0, y: 0 });
                   }}
-                  className="w-6 h-6 rounded hover:bg-white flex items-center justify-center text-[#135B56] cursor-pointer"
+                  className="w-6 h-6 rounded hover:bg-white flex items-center justify-center text-[#2563EB] cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
                 </button>
@@ -431,7 +431,7 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
             dragRef.current = null;
             setIsPanning(false);
           }}
-          className={`relative flex-1 min-h-0 bg-[#ECEAE4] flex items-center justify-center p-5 overflow-hidden select-none ${
+          className={`relative flex-1 min-h-0 bg-[#EBEDF0] flex items-center justify-center p-5 overflow-hidden select-none ${
             isPanning ? 'cursor-grabbing' : ''
           }`}
         >
@@ -460,7 +460,7 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
               transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
               transformOrigin: 'center center',
             }}
-            className={`relative inline-block max-h-[54vh] select-none rounded-xl overflow-hidden shadow-lg ring-1 ring-black/10 transition-transform duration-75 ${
+            className={`relative inline-block max-h-[54vh] select-none rounded-md overflow-hidden shadow-lg ring-1 ring-black/10 transition-transform duration-75 ${
               isPanning ? 'cursor-grabbing' : 'cursor-crosshair'
             }`}
           >
@@ -557,20 +557,20 @@ export const PointEditModal: React.FC<PointEditModalProps> = ({
                   ? `描述把「${selectedPart.name}」怎么改（如：改成古法鎏金青铜 / 换成釉里红花纹）...`
                   : '先点选器物或框选局部，再输入修改要求（如：把青珠改成古法鎏金）...'
               }
-              className="flex-1 h-10 px-3.5 rounded-xl border border-black/15 text-sm outline-none focus:border-[#2563EB]"
+              className="flex-1 h-10 px-3.5 rounded-md border border-black/15 text-sm outline-none focus:border-[#2563EB]"
             />
             <input
               type="text"
               value={keepText}
               onChange={(e) => setKeepText(e.target.value)}
               placeholder="保持不变（选填，默认保留其余器物）"
-              className="w-[220px] hidden sm:block h-10 px-3 rounded-xl border border-black/10 bg-[#FAF9F6] text-xs outline-none focus:border-[#2563EB]"
+              className="w-[220px] hidden sm:block h-10 px-3 rounded-md border border-black/10 bg-[#F7F8FA] text-xs outline-none focus:border-[#2563EB]"
             />
             <button
               type="button"
               disabled={!instruction.trim()}
               onClick={handleRunEdit}
-              className="h-10 px-4 rounded-xl bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 shrink-0"
+              className="h-10 px-4 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 shrink-0"
             >
               <Sparkles className="w-4 h-4" />
               提交并在画布精修

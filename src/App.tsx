@@ -465,7 +465,7 @@ export function App() {
     },
     {
       id: 'workbench',
-      label: 'AI 设计工作台',
+      label: '设计工作台',
       icon: <Wand2 className="w-[18px] h-[18px]" />,
     },
     {
@@ -520,8 +520,8 @@ export function App() {
 
   if (!authChecked) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F5F3EE] text-[#5C5954] gap-2.5 text-sm">
-        <Loader2 className="w-4 h-4 animate-spin text-[#135B56]" />
+      <div className="min-h-screen flex items-center justify-center bg-[#F4F5F7] text-[#4E5969] gap-2.5 text-sm">
+        <Loader2 className="w-4 h-4 animate-spin text-[#2563EB]" />
         正在连接博韵云创服务…
       </div>
     );
@@ -534,28 +534,27 @@ export function App() {
   const isEditorFullscreen = activeTab === 'workbench' && workbenchViewMode === 'editor';
 
   return (
-    <div className={`${isEditorFullscreen ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'} flex text-[#1A1D1C]`}>
-      {/* Warm Museum-Atelier Left Rail */}
-      <aside className="w-[244px] shrink-0 bg-gradient-to-b from-[#FCFBF8] via-[#FAF8F4] to-[#F5F2EA] border-r border-[#1C1917]/[0.075] shadow-[1px_0_16px_-6px_rgba(28,25,23,0.05)] flex flex-col justify-between sticky top-0 h-[100dvh] select-none z-30 overflow-hidden">
+    <div className={`${isEditorFullscreen ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'} flex text-[#1D2129] bg-[#F4F5F7]`}>
+      {/* Crisp Commercial Left Navigation Rail */}
+      <aside className="w-[224px] shrink-0 bg-white border-r border-[#E5E6EB] flex flex-col justify-between sticky top-0 h-[100dvh] select-none z-30 overflow-hidden">
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {/* Brand Header */}
-          <div className="h-[72px] px-5 flex items-center gap-3 border-b border-[#1C1917]/[0.06]">
-            <div className="relative w-9 h-9 rounded-xl bg-gradient-to-br from-[#166660] via-[#135B56] to-[#0C403C] text-[#FAF8F4] font-serif-cn font-bold text-[15px] flex items-center justify-center shadow-[0_4px_12px_rgba(19,91,86,0.28)] ring-1 ring-[#D4B475]/45">
-              博
-              <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#B08948] border-2 border-[#FAF8F4]" />
+          {/* Compact Enterprise Brand Header */}
+          <div className="h-[56px] px-4 flex items-center gap-2.5 border-b border-[#E5E6EB]">
+            <div className="w-7 h-7 rounded-md bg-[#1D2129] text-white font-semibold text-xs flex items-center justify-center shrink-0">
+              BY
             </div>
             <div className="min-w-0">
-              <div className="text-[16px] font-semibold tracking-[0.12em] text-[#1A1816] font-serif-cn leading-none">
+              <div className="text-[14px] font-semibold text-[#1D2129] leading-none">
                 博韵云创
               </div>
-              <div className="text-[10px] tracking-[0.1em] text-[#8C877E] mt-1.5 leading-none uppercase">
-                文创 AI 设计平台
+              <div className="text-[10.5px] text-[#86909C] mt-1 leading-none">
+                文创设计工作台
               </div>
             </div>
           </div>
 
           {/* Primary Navigation */}
-          <nav className="px-3 py-4 space-y-1">
+          <nav className="px-2.5 py-3 space-y-0.5">
             {navItems.map((item) => {
               const active = activeTab === item.id;
               return (
@@ -567,33 +566,33 @@ export function App() {
                     }
                     setActiveTab(item.id);
                   }}
-                  className={`relative w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all cursor-pointer ${
+                  className={`relative w-full flex items-center justify-between px-2.5 py-2 rounded-md text-[13px] font-medium transition-colors cursor-pointer ${
                     active
-                      ? 'bg-white text-[#135B56] shadow-[0_1px_3px_rgba(26,29,28,0.05),0_4px_12px_rgba(26,29,28,0.04)] ring-1 ring-[#1A1D1C]/[0.06]'
-                      : 'text-[#545956] hover:bg-[#1A1D1C]/[0.035] hover:text-[#1A1D1C]'
+                      ? 'bg-[#EFF6FF] text-[#2563EB]'
+                      : 'text-[#4E5969] hover:bg-[#F2F3F5] hover:text-[#1D2129]'
                   }`}
                 >
-                  {active && (
-                    <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-r-full bg-[#135B56]" />
-                  )}
                   <span className="flex items-center gap-2.5">
-                    <span className={active ? 'text-[#135B56]' : 'text-[#868B87]'}>
+                    <span className={active ? 'text-[#2563EB]' : 'text-[#86909C]'}>
                       {item.icon}
                     </span>
                     {item.label}
                     {item.id === 'knowledge' && role === 'lead' && pendingCount > 0 && (
-                      <span aria-label={`待审核 ${pendingCount} 条`} title={`待审核 ${pendingCount} 条`}
-                        className="rounded-full bg-red-600 px-1.5 text-[10px] leading-4 text-white">
+                      <span
+                        aria-label={`待审核 ${pendingCount} 条`}
+                        title={`待审核 ${pendingCount} 条`}
+                        className="rounded-full bg-[#DC2626] px-1.5 text-[10px] leading-4 text-white"
+                      >
                         {pendingCount}
                       </span>
                     )}
                   </span>
                   {item.badge !== undefined && (
                     <span
-                      className={`text-[11px] px-1.5 py-0.5 rounded-md font-mono font-medium ${
+                      className={`text-[11px] px-1.5 py-0.5 rounded font-mono ${
                         active
-                          ? 'bg-[#E9F3F1] text-[#135B56]'
-                          : 'bg-[#1A1D1C]/[0.05] text-[#868B87]'
+                          ? 'bg-[#DBEAFE] text-[#1D4ED8]'
+                          : 'bg-[#F2F3F5] text-[#86909C]'
                       }`}
                     >
                       {item.badge}
@@ -604,15 +603,15 @@ export function App() {
             })}
           </nav>
 
-          {/* Recent Projects Quick Jump (Role-Isolated!) */}
-          <div className="px-4 pt-3.5 border-t border-[#1C1917]/[0.05] mt-2">
-            <div className="text-[11px] font-medium text-[#8C877E] px-2 mb-2.5 flex items-center justify-between">
-              <span className="tracking-wide">{role === 'lead' ? '进行中项目' : role === 'reviewer' ? '待审阅项目' : '我的进行中项目'}</span>
-              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#1C1917]/[0.05] text-[#6E6A63]">
+          {/* Recent Projects Quick Jump (Role-Isolated) */}
+          <div className="px-2.5 pt-3 border-t border-[#E5E6EB] mt-1">
+            <div className="text-[11px] font-medium text-[#86909C] px-2 mb-2 flex items-center justify-between">
+              <span>{role === 'lead' ? '进行中项目' : role === 'reviewer' ? '待审阅项目' : '进行中项目'}</span>
+              <span className="font-mono text-[10.5px] text-[#86909C]">
                 {visibleTasks.filter((t) => t.status === 'in_progress').length}
               </span>
             </div>
-            <div className="space-y-1.5">
+            <div className="space-y-0.5">
               {visibleTasks
                 .filter((t) => t.status === 'in_progress')
                 .slice(0, 4)
@@ -622,25 +621,22 @@ export function App() {
                     <button
                       key={t.id}
                       onClick={() => handleOpenInWorkbench(t.id)}
-                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all cursor-pointer group ${
+                      className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-left transition-colors cursor-pointer group ${
                         isSelected
-                          ? 'bg-white text-[#1A1816] shadow-[0_2px_8px_rgba(28,25,23,0.06)] ring-1 ring-[#135B56]/20'
-                          : 'text-[#5C5954] hover:bg-white/80 hover:text-[#1A1816]'
+                          ? 'bg-[#F2F3F5] text-[#1D2129] font-medium'
+                          : 'text-[#4E5969] hover:bg-[#F7F8FA] hover:text-[#1D2129]'
                       }`}
                     >
-                      <div className="relative shrink-0">
-                        <img
-                          src={t.concepts[0]?.image || t.artifactImage}
-                          alt={t.title}
-                          className="w-7 h-7 rounded-lg object-cover ring-1 ring-black/[0.08]"
-                        />
-                        <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#135B56] ring-2 ring-[#FAF8F4]" />
-                      </div>
+                      <img
+                        src={t.concepts[0]?.image || t.artifactImage}
+                        alt={t.title}
+                        className="w-6 h-6 rounded object-cover border border-[#E5E6EB] shrink-0"
+                      />
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-medium truncate">{t.title.split('·')[0]}</div>
-                        <div className="text-[10px] text-[#8C877E] truncate">{t.museum}</div>
+                        <div className="text-xs truncate">{t.title.split('·')[0]}</div>
+                        <div className="text-[10px] text-[#86909C] truncate">{t.museum}</div>
                       </div>
-                      <ChevronRight className="w-3.5 h-3.5 text-[#8C877E] opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+                      <ChevronRight className="w-3.5 h-3.5 text-[#86909C] opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
                     </button>
                   );
                 })}
@@ -648,8 +644,8 @@ export function App() {
           </div>
         </div>
 
-        {/* Bottom Studio Ecosystem & User Account */}
-        <div className="p-3 border-t border-[#1A1D1C]/[0.06] space-y-2">
+        {/* Bottom Workspace Tools & User Account */}
+        <div className="p-2.5 border-t border-[#E5E6EB] space-y-1.5 bg-[#FAFAFB]">
           <button
             type="button"
             onClick={() => {
@@ -659,58 +655,53 @@ export function App() {
               setWorkbenchViewMode('editor');
               setExternalOpenToolRequest({ kind: 'canva', nonce: Date.now() });
             }}
-            title="打开内置开源精修与排版画布（调色、去白底、送审提案板、真分层 PSD 导出）"
-            className="w-full px-3 py-2 rounded-xl bg-white/80 hover:bg-white border border-[#1A1D1C]/[0.06] hover:border-[#135B56]/30 flex items-center justify-between text-[11px] text-[#545956] hover:text-[#1A1D1C] cursor-pointer transition-all"
+            title="打开内置精修与分层排版工具"
+            className="w-full px-2.5 py-1.5 rounded-md bg-white hover:bg-[#F2F3F5] border border-[#E5E6EB] flex items-center justify-between text-[11.5px] text-[#4E5969] hover:text-[#1D2129] cursor-pointer transition-colors"
           >
             <span className="flex items-center gap-1.5 font-medium">
-              <Layers className="w-3.5 h-3.5 text-[#135B56]" />
-              精修与排版
+              <Layers className="w-3.5 h-3.5 text-[#4E5969]" />
+              精修排版
             </span>
-            <span className="flex items-center gap-1 font-semibold">
-              <span className="px-1.5 py-0.5 rounded bg-[#E9F3F1] text-[#135B56] text-[10px]">画布</span>
-              <span className="px-1.5 py-0.5 rounded bg-[#001E36] text-[#31A8FF] text-[10px]">PSD</span>
-            </span>
+            <span className="text-[10px] font-mono text-[#86909C]">PSD</span>
           </button>
 
-          {/* Real-Time Annotation & Reverse Feedback Inbox Button */}
           <button
             type="button"
             onClick={() => {
               setNotifDrawerOpen(true);
               void refreshNotifications(false);
             }}
-            className="w-full px-3 py-2 rounded-xl bg-white/85 hover:bg-white border border-[#1A1D1C]/[0.06] hover:border-[#135B56]/30 flex items-center justify-between text-[11px] text-[#545956] hover:text-[#1A1D1C] cursor-pointer transition-all"
+            className="w-full px-2.5 py-1.5 rounded-md bg-white hover:bg-[#F2F3F5] border border-[#E5E6EB] flex items-center justify-between text-[11.5px] text-[#4E5969] hover:text-[#1D2129] cursor-pointer transition-colors"
           >
             <span className="flex items-center gap-1.5 font-medium">
-              <Bell className={`w-3.5 h-3.5 ${notifUnreadCount > 0 ? 'text-[#B91C1C]' : 'text-[#135B56]'}`} />
-              批注提醒与反馈
+              <Bell className={`w-3.5 h-3.5 ${notifUnreadCount > 0 ? 'text-[#DC2626]' : 'text-[#4E5969]'}`} />
+              消息提醒
             </span>
             {notifUnreadCount > 0 ? (
-              <span className="px-1.5 py-0.5 rounded-full bg-[#B91C1C] text-white text-[10px] font-semibold leading-none">
+              <span className="px-1.5 py-0.5 rounded-full bg-[#DC2626] text-white text-[10px] font-medium leading-none">
                 {notifUnreadCount > 99 ? '99+' : notifUnreadCount}
               </span>
             ) : (
-              <span className="text-[10px] text-[#868B87]">无未读</span>
+              <span className="text-[10px] text-[#86909C]">0</span>
             )}
           </button>
 
-          {/* Logged-in User Card + Change Password & Logout */}
-          <div className="flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl bg-white border border-[#1A1D1C]/[0.06] shadow-[0_1px_3px_rgba(26,29,28,0.03)]">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="w-7 h-7 rounded-full bg-[#135B56] text-white text-xs font-medium flex items-center justify-center shrink-0">
+          <div className="flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-md bg-white border border-[#E5E6EB]">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-6 h-6 rounded bg-[#2563EB] text-white text-[11px] font-medium flex items-center justify-center shrink-0">
                 {currentUser.avatarInitials}
               </span>
               <div className="min-w-0">
-                <div className="text-xs font-semibold text-[#1A1D1C] truncate">{currentUser.name}</div>
-                <div className="text-[10px] text-[#868B87] truncate">
-                  {currentUser.role === 'lead' ? '设计主管' : currentUser.role === 'reviewer' ? '公司审核人员' : currentUser.group}
+                <div className="text-xs font-medium text-[#1D2129] truncate">{currentUser.name}</div>
+                <div className="text-[10px] text-[#86909C] truncate">
+                  {currentUser.role === 'lead' ? '设计主管' : currentUser.role === 'reviewer' ? '审核人员' : currentUser.group}
                 </div>
               </div>
             </div>
             <div className="flex items-center gap-0.5 shrink-0">
               <button
                 type="button"
-                title="修改个人密码"
+                title="修改密码"
                 onClick={() => {
                   setOldPwd('');
                   setNewPwd('');
@@ -718,7 +709,7 @@ export function App() {
                   setPwdError('');
                   setShowChangePwdModal(true);
                 }}
-                className="p-1.5 rounded-lg text-[#868B87] hover:text-[#135B56] hover:bg-[#F5F3EE] cursor-pointer transition-colors"
+                className="p-1 rounded text-[#86909C] hover:text-[#1D2129] hover:bg-[#F2F3F5] cursor-pointer"
               >
                 <KeyRound className="w-3.5 h-3.5" />
               </button>
@@ -726,7 +717,7 @@ export function App() {
                 type="button"
                 title="退出登录"
                 onClick={handleLogout}
-                className="p-1.5 rounded-lg text-[#868B87] hover:text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer transition-colors"
+                className="p-1 rounded text-[#86909C] hover:text-[#DC2626] hover:bg-[#FEF2F2] cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
               </button>
@@ -744,8 +735,8 @@ export function App() {
         <ErrorBoundary key={activeTab} fallbackTitle="当前工作视图渲染异常，已自动隔离">
           <Suspense
             fallback={
-              <div className="min-h-[420px] w-full flex items-center justify-center gap-2 text-xs text-[#6E6A63]">
-                <Loader2 className="w-4 h-4 animate-spin text-[#135B56]" />
+              <div className="min-h-[420px] w-full flex items-center justify-center gap-2 text-xs text-[#4E5969]">
+                <Loader2 className="w-4 h-4 animate-spin text-[#2563EB]" />
                 正在按需载入模块...
               </div>
             }
@@ -1103,7 +1094,7 @@ export function App() {
           onClick={() => setShowChangePwdModal(false)}
         >
           <div
-            className="bg-white rounded-2xl border border-black/[0.08] w-full max-w-sm overflow-hidden shadow-2xl"
+            className="bg-white rounded-lg border border-black/[0.08] w-full max-w-sm overflow-hidden shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-6 py-4 border-b border-black/[0.06] flex items-center justify-between">
@@ -1137,7 +1128,7 @@ export function App() {
               }}
               className="p-6 space-y-4"
             >
-              <div className="rounded-xl bg-[#F7F8FA] border border-black/[0.05] px-3.5 py-2 text-xs">
+              <div className="rounded-md bg-[#F7F8FA] border border-black/[0.05] px-3.5 py-2 text-xs">
                 <div className="font-medium text-[#111318]">{currentUser.name}</div>
                 <div className="text-[11px] text-[#666D7A] font-mono mt-0.5">{currentUser.email}</div>
               </div>
@@ -1152,7 +1143,7 @@ export function App() {
                     if (pwdError) setPwdError('');
                   }}
                   placeholder="请输入当前密码"
-                  className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                  className="w-full px-3 py-2 rounded-md border border-black/[0.1] text-xs focus:outline-none focus:border-[#2563EB]"
                 />
               </div>
               <div>
@@ -1166,7 +1157,7 @@ export function App() {
                     if (pwdError) setPwdError('');
                   }}
                   placeholder="请输入新密码（至少 4 位）"
-                  className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                  className="w-full px-3 py-2 rounded-md border border-black/[0.1] text-xs focus:outline-none focus:border-[#2563EB]"
                 />
               </div>
               <div>
@@ -1180,7 +1171,7 @@ export function App() {
                     if (pwdError) setPwdError('');
                   }}
                   placeholder="请再次输入新密码"
-                  className="w-full px-3 py-2 rounded-xl border border-black/[0.1] text-xs focus:outline-none focus:border-[#0F5F5B]"
+                  className="w-full px-3 py-2 rounded-md border border-black/[0.1] text-xs focus:outline-none focus:border-[#2563EB]"
                 />
               </div>
               {pwdError && <div className="text-xs text-[#B91C1C]">{pwdError}</div>}
@@ -1188,13 +1179,13 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setShowChangePwdModal(false)}
-                  className="px-3.5 py-2 rounded-xl border border-black/[0.1] text-xs text-[#525866] hover:bg-[#F5F6F8] cursor-pointer"
+                  className="px-3.5 py-2 rounded-md border border-black/[0.1] text-xs text-[#525866] hover:bg-[#F5F6F8] cursor-pointer"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-[#0F5F5B] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer"
+                  className="px-4 py-2 rounded-md bg-[#2563EB] hover:bg-[#0B4A47] text-white text-xs font-medium cursor-pointer"
                 >
                   保存新密码
                 </button>
@@ -1239,7 +1230,7 @@ export function App() {
 
       {/* Subtle Floating Toast */}
       {toast && (
-        <div className="fixed bottom-6 right-6 z-50 bg-[#111318]/92 backdrop-blur-md text-white px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2 text-xs">
+        <div className="fixed bottom-6 right-6 z-50 bg-[#111318]/92 backdrop-blur-md text-white px-4 py-2.5 rounded-md shadow-lg flex items-center gap-2 text-xs">
           <CheckCircle2 className="w-4 h-4 text-[#4FD1C5] shrink-0" />
           <span>{toast}</span>
         </div>

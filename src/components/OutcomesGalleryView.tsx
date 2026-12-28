@@ -294,16 +294,16 @@ export const OutcomesGalleryView: React.FC<OutcomesGalleryViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Filter & Batch Action Bar */}
-      <div className="studio-toolbar rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2.5">
+      <div className="studio-toolbar rounded-lg p-3 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-[#8C877E] absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-[#86909C] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="搜成果名、项目、馆别、设计师..."
-              className="pl-8 pr-3 py-1.5 rounded-xl bg-white border border-black/[0.08] text-xs outline-none focus:border-[#135B56] w-52"
+              className="pl-8 pr-3 py-1.5 rounded-md bg-white border border-black/[0.08] text-xs outline-none focus:border-[#2563EB] w-52"
             />
           </div>
           <StudioSelect
@@ -354,26 +354,26 @@ export const OutcomesGalleryView: React.FC<OutcomesGalleryViewProps> = ({
           <button
             type="button"
             onClick={() => setOnlyMaster((v) => !v)}
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-medium border cursor-pointer transition-colors ${
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border cursor-pointer transition-colors ${
               onlyMaster
-                ? 'bg-[#FEF6E7] text-[#A67C35] border-[#C49340]/40'
-                : 'bg-white text-[#5C5954] border-black/[0.08] hover:border-[#C49340]/40'
+                ? 'bg-[#FEF6E7] text-[#A67C35] border-[#D97706]/40'
+                : 'bg-white text-[#4E5969] border-black/[0.08] hover:border-[#D97706]/40'
             }`}
           >
-            <Star className={`w-3 h-3 ${onlyMaster ? 'fill-[#C49340]' : ''}`} />
+            <Star className={`w-3 h-3 ${onlyMaster ? 'fill-[#D97706]' : ''}`} />
             仅看主方案
           </button>
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="text-[11px] text-[#7A756D]">
+          <span className="text-[11px] text-[#64748B]">
             共 {filtered.length} 份{selectedIds.length > 0 ? ` · 已选 ${selectedIds.length}` : ''}
           </span>
           {selectedIds.length >= 2 && selectedIds.length <= 4 && (
             <button
               type="button"
               onClick={() => setCompareOpen(true)}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] text-xs font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#2563EB] text-xs font-semibold cursor-pointer"
             >
               <Columns2 className="w-3.5 h-3.5" />
               同屏对照 ({selectedIds.length})
@@ -383,7 +383,7 @@ export const OutcomesGalleryView: React.FC<OutcomesGalleryViewProps> = ({
             type="button"
             disabled={packingZip || filtered.length === 0}
             onClick={() => void handleBatchExportZip()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
           >
             {packingZip ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Package className="w-3.5 h-3.5" />}
             {selectedIds.length > 0 ? `批量导出 (${selectedIds.length})` : '批量导出 ZIP'}
@@ -393,7 +393,7 @@ export const OutcomesGalleryView: React.FC<OutcomesGalleryViewProps> = ({
 
       {/* Outcomes Grid */}
       {filtered.length === 0 ? (
-        <div className="studio-card rounded-2xl py-16 text-center text-xs text-[#8C877E]">
+        <div className="studio-card rounded-lg py-16 text-center text-xs text-[#86909C]">
           当前筛选条件下暂无成果图稿，可放宽筛选条件或进入工作台生成。
         </div>
       ) : (
@@ -403,8 +403,8 @@ export const OutcomesGalleryView: React.FC<OutcomesGalleryViewProps> = ({
             return (
               <div
                 key={it.id}
-                className={`studio-card rounded-2xl overflow-hidden flex flex-col border transition-all group ${
-                  checked ? 'border-[#135B56] ring-2 ring-[#135B56]/20' : 'border-black/[0.06]'
+                className={`studio-card rounded-lg overflow-hidden flex flex-col border transition-all group ${
+                  checked ? 'border-[#2563EB] ring-2 ring-[#2563EB]/20' : 'border-black/[0.06]'
                 }`}
               >
                 <div className="relative aspect-square bg-[#F2F0EB] overflow-hidden">
@@ -427,8 +427,8 @@ export const OutcomesGalleryView: React.FC<OutcomesGalleryViewProps> = ({
                     title={checked ? '取消选择' : '勾选以对照或批量导出'}
                     className={`absolute top-2.5 left-2.5 w-5 h-5 rounded-md flex items-center justify-center border cursor-pointer transition-colors ${
                       checked
-                        ? 'bg-[#135B56] border-[#135B56] text-white'
-                        : 'bg-white/90 border-black/20 text-transparent hover:border-[#135B56]'
+                        ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                        : 'bg-white/90 border-black/20 text-transparent hover:border-[#2563EB]'
                     }`}
                   >
                     <Check className="w-3 h-3" />
@@ -446,10 +446,10 @@ export const OutcomesGalleryView: React.FC<OutcomesGalleryViewProps> = ({
                 </div>
                 <div className="p-3 space-y-1.5 flex-1 flex flex-col justify-between">
                   <div>
-                    <div className="text-xs font-semibold text-[#1A1816] line-clamp-1" title={it.title}>
+                    <div className="text-xs font-semibold text-[#1D2129] line-clamp-1" title={it.title}>
                       {it.title}
                     </div>
-                    <div className="text-[10.5px] text-[#7A756D] line-clamp-1 mt-0.5">
+                    <div className="text-[10.5px] text-[#64748B] line-clamp-1 mt-0.5">
                       {it.taskTitle} · {it.designerName}
                     </div>
                   </div>
@@ -459,7 +459,7 @@ export const OutcomesGalleryView: React.FC<OutcomesGalleryViewProps> = ({
                         type="button"
                         onClick={() => setLightbox({ src: it.image, title: it.title, subtitle: it.taskTitle })}
                         title="预览大图"
-                        className="p-1 rounded hover:bg-black/5 text-[#5C5954] cursor-pointer"
+                        className="p-1 rounded hover:bg-black/5 text-[#4E5969] cursor-pointer"
                       >
                         <Eye className="w-3.5 h-3.5" />
                       </button>
@@ -467,7 +467,7 @@ export const OutcomesGalleryView: React.FC<OutcomesGalleryViewProps> = ({
                         type="button"
                         onClick={() => void handleDownloadOne(it)}
                         title="下载原图"
-                        className="p-1 rounded hover:bg-black/5 text-[#5C5954] cursor-pointer"
+                        className="p-1 rounded hover:bg-black/5 text-[#4E5969] cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
                       </button>
@@ -499,7 +499,7 @@ export const OutcomesGalleryView: React.FC<OutcomesGalleryViewProps> = ({
                             });
                           }}
                           title="一键收藏入知识库"
-                          className="p-1 rounded hover:bg-black/5 text-[#B08948] cursor-pointer"
+                          className="p-1 rounded hover:bg-black/5 text-[#2563EB] cursor-pointer"
                         >
                           <BookmarkPlus className="w-3.5 h-3.5" />
                         </button>
@@ -508,7 +508,7 @@ export const OutcomesGalleryView: React.FC<OutcomesGalleryViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenInWorkbench(it.taskId)}
-                      className="inline-flex items-center gap-0.5 text-[#135B56] font-medium hover:underline cursor-pointer"
+                      className="inline-flex items-center gap-0.5 text-[#2563EB] font-medium hover:underline cursor-pointer"
                     >
                       去画布 <ArrowUpRight className="w-3 h-3" />
                     </button>
@@ -527,18 +527,18 @@ export const OutcomesGalleryView: React.FC<OutcomesGalleryViewProps> = ({
           onClick={() => setCompareOpen(false)}
         >
           <div
-            className="w-full max-w-[1200px] max-h-[90vh] bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col"
+            className="w-full max-w-[1200px] max-h-[90vh] bg-white rounded-lg shadow-2xl overflow-hidden flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="h-12 px-5 border-b border-black/[0.08] flex items-center justify-between bg-[#FAF9F6]">
-              <span className="text-sm font-bold text-[#1A1816] flex items-center gap-1.5">
-                <Columns2 className="w-4 h-4 text-[#135B56]" />
+            <div className="h-12 px-5 border-b border-black/[0.08] flex items-center justify-between bg-[#F7F8FA]">
+              <span className="text-sm font-bold text-[#1D2129] flex items-center gap-1.5">
+                <Columns2 className="w-4 h-4 text-[#2563EB]" />
                 跨项目成果同屏对照（{selectedItems.length} 张）
               </span>
               <button
                 type="button"
                 onClick={() => setCompareOpen(false)}
-                className="p-1 rounded-lg hover:bg-black/5 text-[#5C5954] cursor-pointer"
+                className="p-1 rounded-lg hover:bg-black/5 text-[#4E5969] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -553,11 +553,11 @@ export const OutcomesGalleryView: React.FC<OutcomesGalleryViewProps> = ({
               }`}
             >
               {selectedItems.slice(0, 4).map((it) => (
-                <div key={it.id} className="rounded-xl border border-black/[0.08] overflow-hidden bg-[#FAF9F6]">
+                <div key={it.id} className="rounded-md border border-black/[0.08] overflow-hidden bg-[#F7F8FA]">
                   <img src={it.image} alt={it.title} className="w-full aspect-square object-contain bg-white" />
                   <div className="p-3 space-y-1 text-xs">
-                    <div className="font-semibold text-[#1A1816]">{it.title}</div>
-                    <div className="text-[11px] text-[#7A756D]">
+                    <div className="font-semibold text-[#1D2129]">{it.title}</div>
+                    <div className="text-[11px] text-[#64748B]">
                       {it.taskTitle} · {it.stageLabel} · {it.designerName}
                     </div>
                   </div>

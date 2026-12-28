@@ -28,15 +28,15 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     if (this.state.hasError) {
       return (
         <div className="min-h-[360px] w-full flex items-center justify-center p-8">
-          <div className="max-w-md w-full rounded-2xl bg-white border border-black/10 shadow-lg p-6 text-center space-y-4">
-            <div className="w-11 h-11 rounded-2xl bg-[#FEF3C7] text-[#B45309] flex items-center justify-center mx-auto">
+          <div className="max-w-md w-full rounded-lg bg-white border border-black/10 shadow-lg p-6 text-center space-y-4">
+            <div className="w-11 h-11 rounded-lg bg-[#FEF3C7] text-[#B45309] flex items-center justify-center mx-auto">
               <AlertTriangle className="w-5 h-5" />
             </div>
             <div className="space-y-1">
-              <h3 className="text-sm font-semibold text-[#1A1816]">
+              <h3 className="text-sm font-semibold text-[#1D2129]">
                 {this.props.fallbackTitle || '当前视图渲染异常'}
               </h3>
-              <p className="text-xs text-[#6E6A63] leading-relaxed break-words">
+              <p className="text-xs text-[#4E5969] leading-relaxed break-words">
                 {this.state.errorMessage}
               </p>
             </div>
@@ -44,7 +44,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
               <button
                 type="button"
                 onClick={() => this.setState({ hasError: false, errorMessage: '' })}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-medium cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 重试恢复
@@ -52,7 +52,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
               <button
                 type="button"
                 onClick={() => window.location.reload()}
-                className="px-4 py-2 rounded-xl border border-black/12 text-xs text-[#545956] hover:bg-black/5 cursor-pointer"
+                className="px-4 py-2 rounded-md border border-black/12 text-xs text-[#4E5969] hover:bg-black/5 cursor-pointer"
               >
                 刷新页面
               </button>

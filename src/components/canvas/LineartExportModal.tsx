@@ -236,22 +236,22 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[1060px] max-h-[90vh] bg-white rounded-2xl shadow-2xl border border-black/10 overflow-hidden flex flex-col"
+        className="w-full max-w-[1060px] max-h-[90vh] bg-white rounded-lg shadow-2xl border border-black/10 overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="h-12 px-5 border-b border-black/[0.08] flex items-center justify-between bg-[#FAF9F6] shrink-0">
+        <div className="h-12 px-5 border-b border-black/[0.08] flex items-center justify-between bg-[#F7F8FA] shrink-0">
           <div className="flex items-center gap-2">
-            <PenTool className="w-4 h-4 text-[#135B56]" />
-            <span className="text-sm font-bold text-[#1A1D1C]">线稿去噪精修与生产导出工坊</span>
-            <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#E9F3F1] text-[#135B56] font-medium">
+            <PenTool className="w-4 h-4 text-[#2563EB]" />
+            <span className="text-sm font-bold text-[#1D2129]">线稿去噪精修与生产导出工坊</span>
+            <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#EFF6FF] text-[#2563EB] font-medium">
               PS / Procreate 铺色 + Illustrator 矢量工艺双适配
             </span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-black/5 text-[#545956] cursor-pointer"
+            className="p-1.5 rounded-lg hover:bg-black/5 text-[#4E5969] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -262,7 +262,7 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
           {/* Left Preview Stage */}
           <div className="p-5 bg-[#EFECE6] flex flex-col min-h-0">
             {(result?.detectedPhoto || !isLineartSource) && (
-              <div className="mb-3 px-3.5 py-2 rounded-xl bg-[#FEF9EC] border border-[#E6C57A]/60 flex items-center justify-between gap-3 text-[11.5px] text-[#7A5416]">
+              <div className="mb-3 px-3.5 py-2 rounded-md bg-[#FEF9EC] border border-[#E6C57A]/60 flex items-center justify-between gap-3 text-[11.5px] text-[#7A5416]">
                 <span>
                   检测到当前选中图为<strong>彩色/实拍图</strong>，已自动切换为<strong>轮廓提线模式</strong>防止暗部阴影发黑；如需更精细的工笔白描线条，建议先走 AI 提线稿再精修。
                 </span>
@@ -273,7 +273,7 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                       onClose();
                       onTriggerAiLineart();
                     }}
-                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#135B56] hover:bg-[#0F4945] text-white text-[11px] font-semibold cursor-pointer"
+                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[11px] font-semibold cursor-pointer"
                   >
                     <Sparkles className="w-3 h-3" />
                     先 AI 提取白描线稿
@@ -282,12 +282,12 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
               </div>
             )}
             <div className="flex items-center justify-between mb-3 gap-2 flex-wrap">
-              <div className="inline-flex items-center gap-1 bg-white p-1 rounded-xl border border-black/[0.07] text-xs">
+              <div className="inline-flex items-center gap-1 bg-white p-1 rounded-md border border-black/[0.07] text-xs">
                 <button
                   type="button"
                   onClick={() => setViewMode('png')}
                   className={`px-3 py-1 rounded-lg font-medium cursor-pointer ${
-                    viewMode === 'png' ? 'bg-[#135B56] text-white' : 'text-[#545956] hover:bg-black/5'
+                    viewMode === 'png' ? 'bg-[#2563EB] text-white' : 'text-[#4E5969] hover:bg-black/5'
                   }`}
                 >
                   透明底位图预览（PS/Procreate）
@@ -296,14 +296,14 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                   type="button"
                   onClick={() => setViewMode('svg')}
                   className={`px-3 py-1 rounded-lg font-medium cursor-pointer ${
-                    viewMode === 'svg' ? 'bg-[#135B56] text-white' : 'text-[#545956] hover:bg-black/5'
+                    viewMode === 'svg' ? 'bg-[#2563EB] text-white' : 'text-[#4E5969] hover:bg-black/5'
                   }`}
                 >
                   矢量路径预览（Illustrator）
                 </button>
               </div>
 
-              <div className="inline-flex flex-wrap items-center gap-1 text-[11px] bg-white px-2 py-1 rounded-xl border border-black/[0.07]">
+              <div className="inline-flex flex-wrap items-center gap-1 text-[11px] bg-white px-2 py-1 rounded-md border border-black/[0.07]">
                 {originalRefUrl && (
                   <button
                     type="button"
@@ -312,7 +312,7 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                       setTouchTool('none');
                     }}
                     className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md cursor-pointer mr-1 ${
-                      showCompare ? 'bg-[#135B56] text-white font-medium' : 'text-[#545956] hover:bg-black/5'
+                      showCompare ? 'bg-[#2563EB] text-white font-medium' : 'text-[#4E5969] hover:bg-black/5'
                     }`}
                   >
                     <Columns2 className="w-3 h-3" />
@@ -326,7 +326,7 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                       onClick={() => setTouchTool((t) => (t === 'erase' ? 'none' : 'erase'))}
                       title="局部擦除多余噪点或背景线"
                       className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md cursor-pointer ${
-                        touchTool === 'erase' ? 'bg-[#B91C1C] text-white font-medium' : 'text-[#545956] hover:bg-black/5'
+                        touchTool === 'erase' ? 'bg-[#B91C1C] text-white font-medium' : 'text-[#4E5969] hover:bg-black/5'
                       }`}
                     >
                       <Eraser className="w-3 h-3" />
@@ -337,7 +337,7 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                       onClick={() => setTouchTool((t) => (t === 'draw' ? 'none' : 'draw'))}
                       title="局部补画断线"
                       className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md cursor-pointer ${
-                        touchTool === 'draw' ? 'bg-[#135B56] text-white font-medium' : 'text-[#545956] hover:bg-black/5'
+                        touchTool === 'draw' ? 'bg-[#2563EB] text-white font-medium' : 'text-[#4E5969] hover:bg-black/5'
                       }`}
                     >
                       <PenTool className="w-3 h-3" />
@@ -352,7 +352,7 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                         value={brushSizePct}
                         onChange={(e) => setBrushSizePct(Number(e.target.value))}
                         title={`笔刷粗细 ${brushSizePct.toFixed(1)}%`}
-                        className="w-14 accent-[#135B56]"
+                        className="w-14 accent-[#2563EB]"
                       />
                     )}
                     {strokes.length > 0 && (
@@ -360,7 +360,7 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                         type="button"
                         onClick={() => setStrokes((prev) => prev.slice(0, -1))}
                         title="撤销上一笔"
-                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[#545956] hover:bg-black/5 cursor-pointer"
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[#4E5969] hover:bg-black/5 cursor-pointer"
                       >
                         <RotateCcw className="w-3 h-3" />
                         撤笔
@@ -369,7 +369,7 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                     <span className="w-px h-3.5 bg-black/10 mx-1" />
                   </>
                 )}
-                <span className="text-[#7A7F7C] mr-1">底衬：</span>
+                <span className="text-[#64748B] mr-1">底衬：</span>
                 {(
                   [
                     { id: 'checker', label: '透明格' },
@@ -383,8 +383,8 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                     onClick={() => setPreviewBg(bg.id)}
                     className={`px-2 py-0.5 rounded-md cursor-pointer ${
                       previewBg === bg.id
-                        ? 'bg-[#1A1D1C] text-white font-medium'
-                        : 'text-[#545956] hover:bg-black/5'
+                        ? 'bg-[#1D2129] text-white font-medium'
+                        : 'text-[#4E5969] hover:bg-black/5'
                     }`}
                   >
                     {bg.label}
@@ -395,16 +395,16 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
 
             <div
               style={bgStyle}
-              className="flex-1 min-h-[340px] rounded-2xl border border-black/10 shadow-inner flex items-center justify-center relative overflow-hidden p-4"
+              className="flex-1 min-h-[340px] rounded-lg border border-black/10 shadow-inner flex items-center justify-center relative overflow-hidden p-4"
             >
               {processing && (
-                <div className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 text-[#135B56] text-[11px] font-medium shadow">
+                <div className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 text-[#2563EB] text-[11px] font-medium shadow">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   实时去噪与矢量化中...
                 </div>
               )}
               {errorText ? (
-                <div className="text-xs text-[#B91C1C] bg-white px-4 py-3 rounded-xl shadow">
+                <div className="text-xs text-[#B91C1C] bg-white px-4 py-3 rounded-md shadow">
                   {errorText}
                 </div>
               ) : result ? (
@@ -457,7 +457,7 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                       <>
                         <div
                           style={{ left: `${compareSplit}%` }}
-                          className="absolute inset-y-0 w-0.5 bg-[#135B56] shadow pointer-events-none"
+                          className="absolute inset-y-0 w-0.5 bg-[#2563EB] shadow pointer-events-none"
                         />
                         <input
                           type="range"
@@ -465,7 +465,7 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                           max={100}
                           value={compareSplit}
                           onChange={(e) => setCompareSplit(Number(e.target.value))}
-                          className="absolute inset-x-0 bottom-3 mx-auto w-56 accent-[#135B56] cursor-ew-resize"
+                          className="absolute inset-x-0 bottom-3 mx-auto w-56 accent-[#2563EB] cursor-ew-resize"
                         />
                       </>
                     )}
@@ -480,12 +480,12 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
             </div>
 
             {result && (
-              <div className="mt-2.5 flex items-center justify-between text-[11px] text-[#545956] px-1">
+              <div className="mt-2.5 flex items-center justify-between text-[11px] text-[#4E5969] px-1">
                 <span>
-                  闭合矢量路径 <strong className="text-[#1A1D1C]">{result.pathCount}</strong> 条 · 简化后锚点{' '}
-                  <strong className="text-[#1A1D1C]">{result.anchorCount}</strong> 个
+                  闭合矢量路径 <strong className="text-[#1D2129]">{result.pathCount}</strong> 条 · 简化后锚点{' '}
+                  <strong className="text-[#1D2129]">{result.anchorCount}</strong> 个
                 </span>
-                <span className="text-[#7A7F7C]">
+                <span className="text-[#64748B]">
                   {result.anchorCount > 4500
                     ? '提示：锚点较多，建议调大「去噪点」或「矢量简化」再进 AI'
                     : '路径干净，适合直接导入 Illustrator 调工艺线宽'}
@@ -497,8 +497,8 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
           {/* Right Controls & Multi-Format Export */}
           <div className="p-5 border-l border-black/[0.07] bg-white overflow-y-auto flex flex-col justify-between gap-4">
             <div className="space-y-4">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[#1A1D1C]">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-[#135B56]" />
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#1D2129]">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#2563EB]" />
                 线稿清洗与矢量化参数
               </div>
 
@@ -512,10 +512,10 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                     setStrokeWeight(0);
                     setSimplify(1.0);
                   }}
-                  className="px-2.5 py-1.5 rounded-xl border border-black/10 hover:border-[#135B56] text-left cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-md border border-black/10 hover:border-[#2563EB] text-left cursor-pointer"
                 >
-                  <div className="text-[11px] font-semibold text-[#1A1D1C]">PS / Procreate 精修</div>
-                  <div className="text-[10px] text-[#7A7F7C]">保细节 · 柔和防锯齿</div>
+                  <div className="text-[11px] font-semibold text-[#1D2129]">PS / Procreate 精修</div>
+                  <div className="text-[10px] text-[#64748B]">保细节 · 柔和防锯齿</div>
                 </button>
                 <button
                   type="button"
@@ -525,16 +525,16 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                     setStrokeWeight(1);
                     setSimplify(1.8);
                   }}
-                  className="px-2.5 py-1.5 rounded-xl border border-black/10 hover:border-[#135B56] text-left cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-md border border-black/10 hover:border-[#2563EB] text-left cursor-pointer"
                 >
-                  <div className="text-[11px] font-semibold text-[#1A1D1C]">金属 / 烫金矢量制版</div>
-                  <div className="text-[10px] text-[#7A7F7C]">加粗防断线 · 极简锚点</div>
+                  <div className="text-[11px] font-semibold text-[#1D2129]">金属 / 烫金矢量制版</div>
+                  <div className="text-[10px] text-[#64748B]">加粗防断线 · 极简锚点</div>
                 </button>
               </div>
 
               {/* Extraction Mode Switch */}
               <div className="space-y-1">
-                <div className="text-xs text-[#545956] font-medium">识别模式</div>
+                <div className="text-xs text-[#4E5969] font-medium">识别模式</div>
                 <div className="grid grid-cols-3 gap-1">
                   {(
                     [
@@ -549,8 +549,8 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                       onClick={() => setExtractMode(m.id)}
                       className={`py-1.5 rounded-lg text-[10.5px] font-medium border cursor-pointer ${
                         extractMode === m.id
-                          ? 'bg-[#135B56] text-white border-[#135B56]'
-                          : 'bg-[#FAF8F4] text-[#545956] border-black/10 hover:border-[#135B56]/40'
+                          ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                          : 'bg-[#F7F8FA] text-[#4E5969] border-black/10 hover:border-[#2563EB]/40'
                       }`}
                     >
                       {m.label}
@@ -562,10 +562,10 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
               {/* Threshold */}
               <div className="space-y-1">
                 <div className="flex justify-between text-xs">
-                  <span className="text-[#545956] font-medium">
+                  <span className="text-[#4E5969] font-medium">
                     {result?.effectiveMode === 'edge' ? '轮廓灵敏度（越高细节越多）' : '去灰底阈值（保留墨线）'}
                   </span>
-                  <span className="font-mono text-[#135B56]">{threshold}</span>
+                  <span className="font-mono text-[#2563EB]">{threshold}</span>
                 </div>
                 <input
                   type="range"
@@ -573,15 +573,15 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                   max={235}
                   value={threshold}
                   onChange={(e) => setThreshold(Number(e.target.value))}
-                  className="w-full accent-[#135B56] cursor-pointer"
+                  className="w-full accent-[#2563EB] cursor-pointer"
                 />
               </div>
 
               {/* Speckle Removal */}
               <div className="space-y-1">
                 <div className="flex justify-between text-xs">
-                  <span className="text-[#545956] font-medium">清除孤立噪点（像素）</span>
-                  <span className="font-mono text-[#135B56]">{speckleSize} px</span>
+                  <span className="text-[#4E5969] font-medium">清除孤立噪点（像素）</span>
+                  <span className="font-mono text-[#2563EB]">{speckleSize} px</span>
                 </div>
                 <input
                   type="range"
@@ -589,13 +589,13 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                   max={24}
                   value={speckleSize}
                   onChange={(e) => setSpeckleSize(Number(e.target.value))}
-                  className="w-full accent-[#135B56] cursor-pointer"
+                  className="w-full accent-[#2563EB] cursor-pointer"
                 />
               </div>
 
               {/* Stroke Weight */}
               <div className="space-y-1.5">
-                <div className="text-xs text-[#545956] font-medium">线条粗细调节</div>
+                <div className="text-xs text-[#4E5969] font-medium">线条粗细调节</div>
                 <div className="grid grid-cols-4 gap-1">
                   {(
                     [
@@ -611,8 +611,8 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                       onClick={() => setStrokeWeight(item.v)}
                       className={`py-1.5 rounded-lg text-[11px] font-medium border cursor-pointer ${
                         strokeWeight === item.v
-                          ? 'bg-[#135B56] text-white border-[#135B56]'
-                          : 'bg-[#FAF8F4] text-[#545956] border-black/10 hover:border-[#135B56]/40'
+                          ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                          : 'bg-[#F7F8FA] text-[#4E5969] border-black/10 hover:border-[#2563EB]/40'
                       }`}
                     >
                       {item.label}
@@ -624,8 +624,8 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
               {/* Simplify */}
               <div className="space-y-1">
                 <div className="flex justify-between text-xs">
-                  <span className="text-[#545956] font-medium">SVG 路径平滑简化</span>
-                  <span className="font-mono text-[#135B56]">{simplify.toFixed(1)}</span>
+                  <span className="text-[#4E5969] font-medium">SVG 路径平滑简化</span>
+                  <span className="font-mono text-[#2563EB]">{simplify.toFixed(1)}</span>
                 </div>
                 <input
                   type="range"
@@ -634,17 +634,17 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                   step={0.1}
                   value={simplify}
                   onChange={(e) => setSimplify(Number(e.target.value))}
-                  className="w-full accent-[#135B56] cursor-pointer"
+                  className="w-full accent-[#2563EB] cursor-pointer"
                 />
               </div>
 
               {/* Ink Color */}
               <div className="flex items-center justify-between">
-                <span className="text-xs text-[#545956] font-medium">线稿墨色</span>
+                <span className="text-xs text-[#4E5969] font-medium">线稿墨色</span>
                 <div className="flex items-center gap-1.5">
                   {[
                     { hex: '#141414', label: '纯黑墨' },
-                    { hex: '#135B56', label: '松烟青' },
+                    { hex: '#2563EB', label: '松烟青' },
                     { hex: '#8A5A2B', label: '古金线' },
                     { hex: '#9E2A22', label: '朱砂稿' },
                   ].map((c) => (
@@ -655,7 +655,7 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                       onClick={() => setInkColor(c.hex)}
                       style={{ backgroundColor: c.hex }}
                       className={`w-5 h-5 rounded-full flex items-center justify-center cursor-pointer ring-2 ${
-                        inkColor === c.hex ? 'ring-[#135B56] ring-offset-1' : 'ring-transparent'
+                        inkColor === c.hex ? 'ring-[#2563EB] ring-offset-1' : 'ring-transparent'
                       }`}
                     >
                       {inkColor === c.hex && <Check className="w-3 h-3 text-white" />}
@@ -665,12 +665,12 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
               </div>
 
               {originalRefUrl && (
-                <label className="flex items-center gap-2 text-xs text-[#545956] pt-1 cursor-pointer select-none">
+                <label className="flex items-center gap-2 text-xs text-[#4E5969] pt-1 cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={includeRefLayer}
                     onChange={(e) => setIncludeRefLayer(e.target.checked)}
-                    className="accent-[#135B56]"
+                    className="accent-[#2563EB]"
                   />
                   <span>导出 PSD 时附带隐藏的「文物原图参考层」</span>
                 </label>
@@ -683,7 +683,7 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                 type="button"
                 disabled={!result || processing}
                 onClick={handleDownloadVectorSvg}
-                className="w-full py-2.5 px-3 rounded-xl bg-[#135B56] hover:bg-[#0F4945] text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45"
+                className="w-full py-2.5 px-3 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45"
               >
                 <FileCode2 className="w-4 h-4" />
                 导出闭合矢量 .SVG（进 Illustrator 改路径/制版）
@@ -693,7 +693,7 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                 type="button"
                 disabled={!result || processing || exportingPsd}
                 onClick={() => void handleDownloadMultiplyPsd()}
-                className="w-full py-2.5 px-3 rounded-xl bg-[#1A1D1C] hover:bg-black text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45"
+                className="w-full py-2.5 px-3 rounded-md bg-[#1D2129] hover:bg-black text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45"
               >
                 {exportingPsd ? <Loader2 className="w-4 h-4 animate-spin" /> : <Layers className="w-4 h-4" />}
                 导出分层正片叠底 .PSD（进 PS / Procreate 铺色）
@@ -704,9 +704,9 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                   type="button"
                   disabled={!result || processing}
                   onClick={() => void handleDownloadTransparentPng()}
-                  className="py-2 px-2.5 rounded-xl border border-black/15 hover:border-[#135B56] text-[#1A1D1C] text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
+                  className="py-2 px-2.5 rounded-md border border-black/15 hover:border-[#2563EB] text-[#1D2129] text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
                 >
-                  <Download className="w-3.5 h-3.5 text-[#135B56]" />
+                  <Download className="w-3.5 h-3.5 text-[#2563EB]" />
                   透明底 PNG
                 </button>
                 <button
@@ -721,7 +721,7 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                     onAddCleanLineartToCanvas(finalUrl, `${sourceTitle} · 精修透明线稿`);
                     onClose();
                   }}
-                  className="py-2 px-2.5 rounded-xl bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
+                  className="py-2 px-2.5 rounded-md bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#2563EB] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45"
                 >
                   <PlusCircle className="w-3.5 h-3.5" />
                   写回画布

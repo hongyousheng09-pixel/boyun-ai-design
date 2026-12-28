@@ -1060,7 +1060,7 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
   return (
     <div className="w-full flex flex-col lg:flex-row gap-4 items-stretch">
       {/* Left: Real Three.js WebGL PBR 3D Viewport */}
-      <div className="flex-1 min-w-0 bg-[#141818] rounded-[20px] overflow-hidden border border-[#1C1917]/[0.12] shadow-[0_14px_38px_rgba(20,24,24,0.16)] relative flex flex-col">
+      <div className="flex-1 min-w-0 bg-[#141818] rounded-lg overflow-hidden border border-[#1D2129]/[0.12] shadow-[0_14px_38px_rgba(20,24,24,0.16)] relative flex flex-col">
         <div className="absolute top-3.5 left-3.5 right-3.5 flex flex-wrap items-center justify-between gap-2 z-10 pointer-events-none">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-black/60 text-white/95 text-[11px] font-medium backdrop-blur-md border border-white/10">
             <Box className="w-3.5 h-3.5 text-[#D4B475]" />
@@ -1104,7 +1104,7 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
               type="button"
               onClick={() => setWireframe((v) => !v)}
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer backdrop-blur-md border border-white/10 whitespace-nowrap ${
-                wireframe ? 'bg-[#135B56] text-white' : 'bg-black/55 text-white/90 hover:bg-black/75'
+                wireframe ? 'bg-[#2563EB] text-white' : 'bg-black/55 text-white/90 hover:bg-black/75'
               }`}
             >
               <Grid3X3 className="w-3 h-3" /> 线框
@@ -1122,7 +1122,7 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
 
         {analyzing && (
           <div className="absolute inset-0 z-20 bg-black/45 backdrop-blur-[2px] flex items-center justify-center">
-            <div className="px-4 py-2.5 rounded-xl bg-[#181D1D]/95 border border-white/15 text-white text-xs flex items-center gap-2">
+            <div className="px-4 py-2.5 rounded-md bg-[#181D1D]/95 border border-white/15 text-white text-xs flex items-center gap-2">
               <Loader2 className="w-4 h-4 animate-spin text-[#D4B475]" />
               正在提取当前项目轮廓与贴图重建 3D 网格...
             </div>
@@ -1177,13 +1177,13 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
       </div>
 
       {/* Right: Spacious Fixed-Width Current-Project 3D Controls (ZERO squeezed buttons, ZERO unrelated projects!) */}
-      <div className="w-full lg:w-[320px] xl:w-[336px] shrink-0 studio-card rounded-[20px] p-4 space-y-4 flex flex-col justify-between overflow-y-auto">
+      <div className="w-full lg:w-[320px] xl:w-[336px] shrink-0 studio-card rounded-lg p-4 space-y-4 flex flex-col justify-between overflow-y-auto">
         <div className="space-y-4">
           <div>
-            <h3 className="text-[13.5px] font-semibold text-[#1A1816] truncate" title={task.title}>
+            <h3 className="text-[13.5px] font-semibold text-[#1D2129] truncate" title={task.title}>
               {task.title}
             </h3>
-            <p className="text-[11px] text-[#7A756D] mt-0.5">
+            <p className="text-[11px] text-[#64748B] mt-0.5">
               直接基于本项目图稿像素提取三维轮廓与真实贴图
             </p>
           </div>
@@ -1191,8 +1191,8 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
           {/* Source Image Picker — STRICTLY from CURRENT project! */}
           {projectImages.length > 0 && (
             <div className="space-y-1.5">
-              <div className="text-[11px] font-medium text-[#5C5954] flex items-center gap-1.5">
-                <ImageIcon className="w-3.5 h-3.5 text-[#135B56]" />
+              <div className="text-[11px] font-medium text-[#4E5969] flex items-center gap-1.5">
+                <ImageIcon className="w-3.5 h-3.5 text-[#2563EB]" />
                 本项目 3D 重建源图（共 {projectImages.length} 张）
               </div>
               <div className="grid grid-cols-3 gap-1.5">
@@ -1206,10 +1206,10 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
                         setSelectedSourceId(imgItem.id);
                         if (/包装|礼盒/.test(imgItem.tag)) setMode('box');
                       }}
-                      className={`group rounded-xl overflow-hidden border text-left transition-all cursor-pointer ${
+                      className={`group rounded-md overflow-hidden border text-left transition-all cursor-pointer ${
                         selected
-                          ? 'border-[#135B56] ring-2 ring-[#135B56]/20 bg-[#E9F3F1]/40'
-                          : 'border-[#1C1917]/[0.1] hover:border-[#135B56]/40 bg-white'
+                          ? 'border-[#2563EB] ring-2 ring-[#2563EB]/20 bg-[#EFF6FF]/40'
+                          : 'border-[#1D2129]/[0.1] hover:border-[#2563EB]/40 bg-white'
                       }`}
                     >
                       <div className="aspect-square bg-[#F5F4F0] overflow-hidden">
@@ -1219,7 +1219,7 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
                           className="w-full h-full object-cover"
                         />
                       </div>
-                      <div className="px-1.5 py-1 text-[10px] font-medium text-[#1A1816] truncate">
+                      <div className="px-1.5 py-1 text-[10px] font-medium text-[#1D2129] truncate">
                         {imgItem.tag}
                       </div>
                     </button>
@@ -1231,17 +1231,17 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
 
           {/* 3D Reconstruction Geometry Mode */}
           <div className="space-y-1.5">
-            <div className="text-[11px] font-medium text-[#5C5954]">三维重建方式</div>
+            <div className="text-[11px] font-medium text-[#4E5969]">三维重建方式</div>
             <div className="space-y-1.5">
               {RECON_MODES.map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
                   onClick={() => setMode(opt.id)}
-                  className={`w-full text-left px-3 py-2 rounded-xl border transition-all cursor-pointer ${
+                  className={`w-full text-left px-3 py-2 rounded-md border transition-all cursor-pointer ${
                     mode === opt.id
-                      ? 'border-[#135B56] bg-[#E9F3F1] text-[#135B56]'
-                      : 'border-[#1C1917]/[0.08] text-[#5C5954] hover:bg-[#FAF8F4]'
+                      ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                      : 'border-[#1D2129]/[0.08] text-[#4E5969] hover:bg-[#F7F8FA]'
                   }`}
                 >
                   <div className="text-xs font-semibold">{opt.label}</div>
@@ -1253,7 +1253,7 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
 
           {/* PBR Surface Finish (applies ON TOP of current project artwork!) */}
           <div className="space-y-1.5">
-            <div className="text-[11px] font-medium text-[#5C5954]">PBR 表面材质质感</div>
+            <div className="text-[11px] font-medium text-[#4E5969]">PBR 表面材质质感</div>
             <div className="grid grid-cols-2 gap-1.5">
               {SURFACE_FINISHES.map((f) => (
                 <button
@@ -1261,10 +1261,10 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
                   type="button"
                   onClick={() => setFinishId(f.id)}
                   title={f.sub}
-                  className={`flex items-center gap-2 px-2.5 py-2 rounded-xl border text-[11px] font-medium transition-all cursor-pointer text-left ${
+                  className={`flex items-center gap-2 px-2.5 py-2 rounded-md border text-[11px] font-medium transition-all cursor-pointer text-left ${
                     finishId === f.id
-                      ? 'border-[#1A1816] bg-[#1A1816] text-white'
-                      : 'border-[#1C1917]/[0.08] text-[#5C5954] hover:bg-[#FAF8F4]'
+                      ? 'border-[#1D2129] bg-[#1D2129] text-white'
+                      : 'border-[#1D2129]/[0.08] text-[#4E5969] hover:bg-[#F7F8FA]'
                   }`}
                 >
                   <span
@@ -1279,18 +1279,18 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
 
           {/* Prompt / Spec notes */}
           <div className="space-y-1">
-            <label className="text-[11px] font-medium text-[#5C5954]">建模工艺备注</label>
+            <label className="text-[11px] font-medium text-[#4E5969]">建模工艺备注</label>
             <textarea
               rows={2}
               value={modelPrompt}
               onChange={(e) => setModelPrompt(e.target.value)}
-              className="w-full p-2.5 rounded-xl border border-[#1C1917]/[0.1] bg-[#FCFBF8] text-[11.5px] leading-relaxed focus:outline-none focus:border-[#135B56] resize-none"
+              className="w-full p-2.5 rounded-md border border-[#1D2129]/[0.1] bg-[#FFFFFF] text-[11.5px] leading-relaxed focus:outline-none focus:border-[#2563EB] resize-none"
             />
           </div>
         </div>
 
         {/* Clean Single-Line Non-Crowded Action Buttons */}
-        <div className="space-y-2 pt-3 border-t border-[#1C1917]/[0.06]">
+        <div className="space-y-2 pt-3 border-t border-[#1D2129]/[0.06]">
           <button
             type="button"
             disabled={analyzing}
@@ -1300,7 +1300,7 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
               setZoom(1);
               onNotify(`已基于当前图稿「${activeSource.label}」重新提取轮廓与 PBR 贴图`);
             }}
-            className="w-full px-3.5 py-2 rounded-xl bg-[#A97C36] hover:bg-[#8E672B] text-white text-xs font-medium flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+            className="w-full px-3.5 py-2 rounded-md bg-[#2563EB] hover:bg-[#8E672B] text-white text-xs font-medium flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap"
           >
             <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${analyzing ? 'animate-spin' : ''}`} />
             <span>{analyzing ? '正在重建 3D 网格...' : '按当前图稿重新重建 3D'}</span>
@@ -1309,7 +1309,7 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
           <button
             type="button"
             onClick={handleExportGLB}
-            className="studio-btn-primary w-full px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+            className="studio-btn-primary w-full px-3.5 py-2.5 rounded-md text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
           >
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
             <span>导出本地预演 3D (.GLB)</span>
@@ -1318,7 +1318,7 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
             type="button"
             disabled={cloud3dSubmitting}
             onClick={() => void handleSubmitCloud3d()}
-            className="w-full px-3.5 py-2 rounded-xl bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] border border-[#135B56]/20 text-[11.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55"
+            className="w-full px-3.5 py-2 rounded-md bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#2563EB] border border-[#2563EB]/20 text-[11.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55"
           >
             {cloud3dSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> : <Box className="w-3.5 h-3.5 shrink-0" />}
             <span>{cloud3dSubmitting ? '正在提交云端 3D 引擎...' : '提交云端 AI 3D 建模（需配置 Roco-ai Key）'}</span>
@@ -1328,15 +1328,15 @@ export const Jewelry3DPreviewPanel: React.FC<Jewelry3DPreviewPanelProps> = ({ ta
             <button
               type="button"
               onClick={handleExportOBJ}
-              className="px-2.5 py-2 rounded-xl border border-[#1C1917]/[0.12] bg-white hover:bg-[#FAF8F4] text-[#1A1816] text-[11.5px] font-medium flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="px-2.5 py-2 rounded-md border border-[#1D2129]/[0.12] bg-white hover:bg-[#F7F8FA] text-[#1D2129] text-[11.5px] font-medium flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
-              <Download className="w-3.5 h-3.5 text-[#135B56] shrink-0" />
+              <Download className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
               <span>导出 .OBJ</span>
             </button>
             <button
               type="button"
               onClick={handleExportSnapshot}
-              className="px-2.5 py-2 rounded-xl border border-[#1C1917]/[0.12] bg-white hover:bg-[#FAF8F4] text-[#5C5954] text-[11.5px] font-medium flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="px-2.5 py-2 rounded-md border border-[#1D2129]/[0.12] bg-white hover:bg-[#F7F8FA] text-[#4E5969] text-[11.5px] font-medium flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Camera className="w-3.5 h-3.5 shrink-0" />
               <span>渲染图 .PNG</span>
