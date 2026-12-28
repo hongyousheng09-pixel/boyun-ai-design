@@ -567,7 +567,7 @@ export async function processLineartForExport(
   return {
     width: w,
     height: h,
-    transparentDataUrl: options.skipSvg ? '' : outCanvas.toDataURL('image/png'),
+    transparentDataUrl: outCanvas.toDataURL('image/png'),
     transparentCanvas: outCanvas,
     svgString,
     pathCount,

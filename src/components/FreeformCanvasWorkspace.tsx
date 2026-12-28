@@ -3292,14 +3292,18 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
   const handleDownloadOriginalImage = async (node: CanvasNode) => {
     if (!node.imageUrl) return;
     try {
-      const resp = await fetch(node.imageUrl);
+      const resp = await fetch(node.imageUrl, { credentials: 'include' });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const blob = await resp.blob();
+      if (!blob.type.startsWith('image/') && blob.size < 256) {
+        throw new Error('返回的不是有效图片文件');
+      }
       const ext = blob.type.includes('png') ? 'png' : blob.type.includes('webp') ? 'webp' : 'jpg';
       const safeName = (node.title || '文创成图').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 24);
       triggerBlobDownload(blob, `${safeName}.${ext}`);
       onNotify(`已下载高清原图「${node.title}」`);
     } catch {
-      onNotify('下载原图失败，请右键图片另存为');
+      onNotify('下载原图失败，请刷新登录后重试或右键图片另存为');
     }
   };
 

@@ -459,7 +459,7 @@ export async function buildStudyPhysicalLayers(options: {
     return precomputed;
   }
   const [mainImg, accentImg] = await Promise.all([loadImage(options.mainUrl), loadImage(options.accentUrl)]);
-  const maxDim = 960;
+  const maxDim = 1536;
   const scale = Math.min(1, maxDim / Math.max(mainImg.naturalWidth || maxDim, mainImg.naturalHeight || maxDim));
   const w = Math.max(128, Math.round((mainImg.naturalWidth || maxDim) * scale));
   const h = Math.max(128, Math.round((mainImg.naturalHeight || maxDim) * scale));
@@ -724,7 +724,7 @@ export async function decomposeImageIntoRealLayers(
   }
 
   const img = await loadImage(imageUrl);
-  const maxDim = options?.maxDim || 760;
+  const maxDim = options?.maxDim || 1536;
   const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || maxDim, img.naturalHeight || maxDim));
   const w = Math.max(64, Math.round((img.naturalWidth || maxDim) * scale));
   const h = Math.max(64, Math.round((img.naturalHeight || maxDim) * scale));
@@ -1076,7 +1076,7 @@ export async function extractRealLineart(
   }
 ): Promise<{ compositeDataUrl: string; transparentInkDataUrl: string; width: number; height: number }> {
   const img = await loadImage(sourceUrl);
-  const maxDim = options.size || 768;
+  const maxDim = options.size || 1536;
   const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || maxDim, img.naturalHeight || maxDim));
   const w = Math.max(128, Math.round((img.naturalWidth || maxDim) * scale));
   const h = Math.max(128, Math.round((img.naturalHeight || maxDim) * scale));
@@ -1430,7 +1430,7 @@ export async function traceLineartToTrueVectorSvg(
   title = '文创矢量线稿'
 ): Promise<{ svgString: string; pathCount: number }> {
   const img = await loadImage(lineartUrl);
-  const maxDim = 384;
+  const maxDim = 1024;
   const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || maxDim, img.naturalHeight || maxDim));
   const w = Math.max(64, Math.round((img.naturalWidth || maxDim) * scale));
   const h = Math.max(64, Math.round((img.naturalHeight || maxDim) * scale));

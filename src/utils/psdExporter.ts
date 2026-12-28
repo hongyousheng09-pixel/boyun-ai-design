@@ -9,7 +9,7 @@ export async function buildPsdFromRealLayers(options: {
   sizePx?: number;
   dpi?: number;
 }): Promise<{ buffer: ArrayBuffer; layerCount: number; width: number; height: number }> {
-  const maxSize = options.sizePx || 1536;
+  const maxSize = options.sizePx || 2048;
   const dpi = options.dpi || 300;
   const children: Layer[] = [];
 
