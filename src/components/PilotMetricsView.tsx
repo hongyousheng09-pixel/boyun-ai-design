@@ -1037,104 +1037,108 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
             )}
           </div>
         </div>
-
-        {/* Lead-Only Database & Uploads Backup / Targeted Project Restore Console */}
-        {isLead && (
-          <div className="bg-white rounded-lg border border-[#1D2129]/[0.08] p-5 shadow-xs space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-md bg-[#EFF6FF] text-[#2563EB] flex items-center justify-center">
-                  <Database className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-semibold text-[#111318]">数据备份与指定项目定向恢复</h3>
-                  <p className="text-[11px] text-[#64748B]">
-                    备份 SQLite 数据库与上传素材目录，支持从任意历史备份定向恢复单个项目（不影响其他项目）
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={creatingBackup}
-                onClick={() => void handleCreateBackup()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium cursor-pointer disabled:opacity-60"
-              >
-                {creatingBackup ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Database className="w-3.5 h-3.5" />
-                )}
-                {creatingBackup ? '正在备份...' : '立即创建全量备份'}
-              </button>
-            </div>
-
-            {backupNotice && (
-              <div className="px-3.5 py-2 rounded-md bg-[#F0F6FF] border border-[#2563EB]/20 text-xs text-[#2563EB]">
-                {backupNotice}
-              </div>
-            )}
-
-            {loadingBackups ? (
-              <div className="text-xs text-[#86909C] py-3">正在读取备份清单...</div>
-            ) : backups.length === 0 ? (
-              <div className="text-xs text-[#86909C] py-3 bg-[#F7F8FA] rounded-md px-4">
-                暂未创建备份包，点击右上角「立即创建全量备份」即可生成首份数据库与素材备份（也支持命令行运行 `node server/scripts/backup-restore.mjs backup` 配合宝塔计划任务每日自动备份）。
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end bg-[#F7F8FA] p-3.5 rounded-md border border-black/[0.06]">
-                <div className="md:col-span-5">
-                  <label className="block text-[11px] text-[#4E5969] mb-1">选择历史备份包（共 {backups.length} 份）</label>
-                  <select
-                    value={selectedBackupId}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setSelectedBackupId(nextId);
-                      const found = backups.find((b) => b.backupId === nextId);
-                      setSelectedRestoreTaskId(found?.projects?.[0]?.id || '');
-                    }}
-                    className="w-full px-2.5 py-2 rounded-lg bg-white border border-black/10 text-xs"
-                  >
-                    {backups.map((b) => (
-                      <option key={b.backupId} value={b.backupId}>
-                        {b.backupId} · {b.projectCount}项目 / {b.uploadCount}素材（{(b.dbSizeBytes / 1024).toFixed(0)}KB）
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="md:col-span-4">
-                  <label className="block text-[11px] text-[#4E5969] mb-1">选择要定向恢复的指定项目</label>
-                  <select
-                    value={selectedRestoreTaskId}
-                    onChange={(e) => setSelectedRestoreTaskId(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-lg bg-white border border-black/10 text-xs"
-                  >
-                    {(backups.find((b) => b.backupId === selectedBackupId)?.projects || []).map((p) => (
-                      <option key={p.id} value={p.id}>
-                        [{p.code}] {p.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="md:col-span-3">
-                  <button
-                    type="button"
-                    disabled={restoringProject || !selectedBackupId || !selectedRestoreTaskId}
-                    onClick={() => void handleRestoreSelectedProject()}
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#334155] hover:bg-[#1E293B] text-white text-xs font-medium cursor-pointer disabled:opacity-45"
-                  >
-                    {restoringProject ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <RotateCcw className="w-3.5 h-3.5" />
-                    )}
-                    {restoringProject ? '正在恢复...' : '定向恢复此项目'}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
       </div>
+
+      {/* Lead-Only Database & Uploads Backup / Targeted Project Restore Console */}
+      {isLead && (
+        <div className="w-full studio-card rounded-lg p-5 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-md bg-[#EFF6FF] text-[#2563EB] flex items-center justify-center shrink-0">
+                <Database className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-[#1D2129]">数据备份与指定项目定向恢复</h3>
+                <p className="text-xs text-[#64748B] mt-0.5">
+                  备份 SQLite 数据库与上传素材目录，支持从任意历史备份定向恢复单个项目（不影响其他项目）
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={creatingBackup}
+              onClick={() => void handleCreateBackup()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium cursor-pointer disabled:opacity-60 shrink-0"
+            >
+              {creatingBackup ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Database className="w-3.5 h-3.5" />
+              )}
+              {creatingBackup ? '正在备份...' : '立即创建全量备份'}
+            </button>
+          </div>
+
+          {backupNotice && (
+            <div className="px-3.5 py-2 rounded-md bg-[#F0F6FF] border border-[#2563EB]/20 text-xs text-[#2563EB]">
+              {backupNotice}
+            </div>
+          )}
+
+          {loadingBackups ? (
+            <div className="text-xs text-[#86909C] py-3">正在读取备份清单...</div>
+          ) : backups.length === 0 ? (
+            <div className="text-xs text-[#4E5969] py-3 bg-[#F7F8FA] border border-[#E5E6EB] rounded-md px-4 leading-relaxed">
+              暂未创建备份包，点击右上角「立即创建全量备份」即可生成首份数据库与素材备份（也支持命令行运行{' '}
+              <code className="px-1.5 py-0.5 rounded bg-white border border-[#E5E6EB] font-mono text-[11px] text-[#1D2129]">
+                node server/scripts/backup-restore.mjs backup
+              </code>{' '}
+              配合宝塔计划任务每日自动备份）。
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end bg-[#F7F8FA] p-3.5 rounded-md border border-[#E5E6EB]">
+              <div className="md:col-span-5">
+                <label className="block text-[11px] text-[#4E5969] mb-1">选择历史备份包（共 {backups.length} 份）</label>
+                <select
+                  value={selectedBackupId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setSelectedBackupId(nextId);
+                    const found = backups.find((b) => b.backupId === nextId);
+                    setSelectedRestoreTaskId(found?.projects?.[0]?.id || '');
+                  }}
+                  className="w-full px-2.5 py-2 rounded-md bg-white border border-[#D0D5DD] text-xs text-[#1D2129]"
+                >
+                  {backups.map((b) => (
+                    <option key={b.backupId} value={b.backupId}>
+                      {b.backupId} · {b.projectCount}项目 / {b.uploadCount}素材（{(b.dbSizeBytes / 1024).toFixed(0)}KB）
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="md:col-span-4">
+                <label className="block text-[11px] text-[#4E5969] mb-1">选择要定向恢复的指定项目</label>
+                <select
+                  value={selectedRestoreTaskId}
+                  onChange={(e) => setSelectedRestoreTaskId(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-md bg-white border border-[#D0D5DD] text-xs text-[#1D2129]"
+                >
+                  {(backups.find((b) => b.backupId === selectedBackupId)?.projects || []).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      [{p.code}] {p.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="md:col-span-3">
+                <button
+                  type="button"
+                  disabled={restoringProject || !selectedBackupId || !selectedRestoreTaskId}
+                  onClick={() => void handleRestoreSelectedProject()}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-[#334155] hover:bg-[#1E293B] text-white text-xs font-medium cursor-pointer disabled:opacity-45"
+                >
+                  {restoringProject ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  )}
+                  {restoringProject ? '正在恢复...' : '定向恢复此项目'}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Role-Aware API & Key Priority Configuration Modal */}
       {activeConfigModel && draftConfig && (
