@@ -78,6 +78,8 @@ import { KnowledgePickerDrawer, type KnowledgeImportMode } from './studio/Knowle
 import { ImageLightbox } from './ImageLightbox';
 import { PatternMockupModal } from './canvas/PatternMockupModal';
 import { PointEditModal, type PointEditSubmitPayload } from './canvas/PointEditModal';
+import { ReferenceMaterialDrawer, VIEW_ANGLE_LABELS } from './canvas/ReferenceMaterialDrawer';
+import { ReviewProofingDrawer } from './canvas/ReviewProofingDrawer';
 import {
   CRAFT_MATERIALS,
   SERIES_MATRIX_PRESETS,
@@ -571,7 +573,10 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
 
   // Modals & drawers
   const [showKnowledgeDrawer, setShowKnowledgeDrawer] = useState(false);
+  const [showRefMaterialDrawer, setShowRefMaterialDrawer] = useState(false);
+  const [showReviewProofingDrawer, setShowReviewProofingDrawer] = useState(false);
   const [showSnapshotsDrawer, setShowSnapshotsDrawer] = useState(false);
+  const inFlightActionKeysRef = useRef<Set<string>>(new Set());
   const [snapshots, setSnapshots] = useState<
     { id: number; operatorName: string; actionLabel: string; rev: number; hasCanvasGraph?: boolean; createdAt: string }[]
   >([]);
@@ -1913,6 +1918,12 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
     if (!ensureOutboundAllowed(`AI 生成「${opts.title}」`, () => void spawnGeneratedNode(opts))) {
       return null;
     }
+    const dedupKey = `${opts.parentIds.join(',')}:${opts.role}:${opts.badge}:${opts.title}:${opts.prompt.trim().slice(0, 80)}`;
+    if (inFlightActionKeysRef.current.has(dedupKey)) {
+      onNotify(`「${opts.title}」正在生成中，已自动拦截重复提交，请等待当前结果返回`);
+      return null;
+    }
+    inFlightActionKeysRef.current.add(dedupKey);
     const primaryParent = nodes.find((n) => n.id === opts.parentIds[0]) || null;
     const pos =
       opts.fixedPos ||
@@ -2076,6 +2087,8 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
       );
       onNotify(`「${opts.title}」生成失败：${msg}`);
       return null;
+    } finally {
+      inFlightActionKeysRef.current.delete(dedupKey);
     }
   };
 
@@ -4244,18 +4257,59 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
           )}
 
           {!isQuickMode && (
-            <button
-              type="button"
-              onClick={() => {
-                setShowSnapshotsDrawer(true);
-                void loadSnapshots();
-              }}
-              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium text-[#545956] hover:text-[#1A1D1C] hover:bg-black/[0.04] cursor-pointer whitespace-nowrap"
-            >
-              <History className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">历史回滚</span>
-              <span className="xl:hidden">历史</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setShowRefMaterialDrawer(true)}
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium text-[#545956] hover:text-[#135B56] hover:bg-[#135B56]/[0.06] cursor-pointer whitespace-nowrap"
+                title="管理本项目参考素材（批量上传、来源说明、正/侧/细节视角标记与检索带入画布）"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>参考素材</span>
+                {(task.referenceMaterials?.length || 0) > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-[#135B56]/10 text-[#135B56] text-[10px] font-semibold">
+                    {task.referenceMaterials?.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowReviewProofingDrawer(true)}
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium text-[#545956] hover:text-[#135B56] hover:bg-[#135B56]/[0.06] cursor-pointer whitespace-nowrap"
+                title="管理正式稿版本、公司/馆方评审结论与多轮工厂打样定样台账"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>审稿打样</span>
+                {((task.revisionNotes || []).filter((r) => !r.resolved).length > 0 ||
+                  (task.sampleRecords || []).some((s) => s.isFinalConfirmed)) && (
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-semibold ${
+                      (task.sampleRecords || []).some((s) => s.isFinalConfirmed)
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : 'bg-amber-50 text-amber-800'
+                    }`}
+                  >
+                    {(task.sampleRecords || []).some((s) => s.isFinalConfirmed)
+                      ? '已定样'
+                      : `${(task.revisionNotes || []).filter((r) => !r.resolved).length}待改`}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSnapshotsDrawer(true);
+                  void loadSnapshots();
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium text-[#545956] hover:text-[#1A1D1C] hover:bg-black/[0.04] cursor-pointer whitespace-nowrap"
+              >
+                <History className="w-3.5 h-3.5" />
+                <span className="hidden xl:inline">历史回滚</span>
+                <span className="xl:hidden">历史</span>
+              </button>
+            </>
           )}
 
           <div className="relative" data-canvas-ui="true">
@@ -5620,6 +5674,27 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                               </div>
                             </div>
                           )}
+                        </div>
+                      ) : node.videoUrl ? (
+                        <div className="relative w-full h-full bg-[#141717] flex items-center justify-center">
+                          <video
+                            src={node.videoUrl}
+                            poster={node.imageUrl}
+                            controls
+                            loop
+                            muted
+                            playsInline
+                            onClick={(e) => e.stopPropagation()}
+                            className="w-full h-full object-contain"
+                          />
+                          <a
+                            href={node.videoUrl}
+                            download={`${node.title}.mp4`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-black/65 hover:bg-[#135B56] text-white text-[10px] font-medium backdrop-blur-xs"
+                          >
+                            <Download className="w-3 h-3" /> 下载短片
+                          </a>
                         </div>
                       ) : node.svgUrl || node.imageUrl ? (
                         brokenImgNodes[node.id] ? (
@@ -7591,6 +7666,47 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
                   <ProductVideoPanel
                     task={task}
                     masterImage={primarySelected?.imageUrl || masterNode?.imageUrl || task.artifactImage}
+                    onVideoCreated={({ videoUrl, title, durationSec, modelLabel, prompt }) => {
+                      const anchor = primarySelected || masterNode || nodes[0] || null;
+                      const pos = computeChildPosition(anchor, 0, {
+                        type: 'image',
+                        role: 'video',
+                        badge: '展示短视频',
+                        title,
+                      });
+                      const vidId = `node-video-${Date.now()}-${Math.floor(Math.random() * 999)}`;
+                      const newVideoNode: CanvasNode = {
+                        id: vidId,
+                        type: 'image',
+                        role: 'video',
+                        title,
+                        badge: '展示短视频',
+                        x: pos.x,
+                        y: pos.y,
+                        width: 320,
+                        imageUrl: anchor?.imageUrl || task.artifactImage,
+                        videoUrl,
+                        videoDurationSec: durationSec,
+                        videoModelLabel: modelLabel,
+                        modelLabel,
+                        prompt,
+                        authorId: currentUserId,
+                        authorName: currentUserName,
+                        updatedAt: Date.now(),
+                        updatedBy: currentUserName,
+                        pins: [],
+                      };
+                      pushUndoSnapshot(`回写产品展示短视频「${title}」`);
+                      setNodes((prev) => [...prev, newVideoNode]);
+                      if (anchor) {
+                        setEdges((prev) => [
+                          ...prev,
+                          { id: `e-vid-${anchor.id}-${vidId}`, from: anchor.id, to: vidId, label: '展示短视频' },
+                        ]);
+                      }
+                      setSelectedIds([vidId]);
+                      setStudioModal('none');
+                    }}
                     onNotify={onNotify}
                   />
                 )}
@@ -7598,6 +7714,75 @@ export const FreeformCanvasWorkspace: React.FC<FreeformCanvasWorkspaceProps> = (
             </div>
           </div>
         </div>
+      )}
+
+      {/* ==================== DRAWER: PROJECT REFERENCE MATERIAL LIBRARY ==================== */}
+      {showRefMaterialDrawer && (
+        <ReferenceMaterialDrawer
+          task={task}
+          currentUserName={currentUserName}
+          isReviewer={reviewOnlyMode}
+          onUpdateTask={onUpdateTask}
+          onImportToCanvas={(items) => {
+            const baseX = (nodes[0]?.x ?? 80) - 340;
+            const baseY = nodes[0]?.y ?? 80;
+            const created: CanvasNode[] = items.map((item, idx) => ({
+              id: `node-refmat-${Date.now()}-${idx}-${Math.floor(Math.random() * 999)}`,
+              type: 'image',
+              role: item.materialType === 'hand_sketch' ? 'lineart' : 'reference',
+              title: `${item.name}（${VIEW_ANGLE_LABELS[item.viewAngle]}）`,
+              badge: `参考 · ${VIEW_ANGLE_LABELS[item.viewAngle]}`,
+              x: baseX,
+              y: baseY + idx * 350,
+              width: 280,
+              imageUrl: item.url,
+              refSource: item.source,
+              refUsageNote: item.usageNote,
+              refViewAngle: VIEW_ANGLE_LABELS[item.viewAngle],
+              prompt: `来源：${item.source}；说明：${item.usageNote}`,
+              authorId: currentUserId,
+              authorName: currentUserName,
+              updatedAt: Date.now(),
+              updatedBy: currentUserName,
+              pins: [],
+            }));
+            pushUndoSnapshot(`带入 ${created.length} 份项目参考素材`);
+            setNodes((prev) => [...prev, ...created]);
+            setSelectedIds(created.map((c) => c.id));
+            setShowRefMaterialDrawer(false);
+            onNotify(`已将 ${created.length} 份参考素材带入画布（保留来源与视角标注）`);
+          }}
+          onClose={() => setShowRefMaterialDrawer(false)}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* ==================== DRAWER: FORMAL VERSIONS, REVIEWS & FACTORY PROOFING ==================== */}
+      {showReviewProofingDrawer && (
+        <ReviewProofingDrawer
+          task={task}
+          canvasNodes={nodes}
+          currentUserName={currentUserName}
+          isReviewer={reviewOnlyMode}
+          onUpdateTask={onUpdateTask}
+          onCompareImages={(pair) => {
+            const pseudoNodes: CanvasNode[] = pair.map((p, idx) => ({
+              id: `cmp-${idx}-${Date.now()}`,
+              type: 'image',
+              role: 'concept',
+              title: p.title,
+              badge: p.badge || '版本对比',
+              x: 0,
+              y: 0,
+              width: 300,
+              imageUrl: p.imageUrl,
+            }));
+            setShowReviewProofingDrawer(false);
+            setMultiCompareNodes(pseudoNodes);
+          }}
+          onClose={() => setShowReviewProofingDrawer(false)}
+          onNotify={onNotify}
+        />
       )}
 
       {/* ==================== MODAL: KNOWLEDGE ARCHIVE CONFIRMATION (权限确认与理念补录) ==================== */}

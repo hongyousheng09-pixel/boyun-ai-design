@@ -8,10 +8,12 @@ import { SEED_GROUPS, SEED_MODELS, SEED_TASKS, SEED_KNOWLEDGE, SEED_USERS } from
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const DATA_DIR = path.join(__dirname, 'data');
 export const UPLOADS_DIR = path.join(__dirname, 'uploads');
-const DB_PATH = path.join(DATA_DIR, 'boyun.db');
+export const DB_PATH = path.join(DATA_DIR, 'boyun.db');
+export const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+fs.mkdirSync(BACKUPS_DIR, { recursive: true });
 
 export const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA journal_mode = WAL;');

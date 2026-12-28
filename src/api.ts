@@ -845,15 +845,98 @@ export const api = {
     }>('/api/ai/lineart', { method: 'POST', body: JSON.stringify(payload) }),
 
   aiVideo: (payload: {
+    taskId?: string;
     modelId?: ModelId;
+    modelVersion?: string;
     prompt: string;
     imageUrl?: string;
     durationSec?: number;
     ratio?: string;
+    dedupKey?: string;
   }) =>
-    apiFetch<{ ok: boolean; taskId?: string; videoUrl?: string }>('/api/ai/video', {
+    apiFetch<{
+      ok: boolean;
+      status?: 'queued' | 'processing' | 'succeeded' | 'failed';
+      taskId?: string;
+      videoUrl?: string;
+      modelUsed?: string;
+    }>('/api/ai/video', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  aiVideoStatus: (upstreamTaskId: string) =>
+    apiFetch<{
+      ok: boolean;
+      status: 'queued' | 'processing' | 'succeeded' | 'failed';
+      progress?: number;
+      videoUrl?: string;
+      modelUsed?: string;
+      error?: string;
+    }>(`/api/ai/video/status/${encodeURIComponent(upstreamTaskId)}`),
+
+  // Backup & targeted single-project restore (Lead only)
+  getBackups: () =>
+    apiFetch<{
+      ok: boolean;
+      backups: {
+        backupId: string;
+        label: string;
+        createdAt: string;
+        dbSizeBytes: number;
+        uploadCount: number;
+        uploadsTotalBytes?: number;
+        projectCount: number;
+        projects: {
+          id: string;
+          code: string;
+          title: string;
+          museum: string;
+          category: string;
+          status: string;
+          stage: string;
+          updatedAt: string;
+          deletedAt?: string | null;
+        }[];
+      }[];
+    }>('/api/admin/backups'),
+
+  createBackup: (label?: string) =>
+    apiFetch<{
+      ok: boolean;
+      backup: {
+        backupId: string;
+        label: string;
+        createdAt: string;
+        dbSizeBytes: number;
+        uploadCount: number;
+        projectCount: number;
+        projects: {
+          id: string;
+          code: string;
+          title: string;
+          museum: string;
+          category: string;
+          status: string;
+          stage: string;
+          updatedAt: string;
+        }[];
+      };
+    }>('/api/admin/backups', {
+      method: 'POST',
+      body: JSON.stringify({ label }),
+    }),
+
+  restoreProjectFromBackup: (backupId: string, taskId: string) =>
+    apiFetch<{
+      ok: boolean;
+      backupId: string;
+      restoredTask: { id: string; code: string; title: string; museum: string };
+      restoredSnapshots: number;
+      restoredFiles: number;
+    }>(`/api/admin/backups/${encodeURIComponent(backupId)}/restore-project`, {
+      method: 'POST',
+      body: JSON.stringify({ taskId }),
     }),
 
   ai3d: (payload: { modelId?: ModelId; prompt: string; imageUrl?: string }) =>

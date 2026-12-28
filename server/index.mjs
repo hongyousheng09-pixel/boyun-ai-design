@@ -36,6 +36,11 @@ import {
   saveDataUrlToUploads,
   testProviderConnectivity,
 } from './aiProviders.mjs';
+import {
+  createFullBackup,
+  listBackups,
+  restoreProjectFromBackup,
+} from './backupManager.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -111,7 +116,7 @@ function requireUploadsAuth(req, res, next) {
 }
 
 // Safe authenticated static serving for uploaded files (blocks anonymous access & inline script execution)
-const SAFE_INLINE_IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+const SAFE_INLINE_MEDIA_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4', '.webm']);
 app.use(
   '/uploads',
   requireUploadsAuth,
@@ -123,7 +128,7 @@ app.use(
       if (ext === '.svg') {
         res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
         res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
-      } else if (!SAFE_INLINE_IMAGE_EXTS.has(ext)) {
+      } else if (!SAFE_INLINE_MEDIA_EXTS.has(ext)) {
         res.setHeader('Content-Disposition', 'attachment');
       }
     },
@@ -266,6 +271,8 @@ const ALLOWED_UPLOAD_EXTS = new Set([
   '.jpeg',
   '.webp',
   '.gif',
+  '.mp4',
+  '.webm',
   '.pdf',
   '.doc',
   '.docx',
@@ -284,11 +291,11 @@ const storage = multer.diskStorage({
 });
 const upload = multer({
   storage,
-  limits: { fileSize: 25 * 1024 * 1024 },
+  limits: { fileSize: 60 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     const ext = path.extname(file.originalname || '').toLowerCase();
     if (!ALLOWED_UPLOAD_EXTS.has(ext)) {
-      return cb(new Error('不支持的文件类型（仅允许图片、PDF、Word、TXT、PSD、AI 文件）'));
+      return cb(new Error('不支持的文件类型（仅允许图片、MP4/WebM 视频、PDF、Word、TXT、PSD、AI 文件）'));
     }
     cb(null, true);
   },
@@ -1097,6 +1104,36 @@ app.get('/api/bootstrap', requireAuth, (req, res) => {
     callLogs: logs,
     metrics: getFullMetrics(),
   });
+});
+
+// ==================== BACKUP & TARGETED PROJECT RESTORE (LEAD ONLY) ====================
+app.get('/api/admin/backups', requireAuth, requireLead, (_req, res) => {
+  try {
+    res.json({ ok: true, backups: listBackups() });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : '读取备份列表失败' });
+  }
+});
+
+app.post('/api/admin/backups', requireAuth, requireLead, (req, res) => {
+  try {
+    const label = String(req.body?.label || `手动备份（${req.user.name}）`).trim();
+    const manifest = createFullBackup(label);
+    res.json({ ok: true, backup: manifest });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : '创建备份失败' });
+  }
+});
+
+app.post('/api/admin/backups/:backupId/restore-project', requireAuth, requireLead, (req, res) => {
+  try {
+    const backupId = req.params.backupId;
+    const taskId = String(req.body?.taskId || '').trim();
+    const result = restoreProjectFromBackup(backupId, taskId);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : '项目恢复失败' });
+  }
 });
 
 // ==================== REAL FILE UPLOADS ====================
@@ -2921,12 +2958,49 @@ app.post('/api/models/:id/test', requireAuth, requireNonReviewer, async (req, re
 // ==================== REAL AI GATEWAY EXECUTION ROUTES ====================
 
 const activeAiByUser = new Map();
+const inFlightAiDedup = new Map(); // fingerprint -> startedAt (ms)
 const MAX_CONCURRENT_AI_PER_USER = 4;
 
-// Enforce reviewer read-only guard, per-user concurrency cap & live global concurrency across all /api/ai/* routes
+function buildAiDedupFingerprint(req) {
+  if (req.method !== 'POST') return '';
+  // Skip conversational chat & status polling from duplicate-task lock
+  if (req.path === '/chat' || req.path.startsWith('/video/status')) return '';
+  const body = req.body || {};
+  if (body.dedupKey && typeof body.dedupKey === 'string') {
+    return `${req.user.id}:${req.path}:${body.dedupKey.trim().slice(0, 120)}`;
+  }
+  const src = String(
+    body.sourceImageUrl || body.referenceImageUrl || body.imageUrl || ''
+  ).slice(0, 140);
+  const tag = String(body.styleTag || body.style || body.mode || '').slice(0, 48);
+  const promptHash = crypto
+    .createHash('sha1')
+    .update(String(body.prompt || '').trim().slice(0, 400))
+    .digest('hex')
+    .slice(0, 12);
+  const extraCount = Array.isArray(body.extraRefImageUrls) ? body.extraRefImageUrls.length : 0;
+  return `${req.user.id}:${req.path}:${body.taskId || 'free'}:${body.modelId || 'auto'}:${src}:${tag}:${extraCount}:${promptHash}`;
+}
+
+// Enforce reviewer read-only guard, duplicate-task lock, per-user concurrency cap & live global concurrency across all /api/ai/* routes
 app.use('/api/ai', requireAuth, (req, res, next) => {
+  // Allow status polling GET requests without consuming concurrency or triggering dedup lock
+  if (req.method === 'GET' && req.path.startsWith('/video/status')) {
+    return next();
+  }
   if (req.user?.role === 'reviewer') {
     return res.status(403).json({ error: '公司审核人员（只读批注）角色不可发起 AI 生成调用' });
+  }
+  const now = Date.now();
+  for (const [k, ts] of inFlightAiDedup.entries()) {
+    if (now - ts > 180000) inFlightAiDedup.delete(k);
+  }
+  const dedupKey = buildAiDedupFingerprint(req);
+  if (dedupKey && inFlightAiDedup.has(dedupKey)) {
+    return res.status(409).json({
+      error: '相同任务正在生成中，已自动拦截重复提交，请等待当前结果返回',
+      duplicate: true,
+    });
   }
   const uid = req.user.id;
   const userInFlight = activeAiByUser.get(uid) || 0;
@@ -2935,6 +3009,7 @@ app.use('/api/ai', requireAuth, (req, res, next) => {
       error: `当前已有 ${userInFlight} 项 AI 任务正在队列中，请等待部分完成后再发起新任务`,
     });
   }
+  if (dedupKey) inFlightAiDedup.set(dedupKey, now);
   activeAiByUser.set(uid, userInFlight + 1);
   aiConcurrency.active += 1;
   if (aiConcurrency.active > aiConcurrency.peak) aiConcurrency.peak = aiConcurrency.active;
@@ -2942,6 +3017,7 @@ app.use('/api/ai', requireAuth, (req, res, next) => {
   const release = () => {
     if (released) return;
     released = true;
+    if (dedupKey) inFlightAiDedup.delete(dedupKey);
     aiConcurrency.active = Math.max(0, aiConcurrency.active - 1);
     const cur = (activeAiByUser.get(uid) || 1) - 1;
     if (cur <= 0) activeAiByUser.delete(uid);
@@ -4002,31 +4078,346 @@ app.post('/api/ai/lineart', requireAuth, async (req, res) => {
   });
 });
 
-// Optional Cloud Video / 3D AI Dispatch (Kling / Jimeng / Roco-ai when API Key is configured in Model Center)
+// Cloud Video AI Dispatch + Async Polling + Local Persistence (Kling / Volcengine Seedance / OpenAI-compat Relay)
+const videoTaskRegistry = new Map();
+
+function purgeExpiredVideoTasks() {
+  const now = Date.now();
+  for (const [id, entry] of videoTaskRegistry.entries()) {
+    if (now - entry.createdAt > 3600 * 1000) videoTaskRegistry.delete(id);
+  }
+}
+
+async function downloadRemoteVideoToUploads(remoteUrl, prefix = 'video') {
+  await assertSafeOutboundUrlResolved(remoteUrl);
+  const resp = await fetch(remoteUrl, { signal: AbortSignal.timeout(45000) });
+  if (!resp.ok) throw new Error(`下载云端视频失败（HTTP ${resp.status}）`);
+  const ct = String(resp.headers.get('content-type') || '').toLowerCase();
+  const ext = ct.includes('webm') || /\.webm(\?|$)/i.test(remoteUrl) ? '.webm' : '.mp4';
+  const buf = Buffer.from(await resp.arrayBuffer());
+  if (buf.length < 1024) throw new Error('返回的云端视频文件过小或无效');
+  if (buf.length > 80 * 1024 * 1024) throw new Error('云端视频文件超过 80MB 限制');
+  const safePrefix = String(prefix || 'video').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20) || 'video';
+  const filename = `${safePrefix}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
+  fs.writeFileSync(path.join(UPLOADS_DIR, filename), buf);
+  return `/uploads/${filename}`;
+}
+
+function resolveVideoProvider(userId, preferredModelId) {
+  const normalized = preferredModelId === 'keling' ? 'kling' : String(preferredModelId || '').trim();
+  const candidates = [];
+  if (normalized) candidates.push(normalized);
+  for (const id of ['kling', 'jimeng', 'doubao', 'wanxiang', 'chatgpt']) {
+    if (!candidates.includes(id)) candidates.push(id);
+  }
+  const allRows = db.prepare('SELECT id, enabled FROM ai_models WHERE enabled = 1').all();
+  for (const r of allRows) {
+    if (!candidates.includes(r.id)) candidates.push(r.id);
+  }
+  for (const id of candidates) {
+    const resolved = resolveExecutionKey(userId, id);
+    if (resolved?.activeKey && resolved?.endpoint && resolved.model?.enabled !== false) {
+      return resolved;
+    }
+  }
+  return resolveExecutionKey(userId, normalized || 'kling');
+}
+
 app.post('/api/ai/video', requireAuth, async (req, res) => {
-  const { modelId = 'keling', prompt = '', imageUrl = '', durationSec = 5, ratio = '16:9' } = req.body || {};
-  const resolved = resolveExecutionKey(req.user.id, modelId);
+  purgeExpiredVideoTasks();
+  const {
+    taskId: projectTaskId = '',
+    modelId = 'kling',
+    modelVersion = '',
+    prompt = '',
+    imageUrl = '',
+    durationSec = 5,
+    ratio = '16:9',
+  } = req.body || {};
+  const started = Date.now();
+  const resolved = resolveVideoProvider(req.user.id, modelId);
   if (!resolved?.activeKey || !resolved?.endpoint) {
     return res.status(503).json({
-      error: `尚未在「模型中心」配置 ${resolved?.model?.shortName || '可灵/即梦'} 视频引擎的 API Key。当前可直接使用「导出视频 (.WebM)」进行本地实时运镜导出，或配置 Key 后提交云端 AI 视频渲染。`,
+      error: `尚未在「模型中心」配置 ${resolved?.model?.shortName || '可灵/即梦/豆包'} 视频引擎的 API Key。您可先点「生成展陈运镜短片并回写画布」导出可播放的展示视频，或配置视频引擎 Key 后直接提交云端 AI 生成。`,
       needsKey: true,
     });
   }
+
+  // Convert local /uploads or /assets image into a reachable ephemeral public URL (or base64 data URI)
+  let resolvedImageInput = String(imageUrl || '').trim();
+  if (resolvedImageInput && !/^https?:\/\//i.test(resolvedImageInput) && !resolvedImageInput.startsWith('data:')) {
+    const localBuf = readLocalAssetBuffer(resolvedImageInput);
+    if (localBuf) {
+      const publicUrl = registerEphemeralRefBuffer(req, localBuf);
+      resolvedImageInput = publicUrl || `data:image/jpeg;base64,${localBuf.toString('base64')}`;
+    }
+  }
+
+  const rawEndpoint = String(resolved.endpoint || '').trim().replace(/\/+$/, '');
+  const chosenModel = String(modelVersion || resolved.modelVersion || '').trim();
+  let providerType = 'openai_compat';
+  let submitUrl = rawEndpoint;
+  let statusUrlTemplate = '';
+  let requestBody = {};
+
+  if (/volces\.com|ark\.cn-/i.test(rawEndpoint) || /seedance/i.test(chosenModel)) {
+    providerType = 'volcengine_ark';
+    const baseV3 = rawEndpoint.replace(/\/(images\/generations|chat\/completions|contents\/generations\/tasks).*$/i, '');
+    submitUrl = `${baseV3}/contents/generations/tasks`;
+    statusUrlTemplate = `${submitUrl}/{id}`;
+    const content = [
+      { type: 'text', text: `${prompt || '博物馆文创产品展示运镜'} --ratio ${ratio} --dur ${durationSec}` },
+    ];
+    if (resolvedImageInput) {
+      content.push({ type: 'image_url', image_url: { url: resolvedImageInput } });
+    }
+    requestBody = {
+      model: /seedance|video/i.test(chosenModel) ? chosenModel : 'doubao-seedance-1-0-lite-i2v-250428',
+      content,
+    };
+  } else if (/klingai\.com/i.test(rawEndpoint)) {
+    providerType = 'kling';
+    submitUrl = /\/videos\/image2video/i.test(rawEndpoint)
+      ? rawEndpoint
+      : `${rawEndpoint}/v1/videos/image2video`;
+    statusUrlTemplate = `${submitUrl}/{id}`;
+    requestBody = {
+      model_name: chosenModel || 'kling-v1-6',
+      prompt: prompt || '博物馆文创产品展示运镜',
+      image: resolvedImageInput || undefined,
+      duration: String(durationSec >= 10 ? 10 : 5),
+      aspect_ratio: ratio,
+    };
+  } else {
+    providerType = 'openai_compat';
+    if (/\/(videos|video)\/generations$/i.test(rawEndpoint) || /\/videos$/i.test(rawEndpoint)) {
+      submitUrl = rawEndpoint;
+    } else {
+      const base = rawEndpoint.replace(/\/(chat\/completions|images\/generations|images\/edits)$/i, '');
+      submitUrl = `${base}/video/generations`;
+    }
+    statusUrlTemplate = `${submitUrl}/{id}`;
+    requestBody = {
+      model: chosenModel || 'kling-v1-6',
+      prompt: prompt || '博物馆文创产品展示运镜',
+      image_url: resolvedImageInput || undefined,
+      duration: durationSec,
+      aspect_ratio: ratio,
+    };
+  }
+
   try {
-    await assertSafeOutboundUrlResolved(resolved.endpoint);
-    const resp = await fetch(resolved.endpoint, {
+    await assertSafeOutboundUrlResolved(submitUrl);
+    const resp = await fetch(submitUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${resolved.activeKey}` },
-      body: JSON.stringify({ model: resolved.modelVersion || undefined, prompt, image_url: imageUrl, duration: durationSec, aspect_ratio: ratio }),
-      signal: AbortSignal.timeout(25000),
+      body: JSON.stringify(requestBody),
+      signal: AbortSignal.timeout(30000),
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
-      return res.status(resp.status).json({ error: data?.error?.message || data?.message || `云端视频接口返回 ${resp.status}` });
+      const errMsg = data?.error?.message || data?.message || `云端视频接口返回 ${resp.status}`;
+      recordAiCallLog({
+        userId: req.user.id,
+        userName: req.user.name,
+        taskId: projectTaskId,
+        taskTitle: '',
+        action: 'AI 产品展示短视频',
+        modelId: resolved.model?.id || modelId,
+        keySource: resolved.keySource || 'company',
+        executionMode: 'live',
+        status: 'failed',
+        latencyMs: Date.now() - started,
+        promptSummary: String(prompt || '').slice(0, 120),
+        errorMessage: errMsg,
+      });
+      return res.status(resp.status).json({ error: errMsg });
     }
-    res.json({ ok: true, taskId: data?.id || data?.task_id || data?.data?.task_id || '', videoUrl: data?.video_url || data?.data?.video_url || '', raw: data });
+
+    const remoteVideoUrl =
+      data?.video_url ||
+      data?.data?.video_url ||
+      data?.content?.video_url ||
+      data?.data?.task_result?.videos?.[0]?.url ||
+      data?.data?.[0]?.url ||
+      '';
+    const upstreamTaskId = String(
+      data?.id || data?.task_id || data?.data?.task_id || data?.data?.id || ''
+    ).trim();
+
+    if (remoteVideoUrl) {
+      let localUrl = remoteVideoUrl;
+      try {
+        localUrl = await downloadRemoteVideoToUploads(remoteVideoUrl, 'video');
+      } catch {
+        // keep remote URL if download blocked
+      }
+      recordAiCallLog({
+        userId: req.user.id,
+        userName: req.user.name,
+        taskId: projectTaskId,
+        taskTitle: '',
+        action: 'AI 产品展示短视频',
+        modelId: resolved.model?.id || modelId,
+        keySource: resolved.keySource || 'company',
+        executionMode: 'live',
+        status: 'success',
+        latencyMs: Date.now() - started,
+        promptSummary: String(prompt || '').slice(0, 120),
+        resultUrl: localUrl,
+      });
+      return res.json({
+        ok: true,
+        status: 'succeeded',
+        taskId: upstreamTaskId,
+        videoUrl: localUrl,
+        modelUsed: `${resolved.model?.shortName || modelId} (${requestBody.model || requestBody.model_name || chosenModel})`,
+      });
+    }
+
+    if (!upstreamTaskId) {
+      return res.status(502).json({ error: '云端视频接口未返回任务 ID 或视频地址，请检查模型配置是否支持视频生成' });
+    }
+
+    const statusUrl = statusUrlTemplate.replace('{id}', encodeURIComponent(upstreamTaskId));
+    videoTaskRegistry.set(upstreamTaskId, {
+      userId: req.user.id,
+      projectTaskId,
+      providerType,
+      statusUrl,
+      authHeader: `Bearer ${resolved.activeKey}`,
+      modelId: resolved.model?.id || modelId,
+      modelLabel: `${resolved.model?.shortName || modelId} (${requestBody.model || requestBody.model_name || chosenModel})`,
+      keySource: resolved.keySource || 'company',
+      prompt: String(prompt || '').slice(0, 120),
+      createdAt: Date.now(),
+      localUrl: '',
+    });
+
+    res.json({
+      ok: true,
+      status: 'processing',
+      taskId: upstreamTaskId,
+      videoUrl: '',
+      modelUsed: `${resolved.model?.shortName || modelId} (${requestBody.model || requestBody.model_name || chosenModel})`,
+    });
   } catch (err) {
     res.status(502).json({ error: err instanceof Error ? err.message : '云端视频接口连接失败' });
+  }
+});
+
+app.get('/api/ai/video/status/:taskId', requireAuth, async (req, res) => {
+  purgeExpiredVideoTasks();
+  const upstreamTaskId = String(req.params.taskId || '').trim();
+  const entry = videoTaskRegistry.get(upstreamTaskId);
+  if (!entry) {
+    return res.status(404).json({ ok: false, status: 'failed', error: '未找到该视频渲染任务或任务已过期' });
+  }
+  if (entry.userId !== req.user.id && req.user.role !== 'lead') {
+    return res.status(403).json({ ok: false, status: 'failed', error: '无权查询他人的视频生成任务' });
+  }
+  if (entry.localUrl) {
+    return res.json({
+      ok: true,
+      status: 'succeeded',
+      progress: 100,
+      videoUrl: entry.localUrl,
+      modelUsed: entry.modelLabel,
+    });
+  }
+
+  try {
+    await assertSafeOutboundUrlResolved(entry.statusUrl);
+    const resp = await fetch(entry.statusUrl, {
+      method: 'GET',
+      headers: { Authorization: entry.authHeader },
+      signal: AbortSignal.timeout(20000),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      return res.status(resp.status).json({
+        ok: false,
+        status: 'failed',
+        error: data?.error?.message || data?.message || `查询视频任务状态失败（HTTP ${resp.status}）`,
+      });
+    }
+
+    const rawStatus = String(
+      data?.status || data?.data?.task_status || data?.data?.status || ''
+    ).toLowerCase();
+    const remoteVideoUrl =
+      data?.content?.video_url ||
+      data?.video_url ||
+      data?.data?.video_url ||
+      data?.data?.task_result?.videos?.[0]?.url ||
+      data?.data?.output?.video_url ||
+      data?.output?.video_url ||
+      '';
+
+    if (
+      remoteVideoUrl ||
+      rawStatus === 'succeeded' ||
+      rawStatus === 'succeed' ||
+      rawStatus === 'completed' ||
+      rawStatus === 'done'
+    ) {
+      if (!remoteVideoUrl) {
+        return res.json({ ok: false, status: 'failed', error: '云端任务已完成但未返回视频下载地址' });
+      }
+      let localUrl = remoteVideoUrl;
+      try {
+        localUrl = await downloadRemoteVideoToUploads(remoteVideoUrl, 'video');
+      } catch {
+        // fallback to remote URL
+      }
+      entry.localUrl = localUrl;
+      recordAiCallLog({
+        userId: entry.userId,
+        userName: req.user.name,
+        taskId: entry.projectTaskId,
+        taskTitle: '',
+        action: 'AI 产品展示短视频',
+        modelId: entry.modelId,
+        keySource: entry.keySource,
+        executionMode: 'live',
+        status: 'success',
+        latencyMs: Date.now() - entry.createdAt,
+        promptSummary: entry.prompt,
+        resultUrl: localUrl,
+      });
+      return res.json({
+        ok: true,
+        status: 'succeeded',
+        progress: 100,
+        videoUrl: localUrl,
+        modelUsed: entry.modelLabel,
+      });
+    }
+
+    if (rawStatus === 'failed' || rawStatus === 'error' || rawStatus === 'cancelled' || rawStatus === 'expired') {
+      const reason =
+        data?.error?.message ||
+        data?.data?.task_status_msg ||
+        data?.message ||
+        '云端视频生成失败，请调整镜头描述后重试';
+      videoTaskRegistry.delete(upstreamTaskId);
+      return res.json({ ok: false, status: 'failed', error: reason });
+    }
+
+    const elapsedSec = Math.round((Date.now() - entry.createdAt) / 1000);
+    const estProgress = Math.min(92, Math.max(12, Math.round((elapsedSec / 60) * 85)));
+    return res.json({
+      ok: true,
+      status: rawStatus === 'queued' || rawStatus === 'submitted' ? 'queued' : 'processing',
+      progress: Number(data?.progress) || estProgress,
+      modelUsed: entry.modelLabel,
+    });
+  } catch (err) {
+    return res.status(502).json({
+      ok: false,
+      status: 'processing',
+      error: err instanceof Error ? err.message : '轮询视频状态暂时超时，继续重试中',
+    });
   }
 });
 

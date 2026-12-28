@@ -17,6 +17,13 @@ import { api } from '../../api';
 interface ProductVideoPanelProps {
   task: DesignTask;
   masterImage: string;
+  onVideoCreated?: (info: {
+    videoUrl: string;
+    title: string;
+    durationSec: number;
+    modelLabel: string;
+    prompt: string;
+  }) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -41,7 +48,7 @@ type LightingMode =
   | 'obsidian_gold';
 
 type VideoRatio = '16:9' | '1:1' | '9:16' | '3:4';
-type VideoEngine = 'jimeng' | 'doubao' | 'liblib';
+type VideoEngine = 'kling' | 'doubao' | 'jimeng';
 
 const CAMERA_PRESETS: { id: CameraMode; label: string; tag: string; prompt: string }[] = [
   { id: 'orbit', label: '环绕缓转', tag: '展台环拍', prompt: '镜头围绕主体平稳缓慢环绕半圈，展示立体浮雕层次' },
@@ -72,9 +79,9 @@ const LIGHTING_PRESETS: {
 ];
 
 const VIDEO_ENGINES: { id: VideoEngine; label: string; desc: string }[] = [
-  { id: 'jimeng', label: '即梦视频 3.0', desc: '运镜细腻' },
-  { id: 'doubao', label: '豆包 Seedance', desc: '极速出片' },
-  { id: 'liblib', label: 'Liblib 视频流', desc: '一致性稳' },
+  { id: 'kling', label: '可灵 Kling', desc: '云端电影运镜' },
+  { id: 'doubao', label: '豆包 Seedance', desc: '方舟极速出片' },
+  { id: 'jimeng', label: '即梦视频 3.0', desc: '质感细腻稳定' },
 ];
 
 // Deterministic golden dust particles
@@ -89,9 +96,10 @@ const DUST_PARTICLES = Array.from({ length: 28 }, (_, i) => ({
 export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
   task,
   masterImage,
+  onVideoCreated,
   onNotify,
 }) => {
-  const [engine, setEngine] = useState<VideoEngine>('jimeng');
+  const [engine, setEngine] = useState<VideoEngine>('kling');
   const [camera, setCamera] = useState<CameraMode>('orbit');
   const [lighting, setLighting] = useState<LightingMode>('glaze_sheen');
   const [intensity, setIntensity] = useState<number>(68);
@@ -385,38 +393,112 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
   };
 
   const [cloudSubmitting, setCloudSubmitting] = useState(false);
+  const [cloudStatusText, setCloudStatusText] = useState('');
+  const [cloudProgress, setCloudProgress] = useState(0);
+  const [cloudVideoUrl, setCloudVideoUrl] = useState('');
+  const [cloudModelLabel, setCloudModelLabel] = useState('');
+  const [savingToCanvas, setSavingToCanvas] = useState(false);
+  const pollTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pollTimerRef.current) window.clearTimeout(pollTimerRef.current);
+    };
+  }, []);
 
   const handleSubmitCloudVideo = async () => {
+    if (cloudSubmitting) return;
     setCloudSubmitting(true);
+    setCloudStatusText('正在向云端视频模型提交渲染任务...');
+    setCloudProgress(10);
+    setCloudVideoUrl('');
     try {
-      const prompt = `${task.title} 博物馆文创成品宣传短视频，${activeCamera.label}运镜，${activeLighting.label}光影，8K 电影级微距材质质感`;
+      const promptText =
+        motionPrompt.trim() ||
+        `${task.title} 博物馆文创成品宣传短视频，${activeCamera.label}运镜，${activeLighting.label}光影，8K 电影级微距材质质感`;
       const res = await api.aiVideo({
-        modelId: 'keling',
-        prompt,
+        taskId: task.id,
+        modelId: engine,
+        prompt: promptText,
         imageUrl: masterImage,
         durationSec,
         ratio,
       });
-      onNotify(
-        res.videoUrl
-          ? `云端 AI 视频已生成：${res.videoUrl}`
-          : `已提交云端 AI 视频渲染任务（ID: ${res.taskId || '处理中'}）`
-      );
+      if (res.videoUrl) {
+        setCloudVideoUrl(res.videoUrl);
+        setCloudModelLabel(res.modelUsed || engine);
+        setCloudProgress(100);
+        setCloudStatusText('云端 AI 视频已生成并落盘保存');
+        setCloudSubmitting(false);
+        onNotify('云端 AI 产品展示短视频已生成，可直接预览、下载或回写画布！');
+        return;
+      }
+      if (!res.taskId) {
+        throw new Error('云端接口未返回任务 ID');
+      }
+      const upstreamId = res.taskId;
+      setCloudModelLabel(res.modelUsed || engine);
+      setCloudStatusText(`云端排队渲染中（任务 ${upstreamId.slice(0, 12)}...）`);
+      let attempts = 0;
+      const poll = async () => {
+        attempts += 1;
+        if (attempts > 60) {
+          setCloudSubmitting(false);
+          setCloudStatusText('云端渲染超时，请稍后重试');
+          onNotify('云端视频渲染超时，请稍后重试');
+          return;
+        }
+        try {
+          const st = await api.aiVideoStatus(upstreamId);
+          if (st.status === 'succeeded' && st.videoUrl) {
+            setCloudVideoUrl(st.videoUrl);
+            setCloudModelLabel(st.modelUsed || res.modelUsed || engine);
+            setCloudProgress(100);
+            setCloudStatusText('云端 AI 视频已生成并持久化保存');
+            setCloudSubmitting(false);
+            onNotify('云端 AI 产品展示短视频已生成完成！可预览、下载或一键回写画布');
+            return;
+          }
+          if (st.status === 'failed') {
+            setCloudSubmitting(false);
+            setCloudStatusText(st.error || '云端视频渲染失败');
+            onNotify(`云端视频生成失败：${st.error || '请调整镜头描述后重试'}`);
+            return;
+          }
+          setCloudProgress(st.progress || Math.min(92, 15 + attempts * 3));
+          setCloudStatusText(
+            st.status === 'queued'
+              ? `云端排队中（约 ${st.progress || 15}%）...`
+              : `云端视频渲染中（${st.progress || Math.min(92, 15 + attempts * 3)}%）...`
+          );
+          pollTimerRef.current = window.setTimeout(() => void poll(), 3500);
+        } catch (pollErr) {
+          if (attempts >= 5) {
+            setCloudSubmitting(false);
+            const msg = pollErr instanceof Error ? pollErr.message : '轮询视频状态失败';
+            setCloudStatusText(msg);
+            onNotify(msg);
+            return;
+          }
+          pollTimerRef.current = window.setTimeout(() => void poll(), 4000);
+        }
+      };
+      pollTimerRef.current = window.setTimeout(() => void poll(), 3500);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : '云端视频渲染提交失败');
-    } finally {
       setCloudSubmitting(false);
+      const msg = err instanceof Error ? err.message : '云端视频渲染提交失败';
+      setCloudStatusText(msg);
+      onNotify(msg);
     }
   };
 
-  const handleExportWebM = () => {
-    const canvas = canvasRef.current;
-    if (!canvas || typeof MediaRecorder === 'undefined' || !canvas.captureStream) {
-      onNotify('当前浏览器不支持视频直录，请使用最新版 Chrome / Edge');
-      return;
-    }
-    try {
-      setRecording(true);
+  const recordCanvasWebmBlob = (): Promise<Blob> =>
+    new Promise((resolve, reject) => {
+      const canvas = canvasRef.current;
+      if (!canvas || typeof MediaRecorder === 'undefined' || !canvas.captureStream) {
+        reject(new Error('当前浏览器不支持视频直录，请使用最新版 Chrome / Edge'));
+        return;
+      }
       timeRef.current = 0;
       setPlaying(true);
       const stream = canvas.captureStream(30);
@@ -428,24 +510,46 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunks.push(ev.data);
       };
-      recorder.onstop = () => {
-        const blob = new Blob(chunks, { type: 'video/webm' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${task.code}_${activeCamera.label}_${activeLighting.label}_${ratio.replace(':', 'x')}.webm`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 2000);
-        setRecording(false);
-        onNotify(`已导出 ${durationSec}s 成品展示视频 (.WebM)`);
-      };
+      recorder.onerror = () => reject(new Error('视频录制中断，请重试'));
+      recorder.onstop = () => resolve(new Blob(chunks, { type: 'video/webm' }));
       recorder.start();
       setTimeout(() => {
         if (recorder.state === 'recording') recorder.stop();
       }, Math.min(durationSec, 6) * 1000);
-    } catch {
+    });
+
+  const handleExportWebM = async (alsoSaveToCanvas = false) => {
+    if (recording || savingToCanvas) return;
+    try {
+      setRecording(true);
+      if (alsoSaveToCanvas) setSavingToCanvas(true);
+      const blob = await recordCanvasWebmBlob();
+      const fileName = `${task.code}_${activeCamera.label}_${activeLighting.label}_${ratio.replace(':', 'x')}.webm`;
+      if (alsoSaveToCanvas && onVideoCreated) {
+        const file = new File([blob], fileName, { type: 'video/webm' });
+        const uploaded = await api.uploadFile(file);
+        onVideoCreated({
+          videoUrl: uploaded.url,
+          title: `${activeCamera.label} · ${activeLighting.label}展示短片`,
+          durationSec: Math.min(durationSec, 6),
+          modelLabel: `展陈运镜短片 (${ratio})`,
+          prompt: motionPrompt,
+        });
+        onNotify('已生成产品展示短视频并回写画布（已绑定原产品图对应关系）');
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+        onNotify(`已导出 ${Math.min(durationSec, 6)}s 成品展示视频 (.WebM)`);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '视频录制导出失败，请重试');
+    } finally {
       setRecording(false);
-      onNotify('视频录制导出失败，请重试');
+      setSavingToCanvas(false);
     }
   };
 
@@ -456,15 +560,26 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
       {/* Left: Full-Bleed Cinematic Video Preview Player */}
       <div className="xl:col-span-7 2xl:col-span-8 studio-card rounded-[22px] overflow-hidden">
         <div className="bg-[#141717] flex items-center justify-center p-4 min-h-[calc(100vh-270px)] relative">
-          <canvas
-            ref={canvasRef}
-            width={dims.w}
-            height={dims.h}
-            className="max-h-[calc(100vh-310px)] max-w-full rounded-xl shadow-2xl block"
-          />
+          {cloudVideoUrl ? (
+            <video
+              src={cloudVideoUrl}
+              controls
+              autoPlay
+              loop
+              playsInline
+              className="max-h-[calc(100vh-310px)] max-w-full rounded-xl shadow-2xl block"
+            />
+          ) : (
+            <canvas
+              ref={canvasRef}
+              width={dims.w}
+              height={dims.h}
+              className="max-h-[calc(100vh-310px)] max-w-full rounded-xl shadow-2xl block"
+            />
+          )}
           <div className="absolute top-6 left-6 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/55 backdrop-blur-md text-[11px] text-white/90">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-            {activeCamera.label} · {activeLighting.label}
+            {cloudVideoUrl ? `云端成片 · ${cloudModelLabel}` : `${activeCamera.label} · ${activeLighting.label}`}
           </div>
           <div className="absolute top-6 right-6 px-2.5 py-1 rounded-lg bg-black/55 backdrop-blur-md text-[11px] font-mono text-white/85">
             {ratio} · {durationSec}s
@@ -678,34 +793,93 @@ export const ProductVideoPanel: React.FC<ProductVideoPanelProps> = ({
           />
         </div>
 
-        <div className="pt-2 border-t border-[#1C1917]/[0.06] grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            disabled={generating}
-            onClick={handleGenerateVideo}
-            className="studio-btn-primary py-2.5 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
-          >
-            {generating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-            {generating ? '生成中...' : '生成展示视频'}
-          </button>
+        {cloudStatusText && (
+          <div className="rounded-xl bg-[#F4FAF8] border border-[#135B56]/20 px-3 py-2 text-[11px] text-[#135B56] space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate">{cloudStatusText}</span>
+              {cloudSubmitting && <span className="font-mono shrink-0">{cloudProgress}%</span>}
+            </div>
+            {cloudSubmitting && (
+              <div className="h-1.5 rounded-full bg-[#135B56]/15 overflow-hidden">
+                <div
+                  className="h-full bg-[#135B56] transition-all duration-500"
+                  style={{ width: `${Math.max(8, cloudProgress)}%` }}
+                />
+              </div>
+            )}
+            {cloudVideoUrl && (
+              <div className="flex items-center gap-2 pt-1">
+                <a
+                  href={cloudVideoUrl}
+                  download={`${task.code}_云端展示短视频.mp4`}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-[#135B56]/30 text-[#135B56] font-medium hover:bg-[#E9F3F1]"
+                >
+                  <Download className="w-3 h-3" /> 下载成片 (.MP4)
+                </a>
+                {onVideoCreated && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onVideoCreated({
+                        videoUrl: cloudVideoUrl,
+                        title: `AI 展示短片 · ${activeCamera.label}`,
+                        durationSec,
+                        modelLabel: cloudModelLabel || engine,
+                        prompt: motionPrompt,
+                      });
+                      onNotify('已将云端 AI 视频回写画布并绑定原产品图对应关系');
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#135B56] text-white font-medium hover:bg-[#0D4642] cursor-pointer"
+                  >
+                    <Sparkles className="w-3 h-3" /> 回写画布绑定原图
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
-          <button
-            type="button"
-            disabled={recording}
-            onClick={handleExportWebM}
-            className="py-2.5 rounded-xl bg-white border border-[#1C1917]/[0.12] hover:border-[#135B56] hover:text-[#135B56] text-[#1A1816] text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60"
-          >
-            {recording ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-            {recording ? '正在录制导出...' : '导出本地实时预演 (.WebM)'}
-          </button>
+        <div className="pt-2 border-t border-[#1C1917]/[0.06] grid grid-cols-2 gap-2">
           <button
             type="button"
             disabled={cloudSubmitting}
             onClick={() => void handleSubmitCloudVideo()}
-            className="col-span-2 py-2 rounded-xl bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] border border-[#135B56]/20 text-[11.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55"
+            className="col-span-2 studio-btn-primary py-2.5 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
           >
             {cloudSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-            {cloudSubmitting ? '正在提交云端视频引擎...' : '提交云端 AI 视频渲染（需配置可灵/即梦 Key）'}
+            {cloudSubmitting ? '云端 AI 视频渲染中（自动轮询进度）...' : '提交云端 AI 生成展示短视频（支持可灵/豆包/即梦）'}
+          </button>
+
+          {onVideoCreated ? (
+            <button
+              type="button"
+              disabled={recording || savingToCanvas}
+              onClick={() => void handleExportWebM(true)}
+              className="py-2 rounded-xl bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] border border-[#135B56]/20 text-[11.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55"
+            >
+              {savingToCanvas ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Film className="w-3.5 h-3.5" />}
+              {savingToCanvas ? '录制回写中...' : '生成运镜短片回写画布'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={generating}
+              onClick={handleGenerateVideo}
+              className="py-2 rounded-xl bg-[#E9F3F1] hover:bg-[#D4EAE6] text-[#135B56] border border-[#135B56]/20 text-[11.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-55"
+            >
+              {generating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+              {generating ? '刷新中...' : '刷新运镜预演'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={recording}
+            onClick={() => void handleExportWebM(false)}
+            className="py-2 rounded-xl bg-white border border-[#1C1917]/[0.12] hover:border-[#135B56] hover:text-[#135B56] text-[#1A1816] text-[11.5px] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60"
+          >
+            {recording && !savingToCanvas ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+            {recording && !savingToCanvas ? '正在导出...' : '下载展示视频 (.WebM)'}
           </button>
         </div>
       </div>

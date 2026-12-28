@@ -20,7 +20,8 @@ export type ImageNodeRole =
   | 'exploded'
   | 'packaging'
   | 'sample'
-  | 'edited';
+  | 'edited'
+  | 'video';
 
 export interface ArtifactProposal {
   id: string;
@@ -89,6 +90,14 @@ export interface CanvasNode {
   y: number;
   width: number;
   imageUrl?: string;
+  /** Playable product showcase video URL (cloud AI MP4 or recorded WebM persisted in /uploads) */
+  videoUrl?: string;
+  videoDurationSec?: number;
+  videoModelLabel?: string;
+  /** Reference material metadata when imported from project Reference Material Library */
+  refSource?: string;
+  refUsageNote?: string;
+  refViewAngle?: string;
   /** Auto-vectorized sanitized SVG URL for lineart cards (rendered directly on canvas; imageUrl keeps original raster for editing/PSD) */
   svgUrl?: string;
   svgPathCount?: number;

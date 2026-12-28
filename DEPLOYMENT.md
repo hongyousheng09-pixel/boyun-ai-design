@@ -73,3 +73,22 @@ npm start
 4. **Roco-AI（饰品 3D 预演）**：填入 Roco-AI 接口地址与 Token。
 
 > **安全机制**：所有公司池 Key 与设计师个人 Key 均通过 **AES-256-GCM 加密**存入 SQLite，前端仅接收脱敏掩码（如 `sk-p••••••••a9f2`），真实调用统一由服务端代发，密钥不落浏览器。未填入第三方 Key 前，系统仍可完整跑通业务流并自动落盘本地预演结果；填入任意引擎 Key 后即刻自动切换为真实云端推理。
+
+---
+
+## 六、数据备份与指定项目定向恢复
+
+平台支持**网页端（设计主管 → 模型中心底部「数据备份与指定项目定向恢复」）**与**命令行脚本（可配置宝塔计划任务每日自动备份）**两种方式：
+
+```bash
+# 1. 创建全量备份（自动刷新 WAL、备份 boyun.db + uploads/ 并生成项目清单 manifest.json）
+node server/scripts/backup-restore.mjs backup "每日定时备份"
+
+# 2. 查看历史备份包及包含的项目列表
+node server/scripts/backup-restore.mjs list
+
+# 3. 从指定备份包中定向恢复单个项目（同时补回该项目的历史快照与缺失素材文件，不影响其他项目）
+node server/scripts/backup-restore.mjs restore-project backup-20261228-120000 BY-2026-01
+```
+
+备份文件默认保存在 `server/data/backups/<backupId>/`，包含完整 SQLite 数据库、上传素材快照与 `manifest.json`。

@@ -164,14 +164,49 @@ export interface ElementPin {
 export interface RevisionNote {
   id: string;
   source: string;
+  /** Structured reviewer organization: company internal vs museum partner */
+  reviewerOrg?: 'company' | 'museum';
   reviewStage?: '公司初审' | '公司二审' | '博物馆初审' | '博物馆终审' | '设计师自记' | '样品反馈';
+  decision?: 'pending' | 'approved' | 'revision_required';
   author?: string;
   createdAt?: string;
   content: string;
   versionRef: string;
   boundAssetTitle?: string;
+  boundImageUrl?: string;
   boundRegion?: string;
   resolved: boolean;
+}
+
+export type ReferenceMaterialType = 'artifact_photo' | 'motif_detail' | 'hand_sketch' | 'material_ref';
+export type ReferenceViewAngle = 'front' | 'side' | 'back' | 'top' | 'motif_detail' | 'other';
+
+export interface ReferenceMaterial {
+  id: string;
+  name: string;
+  url: string;
+  originalFileName?: string;
+  materialType: ReferenceMaterialType;
+  viewAngle: ReferenceViewAngle;
+  source: string;
+  usageNote: string;
+  uploadedBy: string;
+  uploadedAt: string;
+}
+
+export type FormalAssetKind = 'product_render' | 'multiview' | 'material_spec' | 'exploded_parts' | 'packaging';
+
+export interface FormalDesignVersion {
+  id: string;
+  versionLabel: string;
+  title: string;
+  assetKind: FormalAssetKind;
+  imageUrl: string;
+  fileName?: string;
+  notes: string;
+  isCurrentSubmission?: boolean;
+  uploadedBy: string;
+  uploadedAt: string;
 }
 
 export interface ProofingSwatch {
@@ -209,8 +244,10 @@ export interface SampleRecord {
   id: string;
   round: '首次打样' | '二次打样' | '终审样品';
   photoUrl?: string;
+  linkedProofingImageUrl?: string;
   feedback: string;
   status: '需修改' | '已确认';
+  isFinalConfirmed?: boolean;
   linkedVersion: string;
   colorCheck?: '合格' | '有色差';
   structureCheck?: '合格' | '需调整';
@@ -255,6 +292,8 @@ export interface DesignTask {
   }[];
   proofingSpec?: ProofingSpec;
   sampleRecords?: SampleRecord[];
+  referenceMaterials?: ReferenceMaterial[];
+  formalVersions?: FormalDesignVersion[];
   assigneeId: string;
   /** Multiple assigned designers who can enter and collaborate on the same project canvas (assigneeId = assigneeIds[0]) */
   assigneeIds?: string[];
