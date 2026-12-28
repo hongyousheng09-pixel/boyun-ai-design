@@ -1010,7 +1010,15 @@ export const PilotMetricsView: React.FC<ModelCenterViewProps> = ({
                     : log.key_source === 'company'
                       ? '公司池'
                       : '标准通道';
-                const timeStr = (log.created_at || '').slice(11, 16) || '刚刚';
+                const rawTs = (log.created_at || '').trim();
+                const nowDate = new Date();
+                const todayYmd = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}-${String(nowDate.getDate()).padStart(2, '0')}`;
+                const timeStr =
+                  rawTs.length >= 16
+                    ? rawTs.slice(0, 10) === todayYmd
+                      ? `今日 ${rawTs.slice(11, 16)}`
+                      : rawTs.slice(5, 16)
+                    : rawTs || '刚刚';
                 const latencyLabel =
                   log.latency_ms >= 1000
                     ? `${(log.latency_ms / 1000).toFixed(1)}s`
