@@ -13,6 +13,12 @@ export interface LineartProcessOptions {
   inkColor?: string;
   /** Max pixel dimension for processing */
   maxSize?: number;
+  /** Allow high-quality supersampling up to maxSize (e.g., 2048/3072px) when source image is smaller */
+  allowUpscale?: boolean;
+  /** 'smooth' preserves 256-level anti-aliased alpha for silky PS/Procreate lines; 'binary' produces crisp 1-bit craft lines */
+  renderMode?: 'smooth' | 'binary';
+  /** Skip heavy vector contour tracing when only raster PNG/PSD is needed */
+  skipSvg?: boolean;
   /** 'auto' auto-detects color photos and uses Sobel edge extraction instead of naive dark-fill thresholding */
   mode?: 'auto' | 'ink' | 'edge';
 }
@@ -345,7 +351,8 @@ export async function processLineartForExport(
   const maxDim = options.maxSize || 1024;
   const nw = img.naturalWidth || 1024;
   const nh = img.naturalHeight || 1024;
-  const scale = Math.min(1, maxDim / Math.max(nw, nh));
+  const longest = Math.max(nw, nh);
+  const scale = options.allowUpscale ? maxDim / longest : Math.min(1, maxDim / longest);
   const w = Math.max(64, Math.round(nw * scale));
   const h = Math.max(64, Math.round(nh * scale));
 
@@ -353,6 +360,8 @@ export async function processLineartForExport(
   work.width = w;
   work.height = h;
   const wctx = work.getContext('2d', { willReadFrequently: true })!;
+  wctx.imageSmoothingEnabled = true;
+  wctx.imageSmoothingQuality = 'high';
   // Fill pure white first so any transparent pixels are treated as background
   wctx.fillStyle = '#FFFFFF';
   wctx.fillRect(0, 0, w, h);
@@ -382,6 +391,27 @@ export async function processLineartForExport(
     }
   }
 
+  // When upscaling B&W lineart, apply subtle 3x3 unsharp mask to restore crisp hairlines without ringing
+  let procLuma = luma;
+  if (scale > 1.08) {
+    const sharp = new Float32Array(totalPx);
+    sharp.set(luma);
+    const amount = Math.min(0.85, (scale - 1) * 0.45);
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const i = row + x;
+        const blur =
+          (luma[i - w - 1] + 2 * luma[i - w] + luma[i - w + 1] +
+            2 * luma[i - 1] + 4 * luma[i] + 2 * luma[i + 1] +
+            luma[i + w - 1] + 2 * luma[i + w] + luma[i + w + 1]) / 16;
+        const val = luma[i] + amount * (luma[i] - blur);
+        sharp[i] = val < 0 ? 0 : val > 255 ? 255 : val;
+      }
+    }
+    procLuma = sharp;
+  }
+
   const detectedPhoto =
     sampled > 0 && (coloredCount / sampled > 0.08 || midtoneCount / sampled > 0.45);
   const effectiveMode: 'ink' | 'edge' =
@@ -393,6 +423,7 @@ export async function processLineartForExport(
 
   let mask: Uint8Array<ArrayBuffer> = new Uint8Array(totalPx);
   const thr = options.threshold;
+  const renderMode = options.renderMode || 'smooth';
 
   if (effectiveMode === 'edge') {
     // 3x3 Gaussian blur to suppress sensor grain & soft shadows, then Sobel edge magnitude
@@ -402,9 +433,9 @@ export async function processLineartForExport(
       for (let x = 1; x < w - 1; x++) {
         const i = row + x;
         blurred[i] =
-          (luma[i - w - 1] + 2 * luma[i - w] + luma[i - w + 1] +
-            2 * luma[i - 1] + 4 * luma[i] + 2 * luma[i + 1] +
-            luma[i + w - 1] + 2 * luma[i + w] + luma[i + w + 1]) / 16;
+          (procLuma[i - w - 1] + 2 * procLuma[i - w] + procLuma[i - w + 1] +
+            2 * procLuma[i - 1] + 4 * procLuma[i] + 2 * procLuma[i + 1] +
+            procLuma[i + w - 1] + 2 * procLuma[i + w] + procLuma[i + w + 1]) / 16;
       }
     }
     // Map threshold slider (85..235) inversely to edge cutoff: higher slider = more delicate detail lines
@@ -426,14 +457,15 @@ export async function processLineartForExport(
     }
   } else {
     for (let i = 0; i < totalPx; i++) {
-      mask[i] = luma[i] < thr ? 1 : 0;
+      mask[i] = procLuma[i] < thr ? 1 : 0;
     }
   }
 
   // Remove isolated dust speckles & tiny white pinholes
-  if (options.speckleSize > 1) {
-    removeSmallComponents(mask, w, h, options.speckleSize, 1);
-    removeSmallComponents(mask, w, h, Math.max(2, Math.floor(options.speckleSize * 0.45)), 0);
+  if (options.speckleSize > 1 && (renderMode === 'binary' || !options.skipSvg)) {
+    const scaledSpeckle = Math.max(2, Math.round(options.speckleSize * Math.max(1, scale * scale * 0.5)));
+    removeSmallComponents(mask, w, h, scaledSpeckle, 1);
+    removeSmallComponents(mask, w, h, Math.max(2, Math.floor(scaledSpeckle * 0.45)), 0);
   }
 
   // Morphological stroke weight adjustment
@@ -445,7 +477,7 @@ export async function processLineartForExport(
     mask = morphOp(morphOp(mask, w, h, 'dilate'), w, h, 'dilate');
   }
 
-  // Render crisp transparent-background PNG canvas with smooth edge anti-aliasing
+  // Render crisp transparent-background PNG canvas
   const outCanvas = document.createElement('canvas');
   outCanvas.width = w;
   outCanvas.height = h;
@@ -454,64 +486,91 @@ export async function processLineartForExport(
   const od = outImg.data;
   const [inkR, inkG, inkB] = parseHexRgb(options.inkColor || '#141414');
 
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x;
+  if (renderMode === 'smooth' && effectiveMode === 'ink' && options.strokeWeight === 0) {
+    // True 256-level smooth luminance-to-alpha transparency (zero stair-stepping on dense jewelry filigree!)
+    const whiteCut = Math.min(250, Math.max(140, thr + 34));
+    const blackCut = Math.max(25, thr - 75);
+    const span = Math.max(24, whiteCut - blackCut);
+    for (let i = 0; i < totalPx; i++) {
       const p = i * 4;
-      if (mask[i]) {
-        // Compute subtle anti-aliased alpha along stroke boundaries for buttery Procreate/PS lines
-        const darkStrength = Math.max(0, Math.min(1, (thr - luma[i]) / Math.max(28, thr * 0.35)));
-        const isInterior =
-          x > 0 && x + 1 < w && y > 0 && y + 1 < h &&
-          mask[i - 1] && mask[i + 1] && mask[i - w] && mask[i + w];
-        const alpha = isInterior ? 255 : Math.round(Math.max(185, 130 + darkStrength * 125));
+      const lum = procLuma[i];
+      if (lum >= whiteCut) {
+        od[p + 3] = 0;
+      } else {
+        const t = Math.max(0, Math.min(1, (whiteCut - lum) / span));
+        // Gentle S-curve keeps crisp dense black cores while preserving feathery anti-aliased edges
+        const curved = t * t * (3 - 2 * t);
+        const alpha = Math.round(curved * 255);
         od[p] = inkR;
         od[p + 1] = inkG;
         od[p + 2] = inkB;
         od[p + 3] = alpha;
-      } else {
-        od[p + 3] = 0;
+      }
+    }
+  } else {
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        const p = i * 4;
+        if (mask[i]) {
+          const darkStrength = Math.max(0, Math.min(1, (thr - procLuma[i]) / Math.max(28, thr * 0.35)));
+          const isInterior =
+            x > 0 && x + 1 < w && y > 0 && y + 1 < h &&
+            mask[i - 1] && mask[i + 1] && mask[i - w] && mask[i + w];
+          const alpha = isInterior ? 255 : Math.round(Math.max(185, 130 + darkStrength * 125));
+          od[p] = inkR;
+          od[p + 1] = inkG;
+          od[p + 2] = inkB;
+          od[p + 3] = alpha;
+        } else {
+          od[p + 3] = 0;
+        }
       }
     }
   }
   octx.putImageData(outImg, 0, 0);
 
-  // Trace clean closed vector contours -> Chaikin smooth -> Douglas-Peucker simplify -> Quadratic SVG
-  const rawLoops = extractClosedLoops(mask, w, h);
-  const subpaths: string[] = [];
+  let svgString = '';
+  let pathCount = 0;
   let anchorCount = 0;
+  if (!options.skipSvg) {
+    // Trace clean closed vector contours -> Chaikin smooth -> Douglas-Peucker simplify -> Quadratic SVG
+    const rawLoops = extractClosedLoops(mask, w, h);
+    const subpaths: string[] = [];
 
-  for (const loop of rawLoops) {
-    const reduced = collapseCollinear(loop);
-    if (reduced.length < 3) continue;
-    const smoothed = chaikinClosed(reduced);
-    const simplified = simplifyClosedPolygon(smoothed, Math.max(0.35, options.simplify));
-    if (simplified.length < 3) continue;
-    subpaths.push(polygonToSmoothSvgSubpath(simplified));
-    anchorCount += simplified.length;
+    for (const loop of rawLoops) {
+      const reduced = collapseCollinear(loop);
+      if (reduced.length < 3) continue;
+      const smoothed = chaikinClosed(reduced);
+      const simplified = simplifyClosedPolygon(smoothed, Math.max(0.35, options.simplify));
+      if (simplified.length < 3) continue;
+      subpaths.push(polygonToSmoothSvgSubpath(simplified));
+      anchorCount += simplified.length;
+    }
+
+    pathCount = subpaths.length;
+    const inkHex = options.inkColor || '#141414';
+    const combinedD = subpaths.join(' ');
+    svgString = [
+      `<?xml version="1.0" encoding="UTF-8"?>`,
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">`,
+      `  <!-- 博韵云创 · 精修闭合矢量线稿（可直接导入 Adobe Illustrator 编辑路径 / 金属腐蚀 / 烫金制版） -->`,
+      `  <g id="Boyun_Vector_Lineart">`,
+      combinedD
+        ? `    <path d="${combinedD}" fill="${inkHex}" fill-rule="evenodd" />`
+        : `    <!-- 未检测到线稿路径，请调高阈值 -->`,
+      `  </g>`,
+      `</svg>`,
+    ].join('\n');
   }
-
-  const inkHex = options.inkColor || '#141414';
-  const combinedD = subpaths.join(' ');
-  const svgString = [
-    `<?xml version="1.0" encoding="UTF-8"?>`,
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">`,
-    `  <!-- 博韵云创 · 精修闭合矢量线稿（可直接导入 Adobe Illustrator 编辑路径 / 金属腐蚀 / 烫金制版） -->`,
-    `  <g id="Boyun_Vector_Lineart">`,
-    combinedD
-      ? `    <path d="${combinedD}" fill="${inkHex}" fill-rule="evenodd" />`
-      : `    <!-- 未检测到线稿路径，请调高阈值 -->`,
-    `  </g>`,
-    `</svg>`,
-  ].join('\n');
 
   return {
     width: w,
     height: h,
-    transparentDataUrl: outCanvas.toDataURL('image/png'),
+    transparentDataUrl: options.skipSvg ? '' : outCanvas.toDataURL('image/png'),
     transparentCanvas: outCanvas,
     svgString,
-    pathCount: subpaths.length,
+    pathCount,
     anchorCount,
     detectedPhoto,
     effectiveMode,

@@ -52,6 +52,9 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
   const [strokeWeight, setStrokeWeight] = useState<-1 | 0 | 1 | 2>(0);
   const [simplify, setSimplify] = useState<number>(1.2);
   const [inkColor, setInkColor] = useState<string>('#141414');
+  const [exportResolution, setExportResolution] = useState<0 | 2048 | 3072>(3072);
+  const [renderMode, setRenderMode] = useState<'smooth' | 'binary'>('smooth');
+  const [exportingSvg, setExportingSvg] = useState<boolean>(false);
   const [previewBg, setPreviewBg] = useState<'checker' | 'white' | 'paper'>('checker');
   const [viewMode, setViewMode] = useState<'png' | 'svg'>('png');
   const [includeRefLayer, setIncludeRefLayer] = useState<boolean>(Boolean(originalRefUrl));
@@ -81,7 +84,9 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
         strokeWeight,
         simplify,
         inkColor,
-        maxSize: 1024,
+        maxSize: 1200,
+        renderMode,
+        skipSvg: viewMode === 'png',
         mode: extractMode,
       })
         .then((res) => {
@@ -99,7 +104,7 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [sourceImageUrl, threshold, speckleSize, strokeWeight, simplify, inkColor, extractMode]);
+  }, [sourceImageUrl, threshold, speckleSize, strokeWeight, simplify, inkColor, extractMode, renderMode, viewMode]);
 
   const safeBaseName = (sourceTitle || '文创线稿').replace(/[\\/:*?"<>|]/g, '_').slice(0, 22);
 
@@ -154,13 +159,17 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
 
   const handleDownloadTransparentPng = async () => {
     try {
+      const targetPx = exportResolution || 4096;
       const hd = await processLineartForExport(sourceImageUrl, {
         threshold,
         speckleSize,
         strokeWeight,
         simplify,
         inkColor,
-        maxSize: 1800,
+        maxSize: targetPx,
+        allowUpscale: exportResolution > 0,
+        renderMode,
+        skipSvg: true,
         mode: extractMode,
       });
       const finalCanvas = strokes.length > 0 ? bakeStrokesOntoCanvas(hd.transparentCanvas) : hd.transparentCanvas;
@@ -168,8 +177,8 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
         finalCanvas.toBlob((b) => resolve(b), 'image/png')
       );
       if (!blob) throw new Error('PNG 编码失败');
-      triggerBlobDownload(blob, `${safeBaseName}_透明底线稿.png`);
-      onNotify('已导出高清透明底 PNG，可直接导入 Procreate / Photoshop 铺色精修');
+      triggerBlobDownload(blob, `${safeBaseName}_透明底线稿_${hd.width}px.png`);
+      onNotify(`已导出高清透明底 PNG（${hd.width}×${hd.height}px），可直接导入 Procreate / Photoshop 铺色精修`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '导出 PNG 失败');
     }
@@ -178,13 +187,17 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
   const handleDownloadMultiplyPsd = async () => {
     setExportingPsd(true);
     try {
+      const targetPx = exportResolution || 4096;
       const hd = await processLineartForExport(sourceImageUrl, {
         threshold,
         speckleSize,
         strokeWeight,
         simplify,
         inkColor,
-        maxSize: 1800,
+        maxSize: targetPx,
+        allowUpscale: exportResolution > 0,
+        renderMode,
+        skipSvg: true,
         mode: extractMode,
       });
       const finalCanvas = strokes.length > 0 ? bakeStrokesOntoCanvas(hd.transparentCanvas) : hd.transparentCanvas;
@@ -196,9 +209,9 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
       });
       triggerBlobDownload(
         new Blob([buf], { type: 'application/octet-stream' }),
-        `${safeBaseName}_正片叠底分层线稿.psd`
+        `${safeBaseName}_正片叠底分层线稿_${hd.width}px.psd`
       );
-      onNotify('已导出 300DPI 分层 PSD（顶层正片叠底线稿 + 空白铺色层 + 白色底衬）');
+      onNotify(`已导出 300DPI 分层 PSD（${hd.width}×${hd.height}px · 顶层正片叠底线稿 + 空白铺色层 + 白色底衬）`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : '导出分层 PSD 失败');
     } finally {
@@ -206,15 +219,35 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
     }
   };
 
-  const handleDownloadVectorSvg = () => {
-    if (!result?.svgString) return;
-    triggerBlobDownload(
-      new Blob([result.svgString], { type: 'image/svg+xml;charset=utf-8' }),
-      `${safeBaseName}_闭合矢量线稿.svg`
-    );
-    onNotify(
-      `已导出闭合矢量 SVG（${result.pathCount} 条路径 / ${result.anchorCount} 个锚点），可直接拖入 Illustrator 做金属/烫金工艺稿`
-    );
+  const handleDownloadVectorSvg = async () => {
+    setExportingSvg(true);
+    try {
+      // Trace at 2K supersampled resolution with tighter curve fidelity so fine filigree stays razor-sharp
+      const hdSvg = await processLineartForExport(sourceImageUrl, {
+        threshold,
+        speckleSize,
+        strokeWeight,
+        simplify: Math.min(simplify, 0.85),
+        inkColor,
+        maxSize: 2048,
+        allowUpscale: true,
+        renderMode: 'binary',
+        skipSvg: false,
+        mode: extractMode,
+      });
+      if (!hdSvg.svgString) throw new Error('未能提取有效矢量路径，请调高去灰底阈值后重试');
+      triggerBlobDownload(
+        new Blob([hdSvg.svgString], { type: 'image/svg+xml;charset=utf-8' }),
+        `${safeBaseName}_高清闭合矢量线稿.svg`
+      );
+      onNotify(
+        `已导出 2K 超采样闭合矢量 SVG（${hdSvg.pathCount} 条路径 / ${hdSvg.anchorCount} 个锚点），可直接拖入 Illustrator 精细制版`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '导出矢量 SVG 失败');
+    } finally {
+      setExportingSvg(false);
+    }
   };
 
   const bgStyle: React.CSSProperties =
@@ -664,6 +697,62 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
                 </div>
               </div>
 
+              {/* Export Resolution & Edge Anti-Aliasing Controls */}
+              <div className="space-y-1.5 pt-1 border-t border-black/[0.06]">
+                <div className="text-xs text-[#4E5969] font-medium">导出分辨率（自动超清锐化）</div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { val: 3072 as const, label: '3K 印刷级', sub: '3072px' },
+                    { val: 2048 as const, label: '2K 高清', sub: '2048px' },
+                    { val: 0 as const, label: '原图尺寸', sub: '不缩放' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.val}
+                      type="button"
+                      onClick={() => setExportResolution(opt.val)}
+                      className={`py-1.5 px-1.5 rounded-md border text-center cursor-pointer transition-colors ${
+                        exportResolution === opt.val
+                          ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                          : 'border-black/10 bg-white text-[#4E5969] hover:border-[#2563EB]/40'
+                      }`}
+                    >
+                      <div className="text-[11px] font-semibold leading-tight">{opt.label}</div>
+                      <div className="text-[9.5px] opacity-75 font-mono">{opt.sub}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-xs text-[#4E5969] font-medium">透明底边缘模式</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setRenderMode('smooth')}
+                    className={`py-1.5 px-2 rounded-md border text-left cursor-pointer ${
+                      renderMode === 'smooth'
+                        ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                        : 'border-black/10 bg-white text-[#4E5969]'
+                    }`}
+                  >
+                    <div className="text-[11px] font-semibold">柔滑抗锯齿（推荐）</div>
+                    <div className="text-[9.5px] opacity-75">细密纹样无锯齿断线</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRenderMode('binary')}
+                    className={`py-1.5 px-2 rounded-md border text-left cursor-pointer ${
+                      renderMode === 'binary'
+                        ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                        : 'border-black/10 bg-white text-[#4E5969]'
+                    }`}
+                  >
+                    <div className="text-[11px] font-semibold">硬边纯黑白</div>
+                    <div className="text-[9.5px] opacity-75">适合金属腐蚀/烫金版</div>
+                  </button>
+                </div>
+              </div>
+
               {originalRefUrl && (
                 <label className="flex items-center gap-2 text-xs text-[#4E5969] pt-1 cursor-pointer select-none">
                   <input
@@ -681,12 +770,12 @@ export const LineartExportModal: React.FC<LineartExportModalProps> = ({
             <div className="space-y-2 pt-3 border-t border-black/[0.07]">
               <button
                 type="button"
-                disabled={!result || processing}
-                onClick={handleDownloadVectorSvg}
+                disabled={!result || processing || exportingSvg}
+                onClick={() => void handleDownloadVectorSvg()}
                 className="w-full py-2.5 px-3 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45"
               >
-                <FileCode2 className="w-4 h-4" />
-                导出闭合矢量 .SVG（进 Illustrator 改路径/制版）
+                {exportingSvg ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileCode2 className="w-4 h-4" />}
+                {exportingSvg ? '正在 2K 超采样提取矢量路径...' : '导出高清闭合矢量 .SVG（进 Illustrator 改路径/制版）'}
               </button>
 
               <button

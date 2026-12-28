@@ -201,13 +201,13 @@ function buildLiblibSignedUrl(endpointUrl, accessKey, secretKey) {
 function resolveLiblibImageSize(aspectRatio) {
   switch (aspectRatio) {
     case '4:3':
-      return { width: 1152, height: 896 };
+      return { width: 1536, height: 1152 };
     case '3:4':
-      return { width: 896, height: 1152 };
+      return { width: 1152, height: 1536 };
     case '16:9':
-      return { width: 1280, height: 768 };
+      return { width: 1664, height: 960 };
     default:
-      return { width: 1024, height: 1024 };
+      return { width: 1536, height: 1536 };
   }
 }
 
@@ -1435,8 +1435,14 @@ export async function executeLiveImageGeneration({
   if (!resolved?.activeKey) return null;
   const { model, endpoint, activeKey, activeSecret, modelVersion, workflowDeepenId, timeoutSec } = resolved;
   await assertSafeOutboundUrlResolved(endpoint);
-  const sizeMap = { '1:1': '1024x1024', '4:3': '1152x896', '3:4': '896x1152', '16:9': '1344x768' };
-  const size = sizeMap[aspectRatio] || '1024x1024';
+  const isVolcArk =
+    model.apiConfig?.protocol === 'volcengine' ||
+    /volces\.com|ark\.cn-/i.test(endpoint) ||
+    /seedream/i.test(String(modelVersion || ''));
+  const sizeMap = isVolcArk
+    ? { '1:1': '2048x2048', '4:3': '2304x1728', '3:4': '1728x2304', '16:9': '2560x1440' }
+    : { '1:1': '1024x1024', '4:3': '1152x896', '3:4': '896x1152', '16:9': '1344x768' };
+  const size = sizeMap[aspectRatio] || (isVolcArk ? '2048x2048' : '1024x1024');
   const parsedSeed =
     seed !== null && seed !== undefined && String(seed).trim() !== '' && Number.isFinite(Number(seed))
       ? Math.max(0, Math.floor(Number(seed)))
@@ -1560,10 +1566,13 @@ export async function executeLiveImageGeneration({
           /timeout|timed out|overloaded|bad gateway|gateway|temporarily|network|aborted|upstream/i.test(msg)
         );
       };
-      const sendConditionedEdit = async (useModel, attachAllRefs) => {
+      const sendConditionedEdit = async (useModel, attachAllRefs, withHighQuality = true) => {
         const form = new FormData();
         form.append('model', useModel);
         form.append('prompt', fullPrompt);
+        if (withHighQuality && /^gpt-image/i.test(useModel)) {
+          form.append('quality', 'high');
+        }
         if (attachAllRefs && allRefBuffers.length > 1) {
           allRefBuffers.forEach((buf, idx) => {
             const m = allRefMetas[idx];
@@ -1623,9 +1632,12 @@ export async function executeLiveImageGeneration({
         if (controller.signal.aborted) break;
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
-            let { resp, data } = await sendConditionedEdit(candModel, allRefBuffers.length > 1);
+            let { resp, data } = await sendConditionedEdit(candModel, allRefBuffers.length > 1, true);
             if (isRateLimitError(resp, data)) {
               throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
+            }
+            if (!resp.ok && /^gpt-image/i.test(candModel) && /quality|invalid.*param|unknown/i.test(String(data?.error?.message || ''))) {
+              ({ resp, data } = await sendConditionedEdit(candModel, allRefBuffers.length > 1, false));
             }
             if (
               !resp.ok &&
@@ -1633,7 +1645,7 @@ export async function executeLiveImageGeneration({
               !isChannelOrModelMiss(resp, data) &&
               !isTransientEditErr(resp, data)
             ) {
-              ({ resp, data } = await sendConditionedEdit(candModel, false));
+              ({ resp, data } = await sendConditionedEdit(candModel, false, false));
               if (isRateLimitError(resp, data)) {
                 throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
               }
@@ -1692,9 +1704,16 @@ export async function executeLiveImageGeneration({
         size: gptImg ? '1024x1024' : size,
         n: 1,
       };
-      if (!gptImg) {
+      if (gptImg) {
+        payload.quality = 'high';
+      } else {
         payload.response_format = 'url';
         if (parsedSeed !== null) payload.seed = parsedSeed;
+        if (isVolcArk && (publicSourceImageUrl || referenceBuffer)) {
+          payload.image =
+            publicSourceImageUrl ||
+            `data:${detectBufMime(referenceBuffer).mime};base64,${referenceBuffer.toString('base64')}`;
+        }
       }
       const resp = await fetch(imageUrlEndpoint, {
         method: 'POST',
@@ -1830,10 +1849,13 @@ export async function executeLiveInpaint({
         editCandidates.push('gpt-image-2.6-sunburst', 'gpt-image-2.6', 'gpt-image-2.6-flare', 'gpt-image-1');
       }
 
-      const sendEdit = async (useModel, withMask) => {
+      const sendEdit = async (useModel, withMask, withHighQuality = true) => {
         const form = new FormData();
         form.append('model', useModel);
         form.append('prompt', fullPrompt);
+        if (withHighQuality && /^gpt-image/i.test(useModel)) {
+          form.append('quality', 'high');
+        }
         form.append('image', new Blob([sourceBuffer], { type: srcMeta.mime }), `source.${srcMeta.ext}`);
         if (withMask && maskBuffer) {
           form.append('mask', new Blob([maskBuffer], { type: 'image/png' }), 'mask.png');
@@ -1854,16 +1876,21 @@ export async function executeLiveInpaint({
       let lastModel = editCandidates[0];
       for (const editModel of editCandidates.slice(0, 4)) {
         lastModel = editModel;
-        let { resp, data } = await sendEdit(editModel, Boolean(maskBuffer));
+        let { resp, data } = await sendEdit(editModel, Boolean(maskBuffer), true);
         lastResp = resp;
         lastData = data;
         if (isRateLimitError(resp, data)) {
           throw new Error('上游接口触发每分钟请求上限（429 频控），请稍等 20~30 秒后重试');
         }
+        if (!resp.ok && /^gpt-image/i.test(editModel) && /quality|invalid.*param|unknown/i.test(String(data?.error?.message || ''))) {
+          ({ resp, data } = await sendEdit(editModel, Boolean(maskBuffer), false));
+          lastResp = resp;
+          lastData = data;
+        }
         const missMsg = String(data?.error?.message || '');
         const isMiss = resp.status === 503 || resp.status === 404 || /no available channel|model.*not.*found|does not exist|unsupported model/i.test(missMsg);
         if (!resp.ok && maskBuffer && !isMiss) {
-          ({ resp, data } = await sendEdit(editModel, false));
+          ({ resp, data } = await sendEdit(editModel, false, false));
           lastResp = resp;
           lastData = data;
           if (isRateLimitError(resp, data)) {
@@ -1908,7 +1935,13 @@ export async function executeLiveInpaint({
       });
     }
 
-    return executeLiveImageGeneration({ resolved, prompt: fullPrompt });
+    return executeLiveImageGeneration({
+      resolved,
+      prompt: fullPrompt,
+      referenceBuffer: sourceBuffer,
+      publicSourceImageUrl,
+      strictReference: true,
+    });
   } finally {
     clearTimeout(timer);
   }
